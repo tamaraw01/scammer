@@ -15,126 +15,225 @@ async function generate() {
   <head>
     <meta charset="UTF-8" />
     <style>
-      * { box-sizing: border-box; }
-      html, body {
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
         margin: 0;
         padding: 0;
         width: 1200px;
         height: 630px;
+        overflow: hidden;
         background: #F2E7D5;
         color: #181A19;
-        font-family: 'Plus Jakarta Sans', 'Ubuntu', 'Segoe UI', system-ui, sans-serif;
+        font-family: 'Ubuntu', 'Noto Sans', 'Liberation Sans', sans-serif;
       }
-      body {
-        padding: 28px;
-        display: flex;
-      }
-      .frame {
-        position: relative;
-        width: 100%;
-        height: 100%;
-        background: #FAF5EB;
-        border: 3px solid #181A19;
-        border-radius: 14px;
-        box-shadow: 10px 10px 0 #181A19;
-        padding: 46px 52px;
+
+      .poster {
+        width: 1200px;
+        height: 630px;
         display: grid;
-        grid-template-columns: 330px 1fr;
-        align-items: center;
-        gap: 48px;
+        grid-template-columns: 720px 480px;
       }
-      .mark {
-        position: absolute;
-        width: 26px;
-        height: 26px;
-        border-color: #EE3C30;
-        border-style: solid;
+
+      .left-panel {
+        background: #F2E7D5;
+        padding: 64px 72px 72px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        border-right: 4px solid #181A19;
       }
-      .mark.tl { top: 14px; left: 14px; border-width: 4px 0 0 4px; }
-      .mark.tr { top: 14px; right: 14px; border-width: 4px 4px 0 0; }
-      .mark.bl { bottom: 14px; left: 14px; border-width: 0 0 4px 4px; }
-      .mark.br { bottom: 14px; right: 14px; border-width: 0 4px 4px 0; }
-      .art {
-        width: 330px;
-        height: 360px;
-        border: 3px solid #181A19;
-        border-radius: 10px;
+
+      .brand-mark {
+        display: block;
+        width: 68px;
+        height: 68px;
+        border: 2px solid #181A19;
+        border-radius: 4px;
+      }
+
+      .title-lockup {
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+      }
+
+      .title {
+        margin: 0;
+        font-size: 112px;
+        font-weight: 700;
+        line-height: 0.94;
+        letter-spacing: -0.045em;
+        color: #181A19;
+      }
+
+      .subtitle {
+        margin: 0;
+        font-size: 34px;
+        font-weight: 500;
+        line-height: 1.2;
+        letter-spacing: -0.015em;
+        color: #47443E;
+      }
+
+      .right-panel {
+        position: relative;
         background-color: #EE3C30;
-        background-image: radial-gradient(rgba(250, 245, 235, 0.36) 2px, transparent 2px);
-        background-size: 12px 12px;
-        box-shadow: 8px 8px 0 #181A19;
         display: flex;
         align-items: center;
         justify-content: center;
+        overflow: hidden;
       }
-      .art img {
-        width: 244px;
-        height: 244px;
+
+      /* Subtle halftone dot band echoing public/logo.png along outer corners */
+      .halftone-edge {
+        position: absolute;
+        inset: 0;
+        background-image: radial-gradient(rgba(242, 231, 213, 0.34) 2px, transparent 2px);
+        background-size: 14px 14px;
+        mask-image: linear-gradient(135deg, transparent 36%, rgba(0, 0, 0, 0.9) 100%);
+        -webkit-mask-image: linear-gradient(135deg, transparent 36%, rgba(0, 0, 0, 0.9) 100%);
+      }
+
+      .art-stage {
+        position: relative;
+        width: 310px;
+        height: 400px;
+      }
+
+      .scan-sheet {
+        position: absolute;
+        left: 21px;
+        top: 22px;
+        width: 268px;
+        height: 356px;
+        transform: rotate(-3deg);
+        transform-origin: center center;
         border: 3px solid #181A19;
-        border-radius: 6px;
-        box-shadow: 6px 6px 0 #181A19;
+        border-radius: 4px;
+        box-shadow: 12px 12px 0 #181A19;
+        overflow: hidden;
+        background: #FFFFFF;
       }
-      .copy {
+
+      .sheet-clean {
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 52%;
+        background: #FFFFFF;
+        padding: 28px 24px 0;
         display: flex;
         flex-direction: column;
         gap: 14px;
       }
-      .eyebrow {
-        margin: 0;
-        font-size: 17px;
-        font-weight: 800;
-        letter-spacing: 0.08em;
-        color: #B82218;
+
+      .sheet-shaded {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 48%;
+        background: #D5CCB9;
+        padding: 22px 24px 0;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
       }
-      .brand {
-        margin: 0;
-        font-size: 68px;
-        font-weight: 800;
-        line-height: 0.98;
-        letter-spacing: -0.03em;
-        color: #181A19;
+
+      .bar-header {
+        width: 62%;
+        height: 16px;
+        background: #181A19;
+        margin-bottom: 8px;
       }
-      .headline {
-        margin: 4px 0 0;
-        font-size: 36px;
-        font-weight: 800;
-        line-height: 1.18;
-        letter-spacing: -0.02em;
-        color: #181A19;
+
+      .bar-line {
+        height: 9px;
+        background: #181A19;
       }
-      .specs {
-        margin: 8px 0 0;
-        padding-top: 16px;
-        border-top: 2px solid #CBBDA6;
-        font-size: 21px;
-        font-weight: 600;
-        line-height: 1.4;
-        color: #47443E;
+
+      .bar-muted {
+        background: #5E584E;
       }
-      .url {
-        margin: 6px 0 0;
-        font-size: 18px;
-        font-weight: 800;
-        color: #181A19;
-        letter-spacing: 0.01em;
+
+      .bar-accent {
+        width: 44%;
+        height: 10px;
+        background: #B82218;
+      }
+
+      .scan-beam {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 52%;
+        height: 7px;
+        transform: translateY(-50%);
+        background: #10CE12;
+        border-top: 2px solid #181A19;
+        border-bottom: 2px solid #181A19;
+        z-index: 2;
+      }
+
+      .crop-overlay {
+        position: absolute;
+        inset: 0;
+        width: 310px;
+        height: 400px;
+        overflow: visible;
+        pointer-events: none;
+        z-index: 3;
       }
     </style>
   </head>
   <body>
-    <div class="frame">
-      <span class="mark tl"></span>
-      <span class="mark tr"></span>
-      <span class="mark bl"></span>
-      <span class="mark br"></span>
-      <div class="art">
-        <img src="${logoUri}" alt="Logo Scammer" width="244" height="244" />
+    <div class="poster">
+      <div class="left-panel">
+        <img class="brand-mark" src="${logoUri}" alt="Logo Scammer" width="68" height="68" />
+        <div class="title-lockup">
+          <h1 class="title">Scammer</h1>
+          <p class="subtitle">Pemindai PDF Offline.</p>
+        </div>
       </div>
-      <div class="copy">
-        <p class="eyebrow">OPEN SOURCE · RUST + WEBASSEMBLY</p>
-        <h1 class="brand">Scammer</h1>
-        <p class="headline">Scan Dokumen ke PDF Gratis & Offline</p>
-        <p class="specs">Tanpa Watermark · Hapus Bayangan · Web & APK Android 3,9 MB · Rust</p>
-        <p class="url">tamaraw01.github.io/scammer</p>
+
+      <div class="right-panel">
+        <div class="halftone-edge"></div>
+        <div class="art-stage">
+          <div class="scan-sheet">
+            <div class="sheet-clean">
+              <div class="bar-header"></div>
+              <div class="bar-line" style="width: 100%"></div>
+              <div class="bar-line" style="width: 88%"></div>
+              <div class="bar-line" style="width: 94%"></div>
+              <div class="bar-accent"></div>
+            </div>
+            <div class="scan-beam"></div>
+            <div class="sheet-shaded">
+              <div class="bar-line bar-muted" style="width: 96%"></div>
+              <div class="bar-line bar-muted" style="width: 78%"></div>
+              <div class="bar-line bar-muted" style="width: 90%"></div>
+              <div class="bar-line bar-muted" style="width: 56%"></div>
+            </div>
+          </div>
+
+          <svg class="crop-overlay" viewBox="0 0 310 400" fill="none">
+            <polygon
+              points="12,29 280,15 298,371 31,385"
+              stroke="#181A19"
+              stroke-width="2.5"
+              stroke-dasharray="7 5"
+            />
+            <rect x="4" y="21" width="16" height="16" fill="#10CE12" stroke="#181A19" stroke-width="3" />
+            <rect x="272" y="7" width="16" height="16" fill="#10CE12" stroke="#181A19" stroke-width="3" />
+            <rect x="290" y="363" width="16" height="16" fill="#10CE12" stroke="#181A19" stroke-width="3" />
+            <rect x="23" y="377" width="16" height="16" fill="#10CE12" stroke="#181A19" stroke-width="3" />
+          </svg>
+        </div>
       </div>
     </div>
   </body>
