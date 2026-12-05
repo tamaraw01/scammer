@@ -66,7 +66,7 @@ async function loadImageElement(file: Blob): Promise<{ img: CanvasImageSource; w
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Gagal membaca data gambar'));
+      el.onerror = () => reject(new Error('Could not decode image data.'));
       el.src = url;
     });
     return {
@@ -85,14 +85,14 @@ export async function decodeImageFile(file: File, maxDim = 2000): Promise<Decode
   const hasValidMime = file.type ? ALLOWED_MIME.has(file.type.toLowerCase()) : false;
   const hasValidExt = ALLOWED_EXT.test(file.name);
   if ((!hasValidMime && !hasValidExt) || file.size === 0) {
-    throw new Error(`Format file "${file.name}" tidak didukung. Gunakan foto JPG, PNG, atau WebP.`);
+    throw new Error(`Unsupported file format "${file.name}". Use JPG, PNG, or WebP photos.`);
   }
 
   let loaded: Awaited<ReturnType<typeof loadImageElement>>;
   try {
     loaded = await loadImageElement(file);
   } catch {
-    throw new Error(`Gambar "${file.name}" rusak atau tidak dapat didekode oleh browser.`);
+    throw new Error(`Image "${file.name}" is damaged or unreadable by this browser.`);
   }
 
   const canvas = document.createElement('canvas');
@@ -105,7 +105,7 @@ export async function decodeImageFile(file: File, maxDim = 2000): Promise<Decode
     canvas.height = targetH;
     const ctx = canvas.getContext('2d');
     if (!ctx) {
-      throw new Error('Kanvas 2D browser tidak tersedia.');
+      throw new Error('Browser 2D canvas is unavailable.');
     }
     ctx.drawImage(loaded.img, 0, 0, targetW, targetH);
     const imageData = ctx.getImageData(0, 0, targetW, targetH);
@@ -113,7 +113,7 @@ export async function decodeImageFile(file: File, maxDim = 2000): Promise<Decode
     const sourceDataUrl = canvas.toDataURL('image/jpeg', 0.92);
 
     return {
-      name: file.name.replace(/\.[^.]+$/, '') || 'Halaman',
+      name: file.name.replace(/\.[^.]+$/, '') || 'Page',
       sourceDataUrl,
       sourceWidth: targetW,
       sourceHeight: targetH,
@@ -215,7 +215,7 @@ export async function listSavedDocuments(): Promise<SavedDocumentRecord[]> {
       if (legacy?.pages && legacy.pages.length > 0) {
         const migrated: SavedDocumentRecord = {
           id: 'migrated-v1',
-          title: legacy.documentTitle || 'Dokumen Pindai',
+          title: legacy.documentTitle || 'Scanned Document',
           pages: legacy.pages,
           activePageId: legacy.activePageId ?? legacy.pages[0]?.id ?? null,
           updatedAt: Date.now(),

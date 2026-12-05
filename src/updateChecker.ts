@@ -2,7 +2,7 @@ import { isTauriRuntime } from './rustEngine';
 
 declare const __APP_VERSION__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '1.3.0';
+export const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '1.3.1';
 export const GITHUB_LATEST_RELEASE_API =
   'https://api.github.com/repos/tamaraw01/scammer/releases/latest';
 export const GITHUB_RELEASES_FALLBACK_URL =
@@ -115,7 +115,7 @@ export async function checkForAppUpdate(options?: {
 
   const fetchFn = options?.fetchImpl ?? (typeof fetch === 'function' ? fetch : null);
   if (!fetchFn) {
-    return { status: 'error', message: 'Fetch API tidak tersedia.' };
+    return { status: 'error', message: 'Fetch API unavailable.' };
   }
 
   const currentVersion = options?.currentVersion ?? APP_VERSION;
@@ -137,7 +137,7 @@ export async function checkForAppUpdate(options?: {
     const json: unknown = await res.json();
     const release = extractReleaseInfo(json);
     if (!release) {
-      return { status: 'error', message: 'Data rilis tidak valid.' };
+      return { status: 'error', message: 'Invalid release payload.' };
     }
     if (isNewerVersion(release.version, currentVersion)) {
       return { status: 'update-available', currentVersion, release };
@@ -146,7 +146,7 @@ export async function checkForAppUpdate(options?: {
   } catch (err) {
     return {
       status: 'error',
-      message: err instanceof Error ? err.message : 'Gagal memeriksa pembaruan.',
+      message: err instanceof Error ? err.message : 'Could not check for updates.',
     };
   } finally {
     if (timer !== null) clearTimeout(timer);

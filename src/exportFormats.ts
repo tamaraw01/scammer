@@ -80,7 +80,7 @@ export function buildStoreZip(entries: ReadonlyArray<ZipEntryInput>, now = new D
   const prepared: PreparedEntry[] = [];
 
   for (const entry of entries) {
-    const cleanName = entry.name.replace(/^\/+/, '') || 'halaman';
+    const cleanName = entry.name.replace(/^\/+/, '') || 'page';
     const nameBytes = encoder.encode(cleanName);
     const localOffset = localSectionBytes;
     localSectionBytes += 30 + nameBytes.length + entry.data.length;
@@ -170,7 +170,7 @@ export function getFormatLabel(format: ExportFormat): string {
  */
 export function stripExportExtension(rawName: string): string {
   const stem = rawName.trim().replace(/\.(pdf|jpe?g|png|webp|zip)$/i, '').replace(/\.+$/, '');
-  return stem || 'dokumen-pindai';
+  return stem || 'scanned-document';
 }
 
 /**

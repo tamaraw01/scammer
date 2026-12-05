@@ -66,7 +66,7 @@ export function dataUrlToUint8Array(dataUrl: string): Uint8Array {
 // Assemble a PDF 1.4 binary with JPEG DCTDecode image XObjects and bottom-up page coordinates.
 export function exportPagesToPdf(pages: RenderedPdfPage[], options: PdfExportOptions): Uint8Array {
   if (pages.length === 0) {
-    throw new Error('Tidak ada halaman untuk diekspor ke PDF');
+    throw new Error('No pages to export to PDF.');
   }
 
   const enc = new TextEncoder();

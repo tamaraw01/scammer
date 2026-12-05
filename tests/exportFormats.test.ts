@@ -18,13 +18,13 @@ describe('exportFormats', () => {
   it('builds valid PKZIP 2.0 STORE archive with multiple entries and exact offsets', () => {
     const enc = new TextEncoder();
     const dec = new TextDecoder();
-    const fileA = enc.encode('Halaman pertama');
+    const fileA = enc.encode('First page');
     const fileB = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9]);
 
     const zip = buildStoreZip(
       [
-        { name: 'dokumen-01.txt', data: fileA },
-        { name: 'dokumen-02.jpg', data: fileB },
+        { name: 'document-01.txt', data: fileA },
+        { name: 'document-02.jpg', data: fileB },
       ],
       new Date(2026, 5, 1, 10, 30, 0),
     );
@@ -45,7 +45,7 @@ describe('exportFormats', () => {
     const firstLocalOffset = view.getUint32(cdOffset + 42, true);
     expect(firstLocalOffset).toBe(0);
     const firstNameLen = view.getUint16(0 + 26, true);
-    expect(dec.decode(zip.slice(30, 30 + firstNameLen))).toBe('dokumen-01.txt');
+    expect(dec.decode(zip.slice(30, 30 + firstNameLen))).toBe('document-01.txt');
     const firstDataStart = 30 + firstNameLen;
     expect(zip.slice(firstDataStart, firstDataStart + fileA.length)).toEqual(fileA);
 
@@ -56,7 +56,7 @@ describe('exportFormats', () => {
     expect(view.getUint32(secondLocalOffset, true)).toBe(0x04034b50);
     const secondNameLen = view.getUint16(secondLocalOffset + 26, true);
     expect(dec.decode(zip.slice(secondLocalOffset + 30, secondLocalOffset + 30 + secondNameLen))).toBe(
-      'dokumen-02.jpg',
+      'document-02.jpg',
     );
     const secondDataStart = secondLocalOffset + 30 + secondNameLen;
     expect(zip.slice(secondDataStart, secondDataStart + fileB.length)).toEqual(fileB);
@@ -64,7 +64,7 @@ describe('exportFormats', () => {
 
   it('swaps filename extensions cleanly across formats, scopes, and page counts', () => {
     expect(stripExportExtension('Catatan-Rapat.PDF')).toBe('Catatan-Rapat');
-    expect(stripExportExtension('   ')).toBe('dokumen-pindai');
+    expect(stripExportExtension('   ')).toBe('scanned-document');
 
     expect(swapExportExtension('nota.pdf', 'jpeg', 'active', 2)).toBe('nota.jpg');
     expect(swapExportExtension('nota.jpg', 'png', 'long', 2)).toBe('nota.png');

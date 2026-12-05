@@ -2,10 +2,10 @@ import { clamp01 } from './geometry';
 import type { Quad } from './types';
 
 const CORNER_LABELS = [
-  'Geser sudut kiri atas',
-  'Geser sudut kanan atas',
-  'Geser sudut kanan bawah',
-  'Geser sudut kiri bawah',
+  'Drag top-left corner',
+  'Drag top-right corner',
+  'Drag bottom-right corner',
+  'Drag bottom-left corner',
 ] as const;
 
 export interface CropOverlayController {

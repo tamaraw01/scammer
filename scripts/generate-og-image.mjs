@@ -11,7 +11,7 @@ async function generate() {
   const logoUri = `data:image/png;base64,${logoBytes.toString('base64')}`;
 
   const html = `<!doctype html>
-<html lang="id">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <style>
@@ -40,7 +40,7 @@ async function generate() {
 
       .left-panel {
         background: #F2E7D5;
-        padding: 64px 72px 72px;
+        padding: 64px 72px 84px;
         display: flex;
         flex-direction: column;
         justify-content: space-between;
@@ -194,10 +194,10 @@ async function generate() {
   <body>
     <div class="poster">
       <div class="left-panel">
-        <img class="brand-mark" src="${logoUri}" alt="Logo Scammer" width="68" height="68" />
+        <img class="brand-mark" src="${logoUri}" alt="Scammer logo" width="68" height="68" />
         <div class="title-lockup">
           <h1 class="title">Scammer</h1>
-          <p class="subtitle">Pemindai PDF Offline.</p>
+          <p class="subtitle">Offline PDF Scanner.</p>
         </div>
       </div>
 
