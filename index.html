@@ -62,12 +62,11 @@
           </svg>
           <span class="btn-label-hide-xs">Kamera</span>
         </button>
-        <button type="button" id="btn-export-pdf" class="btn btn-primary" disabled aria-label="Ekspor PDF">
+        <button type="button" id="btn-export" class="btn btn-primary" disabled aria-label="Unduh atau ekspor dokumen">
           <svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true">
-            <path d="M5 2.5h7l3 3v12H5z" />
-            <path d="M12 2.5v3h3M10 9v5M7.5 12l2.5 2.5L12.5 12" />
+            <path d="M10 3.5v9M6.5 9.5 10 13l3.5-3.5M3.5 14v2.5h13V14" />
           </svg>
-          <span>PDF</span>
+          <span>Unduh</span>
         </button>
         <button
           type="button"
@@ -197,9 +196,6 @@
               </button>
               <button type="button" id="btn-compare" class="btn btn-small btn-secondary" aria-pressed="false" aria-label="Bandingkan asli" hidden>
                 Asli
-              </button>
-              <button type="button" id="btn-download-png" class="btn btn-small btn-secondary" aria-label="Unduh PNG">
-                PNG
               </button>
             </div>
           </div>
@@ -347,81 +343,103 @@
       </div>
     </dialog>
 
-    <dialog id="pdf-dialog" class="modal-dialog" aria-labelledby="pdf-dialog-title">
+    <dialog id="export-dialog" class="modal-dialog" aria-labelledby="export-dialog-title">
       <div class="modal-header">
-        <h2 id="pdf-dialog-title" class="panel-heading">Ekspor PDF</h2>
-        <button type="button" id="btn-cancel-pdf" class="btn btn-small btn-secondary" aria-label="Tutup dialog PDF">Tutup</button>
+        <h2 id="export-dialog-title" class="panel-heading">Unduh / Ekspor</h2>
+        <button type="button" id="btn-cancel-export" class="btn btn-small btn-secondary" aria-label="Tutup dialog ekspor">Tutup</button>
       </div>
-      <form id="pdf-form" class="modal-body" method="dialog">
-        <p id="pdf-summary" class="inspector-meta"></p>
+      <form id="export-form" class="modal-body" method="dialog">
+        <p id="export-summary" class="inspector-meta"></p>
 
         <div class="field-group">
-          <label for="pdf-filename">Nama file</label>
-          <input id="pdf-filename" type="text" class="text-input" value="dokumen-pindai.pdf" required />
-        </div>
-
-        <div class="form-grid-2">
-          <div class="field-group">
-            <label for="pdf-page-size">Ukuran</label>
-            <select id="pdf-page-size" class="text-input">
-              <option value="a4">A4</option>
-              <option value="letter">Letter</option>
-              <option value="auto">Asli</option>
-            </select>
-          </div>
-
-          <div class="field-group">
-            <label for="pdf-orientation">Orientasi</label>
-            <select id="pdf-orientation" class="text-input">
-              <option value="auto">Otomatis</option>
-              <option value="portrait">Potret</option>
-              <option value="landscape">Lanskap</option>
-            </select>
+          <span id="export-format-label">Format file</span>
+          <div class="format-selector" role="group" aria-labelledby="export-format-label">
+            <button type="button" class="btn btn-small btn-secondary format-btn" data-export-format="pdf" aria-pressed="true">PDF</button>
+            <button type="button" class="btn btn-small btn-secondary format-btn" data-export-format="jpeg" aria-pressed="false">JPEG</button>
+            <button type="button" class="btn btn-small btn-secondary format-btn" data-export-format="png" aria-pressed="false">PNG</button>
+            <button type="button" class="btn btn-small btn-secondary format-btn" data-export-format="webp" aria-pressed="false">WebP</button>
           </div>
         </div>
 
-        <div class="form-grid-2">
+        <div id="export-scope-group" class="field-group" hidden>
+          <label for="export-scope">Halaman</label>
+          <select id="export-scope" class="text-input">
+            <option value="active">Halaman aktif saja</option>
+            <option value="zip">Semua halaman (ZIP)</option>
+            <option value="long">Gabung jadi 1 gambar panjang</option>
+          </select>
+        </div>
+
+        <div class="field-group">
+          <label for="export-filename">Nama file</label>
+          <input id="export-filename" type="text" class="text-input" value="dokumen-pindai.pdf" required />
+        </div>
+
+        <div id="export-pdf-options" class="control-stack">
+          <div class="form-grid-2">
+            <div class="field-group">
+              <label for="export-page-size">Ukuran</label>
+              <select id="export-page-size" class="text-input">
+                <option value="a4">A4</option>
+                <option value="letter">Letter</option>
+                <option value="auto">Asli</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="export-orientation">Orientasi</label>
+              <select id="export-orientation" class="text-input">
+                <option value="auto">Otomatis</option>
+                <option value="portrait">Potret</option>
+                <option value="landscape">Lanskap</option>
+              </select>
+            </div>
+          </div>
+
           <div class="field-group">
-            <label for="pdf-margin">Margin</label>
-            <select id="pdf-margin" class="text-input">
+            <label for="export-margin">Margin</label>
+            <select id="export-margin" class="text-input">
               <option value="0">0 pt</option>
               <option value="18" selected>18 pt</option>
               <option value="36">36 pt</option>
             </select>
           </div>
+        </div>
 
-          <div class="field-group">
-            <label for="pdf-quality">Kualitas (<span id="pdf-quality-val" class="tabular-val">88%</span>)</label>
-            <input id="pdf-quality" type="range" min="50" max="98" value="88" />
+        <div id="export-quality-group" class="slider-row">
+          <div class="slider-header">
+            <label for="export-quality">Kualitas</label>
+            <span id="export-quality-val" class="tabular-val">88%</span>
           </div>
+          <input id="export-quality" type="range" min="50" max="98" value="88" />
         </div>
 
         <div class="checkbox-row">
-          <input id="pdf-watermark-enabled" type="checkbox" />
-          <label for="pdf-watermark-enabled">Watermark teks</label>
+          <input id="export-watermark-enabled" type="checkbox" />
+          <label for="export-watermark-enabled">Watermark teks</label>
         </div>
 
-        <div id="pdf-watermark-fields" class="watermark-box" hidden>
+        <div id="export-watermark-fields" class="watermark-box" hidden>
           <div class="field-group">
-            <label for="pdf-watermark-text">Teks watermark</label>
-            <input id="pdf-watermark-text" type="text" class="text-input" value="SALINAN" maxlength="48" />
+            <label for="export-watermark-text">Teks watermark</label>
+            <input id="export-watermark-text" type="text" class="text-input" value="SALINAN" maxlength="48" />
           </div>
           <div class="slider-row">
             <div class="slider-header">
-              <label for="pdf-watermark-opacity">Opasitas</label>
-              <span id="pdf-watermark-opacity-val" class="tabular-val">18%</span>
+              <label for="export-watermark-opacity">Opasitas</label>
+              <span id="export-watermark-opacity-val" class="tabular-val">18%</span>
             </div>
-            <input id="pdf-watermark-opacity" type="range" min="8" max="45" value="18" />
+            <input id="export-watermark-opacity" type="range" min="8" max="45" value="18" />
           </div>
           <div class="checkbox-row">
-            <input id="pdf-watermark-tiled" type="checkbox" />
-            <label for="pdf-watermark-tiled">Pola penuh</label>
+            <input id="export-watermark-tiled" type="checkbox" />
+            <label for="export-watermark-tiled">Pola penuh</label>
           </div>
         </div>
 
         <div class="modal-footer">
-          <button type="button" id="btn-pdf-back" class="btn btn-secondary">Batal</button>
-          <button type="submit" id="btn-confirm-pdf" class="btn btn-primary">Unduh PDF</button>
+          <button type="button" id="btn-export-back" class="btn btn-secondary">Batal</button>
+          <button type="submit" id="btn-confirm-export" class="btn btn-primary">Unduh PDF</button>
         </div>
       </form>
     </dialog>

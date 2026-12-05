@@ -8,6 +8,23 @@ import { chromium } from 'playwright-core';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PREVIEW_URL = 'http://127.0.0.1:4173';
 
+function readJpegDimensions(buf) {
+  let offset = 2;
+  while (offset + 8 < buf.length) {
+    if (buf[offset] !== 0xff) break;
+    const marker = buf[offset + 1];
+    const segLen = buf.readUInt16BE(offset + 2);
+    if (marker >= 0xc0 && marker <= 0xc3) {
+      return {
+        height: buf.readUInt16BE(offset + 5),
+        width: buf.readUInt16BE(offset + 7),
+      };
+    }
+    offset += 2 + segLen;
+  }
+  return null;
+}
+
 function waitForServer(url, timeoutMs = 15000) {
   const start = Date.now();
   return new Promise((resolve, reject) => {
@@ -118,7 +135,7 @@ async function run() {
       const hasHeader = Boolean(document.querySelector('header'));
       const hasEmDash = document.body.innerText.includes('—');
       const importCursor = getComputedStyle(document.getElementById('btn-import')).cursor;
-      const disabledCursor = getComputedStyle(document.getElementById('btn-export-pdf')).cursor;
+      const disabledCursor = getComputedStyle(document.getElementById('btn-export')).cursor;
       return { h1s, lang, title, viewport, hasMain, hasHeader, hasEmDash, importCursor, disabledCursor };
     });
 
@@ -131,14 +148,15 @@ async function run() {
     assert.equal(docAudit.viewport.includes('user-scalable=no'), false);
     assert.equal(docAudit.importCursor, 'pointer');
     assert.equal(docAudit.disabledCursor, 'not-allowed');
-    evidence.push('Document semantics & cursors: lang=id, 1 h1, zero em dashes, cursor pointer/not-allowed verified.');
+    assert.equal(await page.locator('#btn-download-png').count(), 0, 'Only one unified export button should exist');
+    evidence.push('Document semantics, single export CTA & cursors: lang=id, 1 h1, zero em dashes, no #btn-download-png.');
 
     // 2. Empty state, visibility invariants, and keyboard Tab focus progression
     assert.equal(await page.isVisible('#empty-state'), true);
     assert.equal(await page.isVisible('#workspace-shell'), false);
     assert.equal(await page.isVisible('#error-banner'), false);
     assert.equal(await page.isVisible('#loading-banner'), false);
-    assert.equal(await page.isDisabled('#btn-export-pdf'), true);
+    assert.equal(await page.isDisabled('#btn-export'), true);
 
     const focusedIds = [];
     for (let i = 0; i < 4; i++) {
@@ -251,7 +269,7 @@ async function run() {
     assert.equal(await page.locator('#annot-list li').count(), 0);
     evidence.push('Annotate panel: redact block, ink stroke, text note ("LUNAS"), undo, and clear all.');
 
-    // 6. Rotate, page reorder/duplicate/delete, and PNG download
+    // 6. Rotate, page reorder/duplicate/delete
     await page.click('#btn-rotate-right');
     await page.click('#btn-rotate-left');
     await page.locator('.page-card').first().getByRole('button', { name: /Duplikat/ }).click();
@@ -259,15 +277,7 @@ async function run() {
     await page.locator('.page-card').first().getByRole('button', { name: /turun/i }).click();
     await page.locator('.page-card').nth(1).getByRole('button', { name: /Hapus/ }).click();
     assert.equal(await page.locator('#page-list li').count(), 2);
-
-    const pngDownloadPromise = page.waitForEvent('download');
-    await page.click('#btn-download-png');
-    const pngDownload = await pngDownloadPromise;
-    const pngPath = await pngDownload.path();
-    const pngBytes = await fs.readFile(pngPath);
-    assert.equal(pngBytes[0], 0x89);
-    assert.equal(pngBytes[1], 0x50);
-    evidence.push('Page stack & PNG export: rotate, duplicate, move, delete, and valid PNG signature downloaded.');
+    evidence.push('Page stack controls: rotate left/right, duplicate, reorder down, and delete leaving 2 pages.');
 
     // 7. Camera modal open, fallback error state, and Escape close
     await page.click('#btn-camera');
@@ -278,22 +288,109 @@ async function run() {
     assert.equal(await page.evaluate(() => document.getElementById('camera-dialog').open), false);
     evidence.push('Camera dialog: opens, surfaces unavailable camera alert gracefully, closes on Escape.');
 
-    // 8. Export PDF modal with A4 + watermark
-    await page.click('#btn-export-pdf');
-    assert.equal(await page.evaluate(() => document.getElementById('pdf-dialog').open), true);
-    assert.ok((await page.textContent('#pdf-summary'))?.includes('2 halaman'));
-    await page.selectOption('#pdf-page-size', 'a4');
-    await page.check('#pdf-watermark-enabled');
-    await page.fill('#pdf-watermark-text', 'ARSIP');
+    // 8. Unified multi-format Export modal (JPEG active, PNG, WebP, JPEG ZIP, JPEG long stitched, PDF A4 + watermark)
+    await page.click('#btn-export');
+    assert.equal(await page.evaluate(() => document.getElementById('export-dialog').open), true);
+    assert.ok((await page.textContent('#export-summary'))?.includes('2 halaman'));
+    assert.equal(await page.isVisible('#export-pdf-options'), true);
+    assert.equal(await page.isVisible('#export-scope-group'), false);
+
+    // 8a. Select JPEG -> scope appears, PDF options hide, filename swaps to .jpg, save modal screenshot
+    await page.click('[data-export-format="jpeg"]');
+    assert.equal(await page.getAttribute('[data-export-format="jpeg"]', 'aria-pressed'), 'true');
+    assert.equal(await page.isVisible('#export-scope-group'), true);
+    assert.equal(await page.isVisible('#export-pdf-options'), false);
+    assert.equal(await page.isVisible('#export-quality-group'), true);
+    assert.ok((await page.inputValue('#export-filename')).endsWith('.jpg'));
+    await saveShot('shot-export-dialog.png');
+
+    const jpgSinglePromise = page.waitForEvent('download');
+    await page.click('#btn-confirm-export');
+    const jpgSingleDownload = await jpgSinglePromise;
+    assert.ok(jpgSingleDownload.suggestedFilename().endsWith('.jpg'));
+    const jpgSingleBytes = await fs.readFile(await jpgSingleDownload.path());
+    assert.equal(jpgSingleBytes[0], 0xff);
+    assert.equal(jpgSingleBytes[1], 0xd8);
+    assert.equal(jpgSingleBytes[2], 0xff);
+    const singleDims = readJpegDimensions(jpgSingleBytes);
+    assert.ok(singleDims && singleDims.height > 100);
+
+    // 8b. PNG (quality slider hides, valid PNG signature)
+    await page.click('#btn-export');
+    await page.click('[data-export-format="png"]');
+    assert.equal(await page.isVisible('#export-quality-group'), false);
+    assert.ok((await page.inputValue('#export-filename')).endsWith('.png'));
+    const pngPromise = page.waitForEvent('download');
+    await page.click('#btn-confirm-export');
+    const pngDownload = await pngPromise;
+    assert.ok(pngDownload.suggestedFilename().endsWith('.png'));
+    const pngBytes = await fs.readFile(await pngDownload.path());
+    assert.deepEqual(Array.from(pngBytes.subarray(0, 4)), [0x89, 0x50, 0x4e, 0x47]);
+
+    // 8c. WebP (quality slider visible, valid RIFF....WEBP signature)
+    await page.click('#btn-export');
+    await page.click('[data-export-format="webp"]');
+    assert.equal(await page.isVisible('#export-quality-group'), true);
+    assert.ok((await page.inputValue('#export-filename')).endsWith('.webp'));
+    const webpPromise = page.waitForEvent('download');
+    await page.click('#btn-confirm-export');
+    const webpDownload = await webpPromise;
+    assert.ok(webpDownload.suggestedFilename().endsWith('.webp'));
+    const webpBytes = await fs.readFile(await webpDownload.path());
+    assert.equal(webpBytes.subarray(0, 4).toString('ascii'), 'RIFF');
+    assert.equal(webpBytes.subarray(8, 12).toString('ascii'), 'WEBP');
+
+    // 8d. Multi-page JPEG as ZIP archive
+    await page.click('#btn-export');
+    await page.click('[data-export-format="jpeg"]');
+    await page.selectOption('#export-scope', 'zip');
+    assert.ok((await page.inputValue('#export-filename')).endsWith('.zip'));
+    assert.equal((await page.textContent('#btn-confirm-export'))?.trim(), 'Unduh ZIP');
+    const zipPromise = page.waitForEvent('download');
+    await page.click('#btn-confirm-export');
+    const zipDownload = await zipPromise;
+    assert.ok(zipDownload.suggestedFilename().endsWith('.zip'));
+    const zipBytes = await fs.readFile(await zipDownload.path());
+    assert.deepEqual(Array.from(zipBytes.subarray(0, 4)), [0x50, 0x4b, 0x03, 0x04]);
+    const zipEocdOffset = zipBytes.length - 22;
+    assert.deepEqual(Array.from(zipBytes.subarray(zipEocdOffset, zipEocdOffset + 4)), [0x50, 0x4b, 0x05, 0x06]);
+    const zipText = zipBytes.toString('latin1');
+    assert.ok(zipText.includes('-01.jpg'));
+    assert.ok(zipText.includes('-02.jpg'));
+
+    // 8e. Multi-page JPEG stitched vertical long image
+    await page.click('#btn-export');
+    await page.click('[data-export-format="jpeg"]');
+    await page.selectOption('#export-scope', 'long');
+    assert.ok((await page.inputValue('#export-filename')).endsWith('.jpg'));
+    const longPromise = page.waitForEvent('download');
+    await page.click('#btn-confirm-export');
+    const longDownload = await longPromise;
+    assert.ok(longDownload.suggestedFilename().endsWith('.jpg'));
+    const longBytes = await fs.readFile(await longDownload.path());
+    assert.equal(longBytes[0], 0xff);
+    assert.equal(longBytes[1], 0xd8);
+    const longDims = readJpegDimensions(longBytes);
+    assert.ok(longDims && longDims.height > singleDims.height * 1.5, 'Stitched long image should exceed 1.5x single page height');
+
+    // 8f. PDF A4 + watermark
+    await page.click('#btn-export');
+    await page.click('[data-export-format="pdf"]');
+    assert.equal(await page.isVisible('#export-pdf-options'), true);
+    assert.equal(await page.isVisible('#export-scope-group'), false);
+    assert.ok((await page.inputValue('#export-filename')).endsWith('.pdf'));
+    await page.selectOption('#export-page-size', 'a4');
+    await page.check('#export-watermark-enabled');
+    await page.fill('#export-watermark-text', 'ARSIP');
     const pdfDownloadPromise = page.waitForEvent('download');
-    await page.click('#btn-confirm-pdf');
+    await page.click('#btn-confirm-export');
     const pdfDownload = await pdfDownloadPromise;
     const pdfPath = await pdfDownload.path();
     const pdfText = (await fs.readFile(pdfPath)).toString('latin1');
     assert.ok(pdfText.startsWith('%PDF-1.4'));
     assert.ok(pdfText.includes('/Count 2'));
     assert.ok(pdfText.includes('/MediaBox [0 0 595 842]'));
-    evidence.push('PDF export dialog: generated 2-page A4 PDF (%PDF-1.4, /Count 2, custom watermark).');
+    evidence.push('Unified #btn-export dialog verified: JPEG single, PNG, WebP, multi-page ZIP (-01.jpg/-02.jpg), stitched long JPEG, and 2-page A4 PDF with watermark.');
 
     // 9. Error state via invalid upload
     const tmpTxt = path.join(os.tmpdir(), 'invalid-upload.txt');
@@ -366,7 +463,34 @@ async function run() {
     assert.ok(bottomCheck.resetBottom <= bottomCheck.barTop + 1, 'Fixed mobile bottom bar must not cover inspector actions');
     await page.evaluate(() => window.scrollTo(0, 0));
     await saveShot('shot-mobile-375.png');
-    evidence.push('Responsive & mobile drawer: zero overflow at 1280/820/375px, all visible buttons >=44px, fixed bottom bar clears inspector content, mobile drawer opens & closes via Escape.');
+
+    await page.click('#btn-export');
+    const mobileModalCheck = await page.evaluate(() => {
+      const dialog = document.getElementById('export-dialog');
+      const rect = dialog.getBoundingClientRect();
+      const badTiles = [];
+      for (const btn of dialog.querySelectorAll('button')) {
+        if (getComputedStyle(btn).display === 'none' || btn.closest('[hidden]')) continue;
+        const r = btn.getBoundingClientRect();
+        if (r.width < 44 || r.height < 44) {
+          badTiles.push(`${btn.textContent?.trim()}: ${Math.round(r.width)}x${Math.round(r.height)}`);
+        }
+      }
+      return {
+        open: dialog.open,
+        scrollW: document.documentElement.scrollWidth,
+        innerW: window.innerWidth,
+        dialogRight: rect.right,
+        badTiles,
+      };
+    });
+    assert.equal(mobileModalCheck.open, true);
+    assert.ok(mobileModalCheck.scrollW <= mobileModalCheck.innerW);
+    assert.ok(mobileModalCheck.dialogRight <= mobileModalCheck.innerW + 1);
+    assert.deepEqual(mobileModalCheck.badTiles, [], `Mobile export modal tap target <44px: ${mobileModalCheck.badTiles.join(', ')}`);
+    await page.keyboard.press('Escape');
+
+    evidence.push('Responsive & mobile drawer: zero overflow at 1280/820/375px, all visible buttons >=44px (including #export-dialog format tiles), fixed bottom bar clears inspector content, mobile drawer opens & closes via Escape.');
 
     assert.deepEqual(consoleErrors, [], `Console errors observed: ${consoleErrors.join('; ')}`);
     assert.deepEqual(pageErrors, [], `Page errors observed: ${pageErrors.join('; ')}`);
