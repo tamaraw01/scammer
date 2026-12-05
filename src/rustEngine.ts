@@ -1,0 +1,429 @@
+import { applyFilterPipeline, rotateRgba } from './filters';
+import { computeOutputDimensions, detectDocumentCorners, warpPerspective } from './geometry';
+import { exportPagesToPdf, type RenderedPdfPage } from './pdfExporter';
+import type { Adjustments, FilterPreset, PdfExportOptions, Point, Quad, Rotation } from './types';
+
+export type RustEngineKind = 'rust-native' | 'rust-wasm' | 'ts-fallback';
+
+interface WasmExports {
+  memory: WebAssembly.Memory;
+  alloc(len: number): number;
+  dealloc(ptr: number, len: number): void;
+  result_ptr(): number;
+  result_len(): number;
+  result_width(): number;
+  result_height(): number;
+  free_result(): void;
+  detect_corners_rgba(ptr: number, width: number, height: number): number;
+  process_page_rgba(
+    ptr: number,
+    srcW: number,
+    srcH: number,
+    tlX: number,
+    tlY: number,
+    trX: number,
+    trY: number,
+    brX: number,
+    brY: number,
+    blX: number,
+    blY: number,
+    maxDim: number,
+    preset: number,
+    brightness: number,
+    contrast: number,
+    sharpness: number,
+    rotation: number,
+  ): number;
+  export_pdf_pack(ptr: number, len: number): number;
+}
+
+interface TauriInternals {
+  invoke<T = unknown>(
+    cmd: string,
+    payload?: unknown,
+    options?: { headers?: Record<string, string> },
+  ): Promise<T>;
+}
+
+const PRESET_TO_CODE: Record<FilterPreset, number> = {
+  original: 0,
+  smart_hd: 1,
+  enhance: 2,
+  brighten: 3,
+  deshadow: 4,
+  grayscale: 5,
+  bw: 6,
+  ink_save: 7,
+  sharpen: 8,
+};
+
+const PAGE_SIZE_CODE = { auto: 0, a4: 1, letter: 2 } as const;
+const ORIENTATION_CODE = { auto: 0, portrait: 1, landscape: 2 } as const;
+
+let activeKind: RustEngineKind = 'ts-fallback';
+let wasmExports: WasmExports | null = null;
+let initPromise: Promise<RustEngineKind> | null = null;
+
+function getTauriInternals(): TauriInternals | null {
+  if (typeof window === 'undefined') return null;
+  const internals = (window as unknown as { __TAURI_INTERNALS__?: TauriInternals }).__TAURI_INTERNALS__;
+  return internals && typeof internals.invoke === 'function' ? internals : null;
+}
+
+export function isTauriRuntime(): boolean {
+  return getTauriInternals() !== null;
+}
+
+function isAndroidUserAgent(): boolean {
+  return typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  const chunks: string[] = [];
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    chunks.push(String.fromCharCode(...slice));
+  }
+  return btoa(chunks.join(''));
+}
+
+function toUint8ArrayResponse(resp: unknown): Uint8Array {
+  if (resp instanceof Uint8Array) return resp;
+  if (resp instanceof ArrayBuffer) return new Uint8Array(resp);
+  if (Array.isArray(resp)) return new Uint8Array(resp as number[]);
+  throw new Error('Unexpected binary IPC response format');
+}
+
+async function loadWasmModule(): Promise<WasmExports | null> {
+  if (typeof WebAssembly === 'undefined') return null;
+
+  try {
+    const nodeProc = (globalThis as unknown as { process?: { versions?: { node?: string }; cwd(): string } }).process;
+    if (typeof window === 'undefined' && nodeProc?.versions?.node) {
+      const nodeFsMod = 'node:fs/promises';
+      const nodePathMod = 'node:path';
+      const fs = await import(/* @vite-ignore */ nodeFsMod);
+      const path = await import(/* @vite-ignore */ nodePathMod);
+      const wasmPath = path.resolve(nodeProc.cwd(), 'public', 'wasm', 'scammer_wasm.wasm');
+      const wasmBytes = await fs.readFile(wasmPath);
+      const instantiated = await WebAssembly.instantiate(wasmBytes);
+      return instantiated.instance.exports as unknown as WasmExports;
+    }
+
+    if (typeof fetch !== 'function') return null;
+    const envBase =
+      typeof import.meta !== 'undefined' && (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL;
+    const base = envBase || './';
+    const wasmUrl = `${base.endsWith('/') ? base : `${base}/`}wasm/scammer_wasm.wasm`;
+
+    if (typeof WebAssembly.instantiateStreaming === 'function') {
+      try {
+        const res = await fetch(wasmUrl);
+        if (res.ok) {
+          const instantiated = await WebAssembly.instantiateStreaming(res);
+          return instantiated.instance.exports as unknown as WasmExports;
+        }
+      } catch {
+        // Retry with ArrayBuffer instantiation when response lacks application/wasm MIME.
+      }
+    }
+
+    const res = await fetch(wasmUrl);
+    if (!res.ok) return null;
+    const bytes = await res.arrayBuffer();
+    const instantiated = await WebAssembly.instantiate(bytes);
+    return instantiated.instance.exports as unknown as WasmExports;
+  } catch {
+    return null;
+  }
+}
+
+export async function initRustEngine(): Promise<RustEngineKind> {
+  if (initPromise) return initPromise;
+
+  initPromise = (async () => {
+    if (getTauriInternals()) {
+      activeKind = 'rust-native';
+      return activeKind;
+    }
+    const exports = await loadWasmModule();
+    if (exports && typeof exports.process_page_rgba === 'function') {
+      wasmExports = exports;
+      activeKind = 'rust-wasm';
+      return activeKind;
+    }
+    activeKind = 'ts-fallback';
+    return activeKind;
+  })();
+
+  return initPromise;
+}
+
+export function getActiveEngineKind(): RustEngineKind {
+  return activeKind;
+}
+
+export function resetRustEngineForTest(): void {
+  activeKind = 'ts-fallback';
+  wasmExports = null;
+  initPromise = null;
+}
+
+function copyIntoWasm(wasm: WasmExports, data: Uint8Array): number {
+  const ptr = wasm.alloc(data.byteLength);
+  if (!ptr) {
+    throw new Error('WASM allocation failed');
+  }
+  new Uint8Array(wasm.memory.buffer, ptr, data.byteLength).set(data);
+  return ptr;
+}
+
+function takeWasmResultBytes(wasm: WasmExports): { data: Uint8Array; width: number; height: number } {
+  const ptr = wasm.result_ptr();
+  const len = wasm.result_len();
+  const width = wasm.result_width();
+  const height = wasm.result_height();
+  const copied = len > 0 && ptr !== 0 ? new Uint8Array(wasm.memory.buffer, ptr, len).slice() : new Uint8Array(0);
+  wasm.free_result();
+  return { data: copied, width, height };
+}
+
+export async function detectDocumentCornersAccelerated(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+): Promise<{ corners: Quad; confidence: 'detected' | 'fallback' }> {
+  await initRustEngine();
+  const raw = new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength);
+
+  const tauri = getTauriInternals();
+  if (activeKind === 'rust-native' && tauri) {
+    try {
+      const dto = await (isAndroidUserAgent()
+        ? tauri.invoke<{ corners: Point[]; confidence: 'detected' | 'fallback' }>('detect_corners_native', {
+            payloadB64: uint8ToBase64(raw),
+            width,
+            height,
+          })
+        : tauri.invoke<{ corners: Point[]; confidence: 'detected' | 'fallback' }>('detect_corners_native', raw, {
+            headers: {
+              'x-width': String(width),
+              'x-height': String(height),
+            },
+          }));
+      if (dto?.corners?.length === 4) {
+        return {
+          corners: dto.corners as Quad,
+          confidence: dto.confidence,
+        };
+      }
+    } catch {
+      // Fall back cleanly to WASM or TS implementation below.
+    }
+  }
+
+  if (wasmExports) {
+    const ptr = copyIntoWasm(wasmExports, raw);
+    try {
+      const status = wasmExports.detect_corners_rgba(ptr, width, height);
+      if (status >= 0) {
+        const res = takeWasmResultBytes(wasmExports);
+        if (res.data.byteLength === 32) {
+          const dv = new DataView(res.data.buffer, res.data.byteOffset, 32);
+          const corners: Quad = [
+            { x: dv.getFloat32(0, true), y: dv.getFloat32(4, true) },
+            { x: dv.getFloat32(8, true), y: dv.getFloat32(12, true) },
+            { x: dv.getFloat32(16, true), y: dv.getFloat32(20, true) },
+            { x: dv.getFloat32(24, true), y: dv.getFloat32(28, true) },
+          ];
+          return {
+            corners,
+            confidence: status === 1 ? 'detected' : 'fallback',
+          };
+        }
+      } else {
+        wasmExports.free_result();
+      }
+    } finally {
+      wasmExports.dealloc(ptr, raw.byteLength);
+    }
+  }
+
+  return detectDocumentCorners(rgba, width, height);
+}
+
+export async function processPageAccelerated(
+  srcRgba: Uint8ClampedArray,
+  srcW: number,
+  srcH: number,
+  quad: Quad,
+  maxDim: number,
+  preset: FilterPreset,
+  adj: Adjustments,
+  rotation: Rotation,
+): Promise<{ data: Uint8ClampedArray<ArrayBuffer>; width: number; height: number }> {
+  await initRustEngine();
+  const raw = new Uint8Array(srcRgba.buffer, srcRgba.byteOffset, srcRgba.byteLength);
+
+  const tauri = getTauriInternals();
+  if (activeKind === 'rust-native' && tauri) {
+    try {
+      const params = {
+        srcW,
+        srcH,
+        quad,
+        maxDim,
+        preset,
+        adj,
+        rotation,
+      };
+      const resp = await (isAndroidUserAgent()
+        ? tauri.invoke('process_page_native', {
+            payloadB64: uint8ToBase64(raw),
+            params,
+          })
+        : tauri.invoke('process_page_native', raw, {
+            headers: {
+              'x-params': JSON.stringify(params),
+            },
+          }));
+      const packed = toUint8ArrayResponse(resp);
+      if (packed.byteLength >= 8) {
+        const dv = new DataView(packed.buffer, packed.byteOffset, packed.byteLength);
+        const outW = dv.getUint32(0, true);
+        const outH = dv.getUint32(4, true);
+        const rgbaOut = new Uint8ClampedArray(packed.subarray(8));
+        if (rgbaOut.byteLength === outW * outH * 4) {
+          return { data: rgbaOut, width: outW, height: outH };
+        }
+      }
+    } catch {
+      // Fall back to WASM or TypeScript pipeline on IPC error.
+    }
+  }
+
+  if (wasmExports) {
+    const ptr = copyIntoWasm(wasmExports, raw);
+    try {
+      const ok = wasmExports.process_page_rgba(
+        ptr,
+        srcW,
+        srcH,
+        quad[0].x,
+        quad[0].y,
+        quad[1].x,
+        quad[1].y,
+        quad[2].x,
+        quad[2].y,
+        quad[3].x,
+        quad[3].y,
+        maxDim,
+        PRESET_TO_CODE[preset],
+        adj.brightness,
+        adj.contrast,
+        adj.sharpness,
+        rotation,
+      );
+      if (ok === 1) {
+        const res = takeWasmResultBytes(wasmExports);
+        return {
+          data: new Uint8ClampedArray(res.data),
+          width: res.width,
+          height: res.height,
+        };
+      }
+      wasmExports.free_result();
+    } finally {
+      wasmExports.dealloc(ptr, raw.byteLength);
+    }
+  }
+
+  const dims = computeOutputDimensions(srcW, srcH, quad, maxDim);
+  const warped = warpPerspective(srcRgba, srcW, srcH, quad, dims.width, dims.height);
+  const filtered = applyFilterPipeline(warped, dims.width, dims.height, preset, adj);
+  return rotateRgba(filtered, dims.width, dims.height, rotation);
+}
+
+export function packPdfPagesBinary(pages: RenderedPdfPage[], options: PdfExportOptions): Uint8Array {
+  let totalSize = 8;
+  for (const page of pages) {
+    totalSize += 12 + page.jpegBytes.byteLength;
+  }
+  const pack = new Uint8Array(totalSize);
+  const dv = new DataView(pack.buffer);
+  dv.setUint32(0, pages.length, true);
+  dv.setUint8(4, PAGE_SIZE_CODE[options.pageSize]);
+  dv.setUint8(5, ORIENTATION_CODE[options.orientation]);
+  dv.setUint16(6, Math.max(0, options.marginPt), true);
+
+  let offset = 8;
+  for (const page of pages) {
+    dv.setUint32(offset, page.pixelWidth, true);
+    dv.setUint32(offset + 4, page.pixelHeight, true);
+    dv.setUint32(offset + 8, page.jpegBytes.byteLength, true);
+    offset += 12;
+    pack.set(page.jpegBytes, offset);
+    offset += page.jpegBytes.byteLength;
+  }
+  return pack;
+}
+
+export async function exportPagesToPdfAccelerated(
+  pages: RenderedPdfPage[],
+  options: PdfExportOptions,
+): Promise<Uint8Array> {
+  if (pages.length === 0) {
+    throw new Error('Tidak ada halaman untuk diekspor ke PDF');
+  }
+  await initRustEngine();
+  const pack = packPdfPagesBinary(pages, options);
+
+  const tauri = getTauriInternals();
+  if (activeKind === 'rust-native' && tauri) {
+    try {
+      const resp = await (isAndroidUserAgent()
+        ? tauri.invoke('export_pdf_native', { payloadB64: uint8ToBase64(pack) })
+        : tauri.invoke('export_pdf_native', pack));
+      const pdf = toUint8ArrayResponse(resp);
+      if (pdf.byteLength > 16) return pdf;
+    } catch {
+      // Fall back to WASM or TS PDF exporter.
+    }
+  }
+
+  if (wasmExports) {
+    const ptr = copyIntoWasm(wasmExports, pack);
+    try {
+      const ok = wasmExports.export_pdf_pack(ptr, pack.byteLength);
+      if (ok === 1) {
+        const res = takeWasmResultBytes(wasmExports);
+        if (res.data.byteLength > 16) {
+          return res.data;
+        }
+      } else {
+        wasmExports.free_result();
+      }
+    } finally {
+      wasmExports.dealloc(ptr, pack.byteLength);
+    }
+  }
+
+  return exportPagesToPdf(pages, options);
+}
+
+export async function saveExportFileNative(bytes: Uint8Array, filename: string): Promise<string | null> {
+  const tauri = getTauriInternals();
+  if (!tauri) return null;
+  if (isAndroidUserAgent()) {
+    return tauri.invoke<string>('save_export_file_native', {
+      payloadB64: uint8ToBase64(bytes),
+      filename,
+    });
+  }
+  return tauri.invoke<string>('save_export_file_native', bytes, {
+    headers: {
+      'x-filename': filename,
+    },
+  });
+}

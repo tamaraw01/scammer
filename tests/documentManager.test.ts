@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest';
+import { DocumentManager } from '../src/documentManager';
+import { createInsetQuad } from '../src/geometry';
+import { DEFAULT_ADJUSTMENTS, type ScanPage } from '../src/types';
+
+function makePage(id: string): ScanPage {
+  return {
+    id,
+    name: `Page ${id}`,
+    sourceDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    sourceWidth: 600,
+    sourceHeight: 800,
+    corners: createInsetQuad(0.05),
+    detectionConfidence: 'detected',
+    preset: 'smart_hd',
+    adjustments: { ...DEFAULT_ADJUSTMENTS },
+    rotation: 0,
+    annotations: [],
+  };
+}
+
+describe('DocumentManager', () => {
+  it('manages page additions, duplication, reordering, and deletion', () => {
+    const dm = new DocumentManager();
+    dm.addPages([makePage('p1'), makePage('p2')]);
+    expect(dm.getSnapshot().pages.length).toBe(2);
+    expect(dm.getSnapshot().activePageId).toBe('p2');
+
+    dm.movePage('p2', -1);
+    expect(dm.getSnapshot().pages.map((p) => p.id)).toEqual(['p2', 'p1']);
+
+    let seq = 1;
+    const dupId = dm.duplicatePage('p2', () => `dup-${seq++}`);
+    expect(dupId).toBe('dup-1');
+    expect(dm.getSnapshot().pages.map((p) => p.id)).toEqual(['p2', 'dup-1', 'p1']);
+
+    dm.deletePage('dup-1');
+    expect(dm.getSnapshot().pages.map((p) => p.id)).toEqual(['p2', 'p1']);
+    expect(dm.getSnapshot().activePageId).toBe('p1');
+  });
+
+  it('rotates, splits book spreads, applies filters globally, and undoes annotations', () => {
+    const dm = new DocumentManager();
+    dm.addPages([makePage('p1')]);
+
+    dm.rotatePage('p1', -90);
+    expect(dm.getActivePage()?.rotation).toBe(270);
+    dm.rotatePage('p1', 90);
+    expect(dm.getActivePage()?.rotation).toBe(0);
+
+    dm.splitPageAsBook('p1', () => 'p1-right');
+    expect(dm.getSnapshot().pages.map((p) => p.id)).toEqual(['p1', 'p1-right']);
+
+    dm.updatePage('p1', () => ({ adjustments: { brightness: 12, contrast: 8, sharpness: 25 } }));
+    dm.applyFilterToAll('bw');
+    expect(dm.getSnapshot().pages.every((p) => p.preset === 'bw')).toBe(true);
+    expect(dm.getSnapshot().pages[1].adjustments.brightness).toBe(12);
+
+    dm.addAnnotation('p1', {
+      id: 'a1',
+      kind: 'redact',
+      x: 0.1,
+      y: 0.1,
+      width: 0.2,
+      height: 0.1,
+      color: '#181A1B',
+    });
+    dm.addAnnotation('p1', {
+      id: 'a2',
+      kind: 'text',
+      x: 0.3,
+      y: 0.3,
+      text: 'OK',
+      fontSize: 20,
+      color: '#0D6A62',
+    });
+    expect(dm.getActivePage()?.annotations.length).toBe(2);
+    dm.undoAnnotation('p1');
+    expect(dm.getActivePage()?.annotations.length).toBe(1);
+    dm.clearAnnotations('p1');
+    expect(dm.getActivePage()?.annotations.length).toBe(0);
+  });
+});

@@ -1,0 +1,12 @@
+[package]
+name = "scammer-wasm"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+description = "Zero-dependency WebAssembly bindings for scammer-core"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+scammer-core = { path = "../scammer-core" }

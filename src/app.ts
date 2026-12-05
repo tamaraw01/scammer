@@ -1,0 +1,1104 @@
+import { generatePageThumbnail, renderPageForPdfExport, renderProcessedPage, renderSourcePreview } from './canvasPipeline';
+import { createCropOverlay } from './cropOverlay';
+import { DocumentManager, type WorkspaceSnapshot } from './documentManager';
+import { clamp01, createInsetQuad } from './geometry';
+import {
+  detectDocumentCornersAccelerated,
+  exportPagesToPdfAccelerated,
+  initRustEngine,
+  isTauriRuntime,
+  saveExportFileNative,
+} from './rustEngine';
+import {
+  buildScanPage,
+  createSampleDocumentFile,
+  decodeImageFile,
+  loadSavedWorkspace,
+  loadThemePreference,
+  saveThemePreference,
+  saveWorkspace,
+} from './storage';
+import {
+  DEFAULT_ADJUSTMENTS,
+  DEFAULT_PDF_OPTIONS,
+  FILTER_META,
+  type AnnotationItem,
+  type AnnotationTool,
+  type FilterPreset,
+  type PdfExportOptions,
+  type Point,
+  type ScanPage,
+  type WorkspaceMode,
+} from './types';
+
+function byId<T extends HTMLElement>(id: string): T {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`Missing required element #${id}`);
+  return el as T;
+}
+
+function makeId(prefix = 'page'): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function slugifyFilename(title: string): string {
+  const cleaned = title
+    .toLowerCase()
+    .replace(/[^a-z0-9-_]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return cleaned || 'dokumen-pindai';
+}
+
+async function triggerDownload(blob: Blob, filename: string): Promise<void> {
+  if (isTauriRuntime()) {
+    try {
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const savedPath = await saveExportFileNative(bytes, filename);
+      if (savedPath) {
+        manager.setLoading(`Tersimpan di: ${savedPath}`);
+        setTimeout(() => {
+          if (manager.getSnapshot().loadingLabel?.startsWith('Tersimpan di:')) {
+            manager.setLoading(null);
+          }
+        }, 2500);
+        return;
+      }
+    } catch (err) {
+      manager.setError(err instanceof Error ? err.message : 'Gagal menyimpan file ke penyimpanan perangkat.');
+      return;
+    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const initialTheme = loadThemePreference();
+document.documentElement.dataset.theme = initialTheme;
+
+const manager = new DocumentManager({ theme: initialTheme });
+
+const docTitleInput = byId<HTMLInputElement>('doc-title-input');
+const fileInput = byId<HTMLInputElement>('file-input');
+const btnImport = byId<HTMLButtonElement>('btn-import');
+const btnCamera = byId<HTMLButtonElement>('btn-camera');
+const btnExportPdf = byId<HTMLButtonElement>('btn-export-pdf');
+const btnTheme = byId<HTMLButtonElement>('btn-theme');
+const themeLabel = byId<HTMLSpanElement>('theme-label');
+const btnPagesDrawer = byId<HTMLButtonElement>('btn-pages-drawer');
+const btnCloseDrawer = byId<HTMLButtonElement>('btn-close-drawer');
+const drawerBackdrop = byId<HTMLDivElement>('drawer-backdrop');
+const pageRail = byId<HTMLElement>('page-rail');
+const pageList = byId<HTMLUListElement>('page-list');
+const pageCountBadge = byId<HTMLSpanElement>('page-count-badge');
+const btnAddPage = byId<HTMLButtonElement>('btn-add-page');
+
+const errorBanner = byId<HTMLDivElement>('error-banner');
+const errorMessage = byId<HTMLSpanElement>('error-message');
+const btnDismissError = byId<HTMLButtonElement>('btn-dismiss-error');
+const loadingBanner = byId<HTMLDivElement>('loading-banner');
+const loadingMessage = byId<HTMLSpanElement>('loading-message');
+
+const emptyState = byId<HTMLElement>('empty-state');
+const dropzone = byId<HTMLDivElement>('dropzone');
+const btnEmptyUpload = byId<HTMLButtonElement>('btn-empty-upload');
+const btnEmptyCamera = byId<HTMLButtonElement>('btn-empty-camera');
+const btnEmptySample = byId<HTMLButtonElement>('btn-empty-sample');
+
+const workspaceShell = byId<HTMLElement>('workspace-shell');
+const tabCrop = byId<HTMLButtonElement>('tab-crop');
+const tabFilter = byId<HTMLButtonElement>('tab-filter');
+const tabAnnotate = byId<HTMLButtonElement>('tab-annotate');
+const btnRotateLeft = byId<HTMLButtonElement>('btn-rotate-left');
+const btnRotateRight = byId<HTMLButtonElement>('btn-rotate-right');
+const btnCompare = byId<HTMLButtonElement>('btn-compare');
+const btnDownloadPng = byId<HTMLButtonElement>('btn-download-png');
+
+const canvasViewport = byId<HTMLDivElement>('canvas-viewport');
+const stageCanvas = byId<HTMLCanvasElement>('stage-canvas');
+const annotLayer = byId<HTMLDivElement>('annot-layer');
+
+const panelCrop = byId<HTMLDivElement>('panel-crop');
+const panelFilter = byId<HTMLDivElement>('panel-filter');
+const panelAnnotate = byId<HTMLDivElement>('panel-annotate');
+
+const cropStatusText = byId<HTMLParagraphElement>('crop-status-text');
+const btnAutoDetect = byId<HTMLButtonElement>('btn-auto-detect');
+const btnFullFrame = byId<HTMLButtonElement>('btn-full-frame');
+const btnSplitBook = byId<HTMLButtonElement>('btn-split-book');
+const btnApplyCrop = byId<HTMLButtonElement>('btn-apply-crop');
+
+const filterGrid = byId<HTMLDivElement>('filter-grid');
+const sliderBrightness = byId<HTMLInputElement>('slider-brightness');
+const sliderContrast = byId<HTMLInputElement>('slider-contrast');
+const sliderSharpness = byId<HTMLInputElement>('slider-sharpness');
+const valBrightness = byId<HTMLSpanElement>('val-brightness');
+const valContrast = byId<HTMLSpanElement>('val-contrast');
+const valSharpness = byId<HTMLSpanElement>('val-sharpness');
+const btnResetFilter = byId<HTMLButtonElement>('btn-reset-filter');
+const btnApplyAllFilters = byId<HTMLButtonElement>('btn-apply-all-filters');
+
+const sliderAnnotSize = byId<HTMLInputElement>('slider-annot-size');
+const valAnnotSize = byId<HTMLSpanElement>('val-annot-size');
+const annotTextControls = byId<HTMLDivElement>('annot-text-controls');
+const inputAnnotText = byId<HTMLInputElement>('input-annot-text');
+const btnAnnotCenter = byId<HTMLButtonElement>('btn-annot-center');
+const btnUndoAnnot = byId<HTMLButtonElement>('btn-undo-annot');
+const btnClearAnnot = byId<HTMLButtonElement>('btn-clear-annot');
+const annotList = byId<HTMLUListElement>('annot-list');
+
+const cameraDialog = byId<HTMLDialogElement>('camera-dialog');
+const cameraVideo = byId<HTMLVideoElement>('camera-video');
+const cameraError = byId<HTMLParagraphElement>('camera-error');
+const btnCloseCamera = byId<HTMLButtonElement>('btn-close-camera');
+const btnCaptureFrame = byId<HTMLButtonElement>('btn-capture-frame');
+const btnCameraFallbackFile = byId<HTMLButtonElement>('btn-camera-fallback-file');
+
+const pdfDialog = byId<HTMLDialogElement>('pdf-dialog');
+const pdfForm = byId<HTMLFormElement>('pdf-form');
+const pdfSummary = byId<HTMLParagraphElement>('pdf-summary');
+const pdfFilenameInput = byId<HTMLInputElement>('pdf-filename');
+const pdfPageSizeSelect = byId<HTMLSelectElement>('pdf-page-size');
+const pdfOrientationSelect = byId<HTMLSelectElement>('pdf-orientation');
+const pdfMarginSelect = byId<HTMLSelectElement>('pdf-margin');
+const pdfQualitySlider = byId<HTMLInputElement>('pdf-quality');
+const pdfQualityVal = byId<HTMLSpanElement>('pdf-quality-val');
+const pdfWatermarkCheck = byId<HTMLInputElement>('pdf-watermark-enabled');
+const pdfWatermarkFields = byId<HTMLDivElement>('pdf-watermark-fields');
+const pdfWatermarkText = byId<HTMLInputElement>('pdf-watermark-text');
+const pdfWatermarkOpacity = byId<HTMLInputElement>('pdf-watermark-opacity');
+const pdfWatermarkOpacityVal = byId<HTMLSpanElement>('pdf-watermark-opacity-val');
+const pdfWatermarkTiled = byId<HTMLInputElement>('pdf-watermark-tiled');
+const btnCancelPdf = byId<HTMLButtonElement>('btn-cancel-pdf');
+const btnPdfBack = byId<HTMLButtonElement>('btn-pdf-back');
+
+let currentAnnotTool: AnnotationTool = 'redact';
+let currentAnnotColor = '#181A1B';
+let cameraStream: MediaStream | null = null;
+let lastDialogTrigger: HTMLElement | null = null;
+let renderSeq = 0;
+let lastStageKey = '';
+let persistTimer: number | null = null;
+
+const filterButtons = new Map<FilterPreset, HTMLButtonElement>();
+for (const meta of FILTER_META) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'filter-btn';
+  btn.dataset.filter = meta.id;
+  btn.setAttribute('aria-pressed', 'false');
+  btn.innerHTML = `<span class="filter-btn-title">${meta.label}</span><span class="filter-btn-desc">${meta.description}</span>`;
+  btn.addEventListener('click', () => {
+    const active = manager.getActivePage();
+    if (!active) return;
+    manager.updatePage(active.id, () => ({ preset: meta.id }));
+    void refreshThumbnail(active.id);
+  });
+  filterButtons.set(meta.id, btn);
+  filterGrid.appendChild(btn);
+}
+
+const cropOverlay = createCropOverlay(canvasViewport, (nextCorners) => {
+  const active = manager.getActivePage();
+  if (!active) return;
+  manager.updatePage(active.id, () => ({
+    corners: nextCorners,
+    detectionConfidence: 'fallback',
+  }));
+});
+
+async function refreshThumbnail(pageId: string): Promise<void> {
+  const target = manager.getSnapshot().pages.find((p) => p.id === pageId);
+  if (!target) return;
+  try {
+    const thumbUrl = await generatePageThumbnail(target);
+    manager.updatePage(pageId, () => ({ thumbnailDataUrl: thumbUrl }));
+  } catch {
+    // Keep existing thumbnail if rendering fails.
+  }
+}
+
+async function ingestFiles(files: FileList | File[]): Promise<void> {
+  const list = Array.from(files);
+  if (list.length === 0) return;
+
+  manager.setError(null);
+  manager.setLoading(`Memuat ${list.length} gambar secara lokal...`);
+
+  const created: ScanPage[] = [];
+  const errors: string[] = [];
+
+  for (const file of list) {
+    try {
+      const decoded = await decodeImageFile(file);
+      const page = buildScanPage(makeId('page'), decoded);
+      page.thumbnailDataUrl = await generatePageThumbnail(page);
+      created.push(page);
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : `Gagal memuat ${file.name}`);
+    }
+  }
+
+  manager.setLoading(null);
+  if (created.length > 0) {
+    manager.addPages(created);
+  }
+  if (errors.length > 0) {
+    manager.setError(errors.join(' '));
+  }
+}
+
+// Drawer helpers for mobile (<680px)
+function setDrawerOpen(open: boolean): void {
+  pageRail.dataset.open = open ? 'true' : 'false';
+  drawerBackdrop.hidden = !open;
+  btnPagesDrawer.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) {
+    btnCloseDrawer.focus();
+  } else if (document.activeElement && pageRail.contains(document.activeElement)) {
+    btnPagesDrawer.focus();
+  }
+}
+
+btnPagesDrawer.addEventListener('click', () => {
+  const isOpen = pageRail.dataset.open === 'true';
+  setDrawerOpen(!isOpen);
+});
+btnCloseDrawer.addEventListener('click', () => setDrawerOpen(false));
+drawerBackdrop.addEventListener('click', () => setDrawerOpen(false));
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && pageRail.dataset.open === 'true') {
+    setDrawerOpen(false);
+  }
+});
+
+function openFilePicker(): void {
+  fileInput.value = '';
+  fileInput.click();
+}
+
+fileInput.addEventListener('change', () => {
+  if (fileInput.files && fileInput.files.length > 0) {
+    void ingestFiles(fileInput.files);
+  }
+});
+
+btnImport.addEventListener('click', openFilePicker);
+btnEmptyUpload.addEventListener('click', openFilePicker);
+btnAddPage.addEventListener('click', () => {
+  setDrawerOpen(false);
+  openFilePicker();
+});
+
+btnEmptySample.addEventListener('click', async () => {
+  manager.setLoading('Menyiapkan dokumen contoh...');
+  try {
+    const sample = await createSampleDocumentFile();
+    await ingestFiles([sample]);
+  } catch (err) {
+    manager.setLoading(null);
+    manager.setError(err instanceof Error ? err.message : 'Gagal membuat dokumen contoh.');
+  }
+});
+
+['dragenter', 'dragover'].forEach((evName) => {
+  dropzone.addEventListener(evName, (e) => {
+    e.preventDefault();
+    dropzone.dataset.dragOver = 'true';
+  });
+});
+
+['dragleave', 'drop'].forEach((evName) => {
+  dropzone.addEventListener(evName, (e) => {
+    e.preventDefault();
+    dropzone.dataset.dragOver = 'false';
+  });
+});
+
+dropzone.addEventListener('drop', (e) => {
+  const dt = e.dataTransfer;
+  if (dt && dt.files.length > 0) {
+    void ingestFiles(dt.files);
+  }
+});
+
+btnTheme.addEventListener('click', () => {
+  const current = manager.getSnapshot().theme;
+  const next = current === 'light' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = next;
+  saveThemePreference(next);
+  manager.setTheme(next);
+});
+
+docTitleInput.addEventListener('input', () => {
+  manager.setDocumentTitle(docTitleInput.value);
+});
+
+btnDismissError.addEventListener('click', () => manager.setError(null));
+
+function switchMode(mode: WorkspaceMode): void {
+  manager.setMode(mode);
+}
+tabCrop.addEventListener('click', () => switchMode('crop'));
+tabFilter.addEventListener('click', () => switchMode('filter'));
+tabAnnotate.addEventListener('click', () => switchMode('annotate'));
+
+btnRotateLeft.addEventListener('click', () => {
+  const active = manager.getActivePage();
+  if (!active) return;
+  manager.rotatePage(active.id, -90);
+  void refreshThumbnail(active.id);
+});
+
+btnRotateRight.addEventListener('click', () => {
+  const active = manager.getActivePage();
+  if (!active) return;
+  manager.rotatePage(active.id, 90);
+  void refreshThumbnail(active.id);
+});
+
+btnCompare.addEventListener('click', () => {
+  const snap = manager.getSnapshot();
+  manager.setCompareOriginal(!snap.compareOriginal);
+});
+
+btnDownloadPng.addEventListener('click', async () => {
+  const active = manager.getActivePage();
+  if (!active) return;
+  manager.setLoading('Menyiapkan file PNG...');
+  try {
+    const outCanvas = document.createElement('canvas');
+    await renderProcessedPage(active, outCanvas, { maxDim: 1800 });
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      outCanvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Gagal membuat PNG'))), 'image/png');
+    });
+    const pageIndex = manager.getSnapshot().pages.findIndex((p) => p.id === active.id) + 1;
+    const baseName = slugifyFilename(manager.getSnapshot().documentTitle);
+    void triggerDownload(blob, `${baseName}-halaman-${pageIndex}.png`);
+  } catch (err) {
+    manager.setError(err instanceof Error ? err.message : 'Gagal mengekspor PNG.');
+  } finally {
+    manager.setLoading(null);
+  }
+});
+
+btnAutoDetect.addEventListener('click', async () => {
+  const active = manager.getActivePage();
+  if (!active) return;
+  const ctx = stageCanvas.getContext('2d');
+  if (!ctx) return;
+  await renderSourcePreview(active, stageCanvas);
+  const imgData = ctx.getImageData(0, 0, stageCanvas.width, stageCanvas.height);
+  const res = await detectDocumentCornersAccelerated(imgData.data, stageCanvas.width, stageCanvas.height);
+  manager.updatePage(active.id, () => ({
+    corners: res.corners,
+    detectionConfidence: res.confidence,
+  }));
+});
+
+btnFullFrame.addEventListener('click', () => {
+  const active = manager.getActivePage();
+  if (!active) return;
+  manager.updatePage(active.id, () => ({
+    corners: createInsetQuad(0),
+    detectionConfidence: 'fallback',
+  }));
+});
+
+btnSplitBook.addEventListener('click', () => {
+  const active = manager.getActivePage();
+  if (!active) return;
+  manager.splitPageAsBook(active.id, () => makeId('page'));
+  const pages = manager.getSnapshot().pages;
+  pages.forEach((p) => {
+    void refreshThumbnail(p.id);
+  });
+});
+
+btnApplyCrop.addEventListener('click', () => {
+  const active = manager.getActivePage();
+  if (active) {
+    void refreshThumbnail(active.id);
+  }
+  manager.setMode('filter');
+});
+
+function syncAdjustment(patch: Partial<{ brightness: number; contrast: number; sharpness: number }>, refreshThumb = false): void {
+  const active = manager.getActivePage();
+  if (!active) return;
+  manager.updatePage(active.id, (p) => ({
+    adjustments: { ...p.adjustments, ...patch },
+  }));
+  if (refreshThumb) void refreshThumbnail(active.id);
+}
+
+sliderBrightness.addEventListener('input', () => {
+  valBrightness.textContent = sliderBrightness.value;
+  syncAdjustment({ brightness: Number(sliderBrightness.value) });
+});
+sliderBrightness.addEventListener('change', () => {
+  const active = manager.getActivePage();
+  if (active) void refreshThumbnail(active.id);
+});
+
+sliderContrast.addEventListener('input', () => {
+  valContrast.textContent = sliderContrast.value;
+  syncAdjustment({ contrast: Number(sliderContrast.value) });
+});
+sliderContrast.addEventListener('change', () => {
+  const active = manager.getActivePage();
+  if (active) void refreshThumbnail(active.id);
+});
+
+sliderSharpness.addEventListener('input', () => {
+  valSharpness.textContent = sliderSharpness.value;
+  syncAdjustment({ sharpness: Number(sliderSharpness.value) });
+});
+sliderSharpness.addEventListener('change', () => {
+  const active = manager.getActivePage();
+  if (active) void refreshThumbnail(active.id);
+});
+
+btnResetFilter.addEventListener('click', () => {
+  const active = manager.getActivePage();
+  if (!active) return;
+  manager.updatePage(active.id, () => ({
+    preset: 'original',
+    adjustments: { ...DEFAULT_ADJUSTMENTS },
+  }));
+  void refreshThumbnail(active.id);
+});
+
+btnApplyAllFilters.addEventListener('click', () => {
+  const active = manager.getActivePage();
+  if (!active) return;
+  manager.applyFilterToAll(active.preset);
+  manager.getSnapshot().pages.forEach((p) => {
+    void refreshThumbnail(p.id);
+  });
+});
+
+const toolButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-annot-tool]'));
+const swatchButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-annot-color]'));
+
+function syncAnnotControls(): void {
+  for (const btn of toolButtons) {
+    btn.setAttribute('aria-pressed', btn.dataset.annotTool === currentAnnotTool ? 'true' : 'false');
+  }
+  for (const btn of swatchButtons) {
+    btn.setAttribute('aria-pressed', btn.dataset.annotColor === currentAnnotColor ? 'true' : 'false');
+  }
+  annotTextControls.hidden = currentAnnotTool !== 'text';
+}
+
+toolButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const tool = btn.dataset.annotTool as AnnotationTool | undefined;
+    if (!tool) return;
+    currentAnnotTool = tool;
+    syncAnnotControls();
+
+void initRustEngine().then((kind) => {
+  document.documentElement.dataset.engine = kind;
+});
+
+if (
+  typeof window !== 'undefined' &&
+  !isTauriRuntime() &&
+  'serviceWorker' in navigator &&
+  window.location.protocol.startsWith('http')
+) {
+  window.addEventListener('load', () => {
+    const base = import.meta.env.BASE_URL || './';
+    const swUrl = `${base.endsWith('/') ? base : `${base}/`}sw.js`;
+    void navigator.serviceWorker.register(swUrl).catch(() => {
+      // Offline cache registration is optional; scanning works regardless.
+    });
+  });
+}
+  });
+});
+
+swatchButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const color = btn.dataset.annotColor;
+    if (!color) return;
+    currentAnnotColor = color;
+    syncAnnotControls();
+
+void initRustEngine().then((kind) => {
+  document.documentElement.dataset.engine = kind;
+});
+
+if (
+  typeof window !== 'undefined' &&
+  !isTauriRuntime() &&
+  'serviceWorker' in navigator &&
+  window.location.protocol.startsWith('http')
+) {
+  window.addEventListener('load', () => {
+    const base = import.meta.env.BASE_URL || './';
+    const swUrl = `${base.endsWith('/') ? base : `${base}/`}sw.js`;
+    void navigator.serviceWorker.register(swUrl).catch(() => {
+      // Offline cache registration is optional; scanning works regardless.
+    });
+  });
+}
+  });
+});
+
+sliderAnnotSize.addEventListener('input', () => {
+  valAnnotSize.textContent = sliderAnnotSize.value;
+});
+
+btnAnnotCenter.addEventListener('click', () => {
+  const active = manager.getActivePage();
+  if (!active) return;
+  const size = Number(sliderAnnotSize.value);
+  let item: AnnotationItem;
+  if (currentAnnotTool === 'redact') {
+    item = {
+      id: makeId('ann'),
+      kind: 'redact',
+      x: 0.3,
+      y: 0.45,
+      width: 0.4,
+      height: 0.08,
+      color: currentAnnotColor,
+    };
+  } else if (currentAnnotTool === 'ink') {
+    item = {
+      id: makeId('ann'),
+      kind: 'ink',
+      points: [
+        { x: 0.35, y: 0.56 },
+        { x: 0.44, y: 0.48 },
+        { x: 0.52, y: 0.54 },
+        { x: 0.63, y: 0.46 },
+      ],
+      strokeWidth: Math.max(3, Math.round(size * 0.45)),
+      color: currentAnnotColor,
+    };
+  } else {
+    const text = inputAnnotText.value.trim() || 'CATATAN';
+    item = {
+      id: makeId('ann'),
+      kind: 'text',
+      x: 0.32,
+      y: 0.46,
+      text,
+      fontSize: Math.max(16, size * 1.4),
+      color: currentAnnotColor,
+    };
+  }
+  manager.addAnnotation(active.id, item);
+  void refreshThumbnail(active.id);
+});
+
+btnUndoAnnot.addEventListener('click', () => {
+  const active = manager.getActivePage();
+  if (!active) return;
+  manager.undoAnnotation(active.id);
+  void refreshThumbnail(active.id);
+});
+
+btnClearAnnot.addEventListener('click', () => {
+  const active = manager.getActivePage();
+  if (!active) return;
+  manager.clearAnnotations(active.id);
+  void refreshThumbnail(active.id);
+});
+
+let dragStartPt: Point | null = null;
+let liveInkPoints: Point[] = [];
+
+function toNormalizedPoint(e: PointerEvent): Point {
+  const rect = annotLayer.getBoundingClientRect();
+  return {
+    x: clamp01((e.clientX - rect.left) / Math.max(1, rect.width)),
+    y: clamp01((e.clientY - rect.top) / Math.max(1, rect.height)),
+  };
+}
+
+annotLayer.addEventListener('pointerdown', (e) => {
+  const snap = manager.getSnapshot();
+  if (snap.mode !== 'annotate' || !snap.activePageId) return;
+  e.preventDefault();
+  const pt = toNormalizedPoint(e);
+  if (currentAnnotTool === 'text') {
+    const size = Number(sliderAnnotSize.value);
+    const text = inputAnnotText.value.trim() || 'CATATAN';
+    manager.addAnnotation(snap.activePageId, {
+      id: makeId('ann'),
+      kind: 'text',
+      x: pt.x,
+      y: pt.y,
+      text,
+      fontSize: Math.max(16, size * 1.4),
+      color: currentAnnotColor,
+    });
+    void refreshThumbnail(snap.activePageId);
+    return;
+  }
+
+  dragStartPt = pt;
+  liveInkPoints = [pt];
+  annotLayer.setPointerCapture(e.pointerId);
+});
+
+annotLayer.addEventListener('pointermove', (e) => {
+  if (!dragStartPt) return;
+  const pt = toNormalizedPoint(e);
+  if (currentAnnotTool === 'ink') {
+    liveInkPoints.push(pt);
+  }
+});
+
+const finishAnnotPointer = (e: PointerEvent) => {
+  if (!dragStartPt) return;
+  const endPt = toNormalizedPoint(e);
+  const start = dragStartPt;
+  dragStartPt = null;
+  const active = manager.getActivePage();
+  if (!active) return;
+
+  if (currentAnnotTool === 'redact') {
+    const x = Math.min(start.x, endPt.x);
+    const y = Math.min(start.y, endPt.y);
+    const w = Math.abs(endPt.x - start.x);
+    const h = Math.abs(endPt.y - start.y);
+    if (w >= 0.015 && h >= 0.015) {
+      manager.addAnnotation(active.id, {
+        id: makeId('ann'),
+        kind: 'redact',
+        x,
+        y,
+        width: w,
+        height: h,
+        color: currentAnnotColor,
+      });
+      void refreshThumbnail(active.id);
+    }
+  } else if (currentAnnotTool === 'ink') {
+    const pts = liveInkPoints.length > 1 ? liveInkPoints : [start, { x: clamp01(start.x + 0.02), y: start.y }];
+    manager.addAnnotation(active.id, {
+      id: makeId('ann'),
+      kind: 'ink',
+      points: pts,
+      strokeWidth: Math.max(3, Math.round(Number(sliderAnnotSize.value) * 0.45)),
+      color: currentAnnotColor,
+    });
+    void refreshThumbnail(active.id);
+  }
+  liveInkPoints = [];
+};
+
+annotLayer.addEventListener('pointerup', finishAnnotPointer);
+annotLayer.addEventListener('pointercancel', finishAnnotPointer);
+
+function stopCameraStream(): void {
+  if (cameraStream) {
+    cameraStream.getTracks().forEach((t) => t.stop());
+    cameraStream = null;
+  }
+  cameraVideo.srcObject = null;
+}
+
+async function openCameraModal(trigger: HTMLElement): Promise<void> {
+  lastDialogTrigger = trigger;
+  cameraError.hidden = true;
+  cameraError.textContent = '';
+  btnCaptureFrame.disabled = true;
+  cameraDialog.showModal();
+
+  if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+    cameraError.textContent = 'Kamera browser tidak tersedia di perangkat ini. Gunakan Pilih File Gambar.';
+    cameraError.hidden = false;
+    return;
+  }
+
+  try {
+    cameraStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment' },
+      audio: false,
+    });
+    cameraVideo.srcObject = cameraStream;
+    await cameraVideo.play();
+    btnCaptureFrame.disabled = false;
+  } catch {
+    cameraError.textContent = 'Izin kamera ditolak atau kamera tidak ditemukan. Anda tetap bisa memilih file gambar lokal.';
+    cameraError.hidden = false;
+  }
+}
+
+function closeCameraModal(): void {
+  stopCameraStream();
+  if (cameraDialog.open) cameraDialog.close();
+  lastDialogTrigger?.focus();
+}
+
+btnCamera.addEventListener('click', () => void openCameraModal(btnCamera));
+btnEmptyCamera.addEventListener('click', () => void openCameraModal(btnEmptyCamera));
+btnCloseCamera.addEventListener('click', closeCameraModal);
+cameraDialog.addEventListener('cancel', (e) => {
+  e.preventDefault();
+  closeCameraModal();
+});
+cameraDialog.addEventListener('click', (e) => {
+  if (e.target === cameraDialog) closeCameraModal();
+});
+
+btnCameraFallbackFile.addEventListener('click', () => {
+  closeCameraModal();
+  openFilePicker();
+});
+
+btnCaptureFrame.addEventListener('click', async () => {
+  if (!cameraStream || cameraVideo.videoWidth === 0) return;
+  const c = document.createElement('canvas');
+  c.width = cameraVideo.videoWidth;
+  c.height = cameraVideo.videoHeight;
+  const ctx = c.getContext('2d');
+  if (!ctx) return;
+  ctx.drawImage(cameraVideo, 0, 0, c.width, c.height);
+  const blob = await new Promise<Blob | null>((resolve) => c.toBlob(resolve, 'image/jpeg', 0.92));
+  closeCameraModal();
+  if (blob) {
+    const file = new File([blob], `kamera-${Date.now()}.jpg`, { type: 'image/jpeg' });
+    await ingestFiles([file]);
+  }
+});
+
+function openPdfModal(): void {
+  const snap = manager.getSnapshot();
+  if (snap.pages.length === 0) return;
+  lastDialogTrigger = btnExportPdf;
+  pdfSummary.textContent = `${snap.pages.length} halaman siap disusun ke PDF secara lokal`;
+  pdfFilenameInput.value = `${slugifyFilename(snap.documentTitle)}.pdf`;
+  pdfDialog.showModal();
+}
+
+function closePdfModal(): void {
+  if (pdfDialog.open) pdfDialog.close();
+  lastDialogTrigger?.focus();
+}
+
+btnExportPdf.addEventListener('click', openPdfModal);
+btnCancelPdf.addEventListener('click', closePdfModal);
+btnPdfBack.addEventListener('click', closePdfModal);
+pdfDialog.addEventListener('cancel', (e) => {
+  e.preventDefault();
+  closePdfModal();
+});
+pdfDialog.addEventListener('click', (e) => {
+  if (e.target === pdfDialog) closePdfModal();
+});
+
+pdfQualitySlider.addEventListener('input', () => {
+  pdfQualityVal.textContent = `${pdfQualitySlider.value}%`;
+});
+pdfWatermarkCheck.addEventListener('change', () => {
+  pdfWatermarkFields.hidden = !pdfWatermarkCheck.checked;
+});
+pdfWatermarkOpacity.addEventListener('input', () => {
+  pdfWatermarkOpacityVal.textContent = `${pdfWatermarkOpacity.value}%`;
+});
+
+pdfForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const snap = manager.getSnapshot();
+  if (snap.pages.length === 0) return;
+
+  const rawName = pdfFilenameInput.value.trim() || `${slugifyFilename(snap.documentTitle)}.pdf`;
+  const filename = rawName.toLowerCase().endsWith('.pdf') ? rawName : `${rawName}.pdf`;
+  const options: PdfExportOptions = {
+    ...DEFAULT_PDF_OPTIONS,
+    filename,
+    pageSize: pdfPageSizeSelect.value as PdfExportOptions['pageSize'],
+    orientation: pdfOrientationSelect.value as PdfExportOptions['orientation'],
+    marginPt: Number(pdfMarginSelect.value) as PdfExportOptions['marginPt'],
+    jpegQuality: Number(pdfQualitySlider.value) / 100,
+    watermarkEnabled: pdfWatermarkCheck.checked,
+    watermarkText: pdfWatermarkText.value,
+    watermarkOpacity: Number(pdfWatermarkOpacity.value) / 100,
+    watermarkTiled: pdfWatermarkTiled.checked,
+  };
+
+  closePdfModal();
+  manager.setLoading(`Menyusun PDF (${snap.pages.length} halaman)...`);
+
+  try {
+    const rendered = [];
+    for (const page of snap.pages) {
+      rendered.push(await renderPageForPdfExport(page, options));
+    }
+    const pdfBytes = await exportPagesToPdfAccelerated(rendered, options);
+    const pdfBlob = new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' });
+    await triggerDownload(pdfBlob, options.filename);
+  } catch (err) {
+    manager.setError(err instanceof Error ? err.message : 'Gagal membuat file PDF.');
+  } finally {
+    manager.setLoading(null);
+  }
+});
+
+function renderPageList(snap: WorkspaceSnapshot): void {
+  pageList.innerHTML = '';
+  snap.pages.forEach((page, index) => {
+    const li = document.createElement('li');
+    li.className = 'page-card';
+    li.dataset.active = page.id === snap.activePageId ? 'true' : 'false';
+
+    const selectBtn = document.createElement('button');
+    selectBtn.type = 'button';
+    selectBtn.className = 'page-select-btn';
+    selectBtn.setAttribute('aria-label', `Pilih halaman ${index + 1}`);
+
+    const img = document.createElement('img');
+    img.className = 'page-thumb';
+    img.width = 140;
+    img.height = 186;
+    img.alt = `Pratinjau halaman ${index + 1}`;
+    img.src = page.thumbnailDataUrl || page.sourceDataUrl;
+
+    const metaRow = document.createElement('div');
+    metaRow.className = 'page-meta-row';
+    const presetLabel = FILTER_META.find((m) => m.id === page.preset)?.label ?? 'Asli';
+    metaRow.innerHTML = `<span class="page-num">Hal. ${index + 1}</span><span class="page-preset-tag">${presetLabel}</span>`;
+
+    selectBtn.append(img, metaRow);
+    selectBtn.addEventListener('click', () => {
+      manager.selectPage(page.id);
+      if (pageRail.dataset.open === 'true') setDrawerOpen(false);
+    });
+
+    const actions = document.createElement('div');
+    actions.className = 'page-card-actions';
+
+    const btnUp = document.createElement('button');
+    btnUp.type = 'button';
+    btnUp.className = 'btn btn-small btn-secondary';
+    btnUp.textContent = 'Naik';
+    btnUp.disabled = index === 0;
+    btnUp.setAttribute('aria-label', `Pindah halaman ${index + 1} naik`);
+    btnUp.addEventListener('click', () => manager.movePage(page.id, -1));
+
+    const btnDown = document.createElement('button');
+    btnDown.type = 'button';
+    btnDown.className = 'btn btn-small btn-secondary';
+    btnDown.textContent = 'Turun';
+    btnDown.disabled = index === snap.pages.length - 1;
+    btnDown.setAttribute('aria-label', `Pindah halaman ${index + 1} turun`);
+    btnDown.addEventListener('click', () => manager.movePage(page.id, 1));
+
+    const btnDup = document.createElement('button');
+    btnDup.type = 'button';
+    btnDup.className = 'btn btn-small btn-secondary';
+    btnDup.textContent = 'Duplikat';
+    btnDup.setAttribute('aria-label', `Duplikat halaman ${index + 1}`);
+    btnDup.addEventListener('click', () => manager.duplicatePage(page.id, () => makeId('page')));
+
+    const btnDel = document.createElement('button');
+    btnDel.type = 'button';
+    btnDel.className = 'btn btn-small btn-danger-outline';
+    btnDel.textContent = 'Hapus';
+    btnDel.setAttribute('aria-label', `Hapus halaman ${index + 1}`);
+    btnDel.addEventListener('click', () => manager.deletePage(page.id));
+
+    actions.append(btnUp, btnDown, btnDup, btnDel);
+    li.append(selectBtn, actions);
+    pageList.appendChild(li);
+  });
+}
+
+function renderAnnotationList(page: ScanPage): void {
+  annotList.innerHTML = '';
+  btnUndoAnnot.disabled = page.annotations.length === 0;
+  btnClearAnnot.disabled = page.annotations.length === 0;
+
+  page.annotations.forEach((ann, idx) => {
+    const li = document.createElement('li');
+    li.className = 'annot-item';
+    const label =
+      ann.kind === 'redact'
+        ? `Blok Redaksi #${idx + 1}`
+        : ann.kind === 'ink'
+          ? `Goresan Tinta #${idx + 1}`
+          : `Teks: "${ann.text}"`;
+    const span = document.createElement('span');
+    span.textContent = label;
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'btn btn-small btn-danger-outline';
+    delBtn.textContent = 'Hapus';
+    delBtn.setAttribute('aria-label', `Hapus ${label}`);
+    delBtn.addEventListener('click', () => {
+      manager.removeAnnotation(page.id, ann.id);
+      void refreshThumbnail(page.id);
+    });
+
+    li.append(span, delBtn);
+    annotList.appendChild(li);
+  });
+}
+
+async function renderActiveStage(snap: WorkspaceSnapshot): Promise<void> {
+  const active = snap.pages.find((p) => p.id === snap.activePageId) ?? null;
+  if (!active) {
+    lastStageKey = '';
+    cropOverlay.update(createInsetQuad(), stageCanvas, false);
+    annotLayer.hidden = true;
+    return;
+  }
+
+  const stageKey = JSON.stringify({
+    id: active.id,
+    mode: snap.mode,
+    cmp: snap.compareOriginal,
+    rot: active.rotation,
+    pre: active.preset,
+    adj: active.adjustments,
+    crn: active.corners,
+    ann: active.annotations,
+  });
+  if (stageKey === lastStageKey) return;
+  lastStageKey = stageKey;
+
+  annotLayer.hidden = snap.mode !== 'annotate';
+  if (snap.mode !== 'crop') {
+    cropOverlay.update(active.corners, stageCanvas, false);
+  }
+
+  const seq = ++renderSeq;
+  if (snap.mode === 'crop') {
+    await renderSourcePreview(active, stageCanvas);
+    if (seq !== renderSeq) return;
+    cropOverlay.update(active.corners, stageCanvas, true);
+  } else {
+    await renderProcessedPage(active, stageCanvas, {
+      maxDim: 1200,
+      compareOriginal: snap.compareOriginal,
+    });
+  }
+}
+
+manager.subscribe((snap) => {
+  if (docTitleInput.value !== snap.documentTitle) {
+    docTitleInput.value = snap.documentTitle;
+  }
+  const isDark = snap.theme === 'dark';
+  btnTheme.setAttribute('aria-pressed', isDark ? 'true' : 'false');
+  btnTheme.setAttribute('aria-label', isDark ? 'Aktifkan mode terang' : 'Aktifkan mode gelap');
+  themeLabel.textContent = isDark ? 'Terang' : 'Gelap';
+
+  btnExportPdf.disabled = snap.pages.length === 0;
+  btnPagesDrawer.textContent = `Halaman (${snap.pages.length})`;
+  btnPagesDrawer.hidden = snap.pages.length === 0;
+  pageCountBadge.textContent = String(snap.pages.length);
+
+  if (snap.errorMessage) {
+    errorMessage.textContent = snap.errorMessage;
+    errorBanner.hidden = false;
+  } else {
+    errorBanner.hidden = true;
+  }
+
+  if (snap.loadingLabel) {
+    loadingMessage.textContent = snap.loadingLabel;
+    loadingBanner.hidden = false;
+  } else {
+    loadingBanner.hidden = true;
+  }
+
+  const hasPages = snap.pages.length > 0;
+  emptyState.hidden = hasPages;
+  workspaceShell.hidden = !hasPages;
+
+  if (!hasPages) {
+    setDrawerOpen(false);
+    cropOverlay.update(createInsetQuad(), stageCanvas, false);
+  } else {
+    renderPageList(snap);
+
+    tabCrop.setAttribute('aria-selected', snap.mode === 'crop' ? 'true' : 'false');
+    tabFilter.setAttribute('aria-selected', snap.mode === 'filter' ? 'true' : 'false');
+    tabAnnotate.setAttribute('aria-selected', snap.mode === 'annotate' ? 'true' : 'false');
+
+    panelCrop.hidden = snap.mode !== 'crop';
+    panelFilter.hidden = snap.mode !== 'filter';
+    panelAnnotate.hidden = snap.mode !== 'annotate';
+
+    btnCompare.hidden = snap.mode === 'crop';
+    btnCompare.setAttribute('aria-pressed', snap.compareOriginal ? 'true' : 'false');
+
+    const active = snap.pages.find((p) => p.id === snap.activePageId);
+    if (active) {
+      cropStatusText.textContent =
+        active.detectionConfidence === 'detected'
+          ? `Tepi dokumen terdeteksi otomatis (${active.sourceWidth} x ${active.sourceHeight} px)`
+          : `Batas manual (${active.sourceWidth} x ${active.sourceHeight} px)`;
+
+      for (const [presetId, btn] of filterButtons.entries()) {
+        btn.setAttribute('aria-pressed', active.preset === presetId ? 'true' : 'false');
+      }
+      sliderBrightness.value = String(active.adjustments.brightness);
+      valBrightness.textContent = String(active.adjustments.brightness);
+      sliderContrast.value = String(active.adjustments.contrast);
+      valContrast.textContent = String(active.adjustments.contrast);
+      sliderSharpness.value = String(active.adjustments.sharpness);
+      valSharpness.textContent = String(active.adjustments.sharpness);
+
+      renderAnnotationList(active);
+    }
+    void renderActiveStage(snap);
+  }
+
+  if (persistTimer !== null) window.clearTimeout(persistTimer);
+  persistTimer = window.setTimeout(() => {
+    void saveWorkspace({
+      documentTitle: snap.documentTitle,
+      pages: snap.pages,
+      activePageId: snap.activePageId,
+    });
+  }, 400);
+});
+
+syncAnnotControls();
+
+void initRustEngine().then((kind) => {
+  document.documentElement.dataset.engine = kind;
+});
+
+if (
+  typeof window !== 'undefined' &&
+  !isTauriRuntime() &&
+  'serviceWorker' in navigator &&
+  window.location.protocol.startsWith('http')
+) {
+  window.addEventListener('load', () => {
+    const base = import.meta.env.BASE_URL || './';
+    const swUrl = `${base.endsWith('/') ? base : `${base}/`}sw.js`;
+    void navigator.serviceWorker.register(swUrl).catch(() => {
+      // Offline cache registration is optional; scanning works regardless.
+    });
+  });
+}
+
+void loadSavedWorkspace().then((saved) => {
+  if (saved && saved.pages.length > 0 && manager.getSnapshot().pages.length === 0) {
+    manager.setDocumentTitle(saved.documentTitle);
+    manager.addPages(saved.pages);
+    if (saved.activePageId) manager.selectPage(saved.activePageId);
+  }
+});

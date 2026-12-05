@@ -1,0 +1,8 @@
+[package]
+name = "scammer-core"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+description = "Clean-room pure-Rust document scanning geometry, filters, and PDF builder"
+
+[dependencies]
