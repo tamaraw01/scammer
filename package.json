@@ -1,0 +1,21 @@
+{
+  "name": "scammer-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build:wasm": "node scripts/build-wasm.mjs",
+    "build": "npm run build:wasm && tsc --noEmit && vite build",
+    "preview": "vite preview --port 4173 --strictPort",
+    "test": "vitest run",
+    "test:rust": "cargo test --workspace",
+    "test:e2e": "node tests/e2e-verify.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.52.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.2",
+    "vitest": "^3.0.9"
+  }
+}

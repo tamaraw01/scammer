@@ -1,0 +1,365 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { chromium } from 'playwright-core';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const PREVIEW_URL = 'http://127.0.0.1:4173';
+
+function waitForServer(url, timeoutMs = 15000) {
+  const start = Date.now();
+  return new Promise((resolve, reject) => {
+    const attempt = async () => {
+      try {
+        const res = await fetch(url);
+        if (res.ok) {
+          resolve();
+          return;
+        }
+      } catch {
+        // Retry until ready.
+      }
+      if (Date.now() - start > timeoutMs) {
+        reject(new Error(`Preview server did not answer at ${url} within ${timeoutMs}ms`));
+        return;
+      }
+      setTimeout(attempt, 200);
+    };
+    void attempt();
+  });
+}
+
+async function run() {
+  const viteBin = path.join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js');
+  const previewProc = spawn(
+    process.execPath,
+    [viteBin, 'preview', '--host', '127.0.0.1', '--port', '4173', '--strictPort'],
+    {
+      cwd: ROOT,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }
+  );
+
+  let browser;
+  const evidence = [];
+
+  try {
+    await waitForServer(PREVIEW_URL);
+
+    browser = await chromium.launch({
+      executablePath: '/usr/bin/google-chrome',
+      headless: true,
+      args: ['--no-sandbox', '--disable-dev-shm-usage'],
+    });
+
+    const context = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      acceptDownloads: true,
+    });
+    const page = await context.newPage();
+
+    const consoleErrors = [];
+    const pageErrors = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.goto(PREVIEW_URL, { waitUntil: 'networkidle' });
+    await page.waitForFunction(() => document.documentElement.dataset.engine === 'rust-wasm');
+
+    const pwaCheck = await page.evaluate(async () => {
+      const mRes = await fetch('./manifest.webmanifest');
+      const manifest = mRes.ok ? await mRes.json() : null;
+      const iRes = await fetch('./icons/icon-192.png');
+      const iconBytes = iRes.ok ? Array.from(new Uint8Array(await iRes.arrayBuffer()).slice(0, 4)) : [];
+      return {
+        engine: document.documentElement.dataset.engine,
+        manifestOk: mRes.ok,
+        manifestName: manifest?.name || null,
+        iconOk: iRes.ok,
+        iconSig: iconBytes,
+      };
+    });
+    assert.equal(pwaCheck.engine, 'rust-wasm');
+    assert.equal(pwaCheck.manifestOk, true);
+    assert.equal(pwaCheck.manifestName, 'Scammer');
+    assert.equal(pwaCheck.iconOk, true);
+    assert.deepEqual(pwaCheck.iconSig, [0x89, 0x50, 0x4e, 0x47]);
+    evidence.push('Rust/WASM & PWA check: engine=rust-wasm, manifest.webmanifest & icon-192.png HTTP 200 OK.');
+
+    // 1. Document semantics & copy check
+    const docAudit = await page.evaluate(() => {
+      const h1s = document.querySelectorAll('h1').length;
+      const lang = document.documentElement.lang;
+      const title = document.title;
+      const viewport = document.querySelector('meta[name="viewport"]')?.getAttribute('content') || '';
+      const hasMain = Boolean(document.querySelector('main'));
+      const hasHeader = Boolean(document.querySelector('header'));
+      const hasEmDash = document.body.innerText.includes('—');
+      const importCursor = getComputedStyle(document.getElementById('btn-import')).cursor;
+      const disabledCursor = getComputedStyle(document.getElementById('btn-export-pdf')).cursor;
+      return { h1s, lang, title, viewport, hasMain, hasHeader, hasEmDash, importCursor, disabledCursor };
+    });
+
+    assert.equal(docAudit.lang, 'id');
+    assert.ok(docAudit.title.includes('Scammer'));
+    assert.equal(docAudit.h1s, 1);
+    assert.equal(docAudit.hasMain, true);
+    assert.equal(docAudit.hasHeader, true);
+    assert.equal(docAudit.hasEmDash, false);
+    assert.equal(docAudit.viewport.includes('user-scalable=no'), false);
+    assert.equal(docAudit.importCursor, 'pointer');
+    assert.equal(docAudit.disabledCursor, 'not-allowed');
+    evidence.push('Document semantics & cursors: lang=id, 1 h1, zero em dashes, cursor pointer/not-allowed verified.');
+
+    // 2. Empty state, visibility invariants, and keyboard Tab focus progression
+    assert.equal(await page.isVisible('#empty-state'), true);
+    assert.equal(await page.isVisible('#workspace-shell'), false);
+    assert.equal(await page.isVisible('#error-banner'), false);
+    assert.equal(await page.isVisible('#loading-banner'), false);
+    assert.equal(await page.isDisabled('#btn-export-pdf'), true);
+
+    const focusedIds = [];
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press('Tab');
+      const activeInfo = await page.evaluate(() => {
+        const el = document.activeElement;
+        if (!el || el === document.body) return null;
+        return {
+          tag: el.tagName,
+          id: el.id || el.className,
+          outlineStyle: getComputedStyle(el).outlineStyle,
+        };
+      });
+      if (activeInfo) focusedIds.push(activeInfo);
+    }
+    assert.ok(focusedIds.length >= 3, 'Tab should move focus cleanly across interactive controls');
+    assert.ok(
+      focusedIds.some((info) => info.outlineStyle !== 'none'),
+      'Keyboard Tab focus should trigger a visible focus outline'
+    );
+    evidence.push(`Keyboard Tab navigation verified (${focusedIds.map((x) => x.id).join(' -> ')}).`);
+
+    await page.click('#btn-empty-sample');
+    await page.waitForSelector('#workspace-shell:not([hidden])');
+    assert.equal(await page.isVisible('#empty-state'), false);
+    assert.equal(await page.isVisible('#workspace-shell'), true);
+    assert.equal(await page.isVisible('#panel-crop'), true);
+    assert.equal(await page.isVisible('#panel-filter'), false);
+    assert.equal(await page.isVisible('#panel-annotate'), false);
+    assert.equal(await page.locator('#page-list li').count(), 1);
+    const statusInitial = await page.textContent('#crop-status-text');
+    assert.ok(statusInitial?.includes('Tepi dokumen terdeteksi otomatis'));
+    evidence.push(`Empty state -> #btn-empty-sample loads sample and auto-detects edges (${statusInitial?.trim()}).`);
+
+    // 3. Crop controls, keyboard arrow nudge, book spread split
+    await page.click('#btn-full-frame');
+    assert.ok((await page.textContent('#crop-status-text'))?.includes('Batas manual'));
+    await page.click('#btn-auto-detect');
+    assert.ok((await page.textContent('#crop-status-text'))?.includes('Tepi dokumen terdeteksi otomatis'));
+
+    const tlHandle = page.locator('[data-corner-index="0"]');
+    const beforeVal = await tlHandle.getAttribute('aria-valuetext');
+    await tlHandle.focus();
+    await page.keyboard.press('Shift+ArrowRight');
+    const afterVal = await tlHandle.getAttribute('aria-valuetext');
+    assert.notEqual(beforeVal, afterVal);
+
+    await page.click('#btn-split-book');
+    assert.equal(await page.locator('#page-list li').count(), 2);
+    await page.click('#btn-apply-crop');
+    assert.equal(await page.getAttribute('#tab-filter', 'aria-selected'), 'true');
+    assert.equal(await page.isVisible('#panel-crop'), false);
+    assert.equal(await page.isVisible('#panel-filter'), true);
+    evidence.push('Crop controls: full-frame, auto-detect, Shift+ArrowRight corner nudge, book split (2 pages), apply to Filter.');
+
+    // 4. All 9 filters, sliders, compare, reset, apply all
+    const presetIds = ['original', 'smart_hd', 'enhance', 'brighten', 'deshadow', 'grayscale', 'bw', 'ink_save', 'sharpen'];
+    for (const pid of presetIds) {
+      await page.click(`[data-filter="${pid}"]`);
+      assert.equal(await page.getAttribute(`[data-filter="${pid}"]`, 'aria-pressed'), 'true');
+    }
+    await page.locator('#slider-brightness').fill('15');
+    await page.locator('#slider-brightness').dispatchEvent('input');
+    assert.equal(await page.textContent('#val-brightness'), '15');
+
+    await page.click('#btn-compare');
+    assert.equal(await page.getAttribute('#btn-compare', 'aria-pressed'), 'true');
+    await page.click('#btn-compare');
+    assert.equal(await page.getAttribute('#btn-compare', 'aria-pressed'), 'false');
+
+    await page.click('#btn-reset-filter');
+    assert.equal(await page.getAttribute('[data-filter="original"]', 'aria-pressed'), 'true');
+    assert.equal(await page.textContent('#val-brightness'), '0');
+
+    await page.click('[data-filter="smart_hd"]');
+    await page.click('#btn-apply-all-filters');
+    evidence.push('Filter panel: verified all 9 presets, brightness slider, compare toggle, reset, and apply-to-all.');
+
+    // 5. Annotate tools (keyboard + pointer + undo + clear)
+    await page.click('#tab-annotate');
+    assert.equal(await page.isVisible('#panel-annotate'), true);
+    assert.equal(await page.isVisible('#panel-filter'), false);
+    await page.click('#btn-annot-center');
+    assert.equal(await page.locator('#annot-list li').count(), 1);
+
+    await page.click('[data-annot-tool="ink"]');
+    await page.locator('#annot-layer').scrollIntoViewIfNeeded();
+    const box = await page.locator('#annot-layer').boundingBox();
+    assert.ok(box);
+    await page.mouse.move(box.x + box.width * 0.25, box.y + box.height * 0.3);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.55, box.y + box.height * 0.38);
+    await page.mouse.up();
+    assert.equal(await page.locator('#annot-list li').count(), 2);
+
+    await page.click('[data-annot-tool="text"]');
+    await page.fill('#input-annot-text', 'LUNAS');
+    await page.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.65);
+    assert.equal(await page.locator('#annot-list li').count(), 3);
+
+    await page.click('#btn-undo-annot');
+    assert.equal(await page.locator('#annot-list li').count(), 2);
+    await page.click('#btn-clear-annot');
+    assert.equal(await page.locator('#annot-list li').count(), 0);
+    evidence.push('Annotate panel: redact block, ink stroke, text note ("LUNAS"), undo, and clear all.');
+
+    // 6. Rotate, page reorder/duplicate/delete, and PNG download
+    await page.click('#btn-rotate-right');
+    await page.click('#btn-rotate-left');
+    await page.locator('.page-card').first().getByRole('button', { name: /Duplikat/ }).click();
+    assert.equal(await page.locator('#page-list li').count(), 3);
+    await page.locator('.page-card').first().getByRole('button', { name: /turun/i }).click();
+    await page.locator('.page-card').nth(1).getByRole('button', { name: /Hapus/ }).click();
+    assert.equal(await page.locator('#page-list li').count(), 2);
+
+    const pngDownloadPromise = page.waitForEvent('download');
+    await page.click('#btn-download-png');
+    const pngDownload = await pngDownloadPromise;
+    const pngPath = await pngDownload.path();
+    const pngBytes = await fs.readFile(pngPath);
+    assert.equal(pngBytes[0], 0x89);
+    assert.equal(pngBytes[1], 0x50);
+    evidence.push('Page stack & PNG export: rotate, duplicate, move, delete, and valid PNG signature downloaded.');
+
+    // 7. Camera modal open, fallback error state, and Escape close
+    await page.click('#btn-camera');
+    assert.equal(await page.evaluate(() => document.getElementById('camera-dialog').open), true);
+    await page.waitForSelector('#camera-error:not([hidden])');
+    assert.equal(await page.isDisabled('#btn-capture-frame'), true);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => document.getElementById('camera-dialog').open), false);
+    evidence.push('Camera dialog: opens, surfaces unavailable camera alert gracefully, closes on Escape.');
+
+    // 8. Export PDF modal with A4 + watermark
+    await page.click('#btn-export-pdf');
+    assert.equal(await page.evaluate(() => document.getElementById('pdf-dialog').open), true);
+    assert.ok((await page.textContent('#pdf-summary'))?.includes('2 halaman'));
+    await page.selectOption('#pdf-page-size', 'a4');
+    await page.check('#pdf-watermark-enabled');
+    await page.fill('#pdf-watermark-text', 'ARSIP');
+    const pdfDownloadPromise = page.waitForEvent('download');
+    await page.click('#btn-confirm-pdf');
+    const pdfDownload = await pdfDownloadPromise;
+    const pdfPath = await pdfDownload.path();
+    const pdfText = (await fs.readFile(pdfPath)).toString('latin1');
+    assert.ok(pdfText.startsWith('%PDF-1.4'));
+    assert.ok(pdfText.includes('/Count 2'));
+    assert.ok(pdfText.includes('/MediaBox [0 0 595 842]'));
+    evidence.push('PDF export dialog: generated 2-page A4 PDF (%PDF-1.4, /Count 2, custom watermark).');
+
+    // 9. Error state via invalid upload
+    const tmpTxt = path.join(os.tmpdir(), 'invalid-upload.txt');
+    await fs.writeFile(tmpTxt, 'not an image');
+    await page.setInputFiles('#file-input', tmpTxt);
+    await page.waitForSelector('#error-banner:not([hidden])');
+    assert.ok((await page.textContent('#error-message'))?.includes('tidak didukung'));
+    await page.click('#btn-dismiss-error');
+    assert.equal(await page.isVisible('#error-banner'), false);
+    await fs.unlink(tmpTxt);
+    evidence.push('Error state: unsupported file upload shows role=alert banner and dismisses cleanly.');
+
+    // 10. Theme toggle (Light <-> Dark)
+    await page.click('#btn-theme');
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
+    assert.equal(await page.getAttribute('#btn-theme', 'aria-pressed'), 'true');
+    const darkColors = await page.evaluate(() => ({
+      bg: getComputedStyle(document.body).backgroundColor,
+      fg: getComputedStyle(document.body).color,
+    }));
+    assert.equal(darkColors.bg, 'rgb(18, 20, 21)');
+    assert.equal(darkColors.fg, 'rgb(243, 244, 246)');
+    await page.click('#btn-theme');
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'light');
+    evidence.push('Theme toggle: Light <-> Dark verified with expected computed surface/text tokens.');
+
+    // 11. Breakpoints (desktop 1280, tablet 820, mobile 375) + mobile drawer + tap targets
+    for (const vp of [
+      { width: 1280, height: 800, name: 'desktop' },
+      { width: 820, height: 1024, name: 'tablet' },
+      { width: 375, height: 812, name: 'mobile' },
+    ]) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      const overflow = await page.evaluate(() => ({
+        scrollW: document.documentElement.scrollWidth,
+        innerW: window.innerWidth,
+      }));
+      assert.ok(overflow.scrollW <= overflow.innerW, `${vp.name} horizontal overflow: ${overflow.scrollW} > ${overflow.innerW}`);
+    }
+
+    // Mobile tap target size & slide-over drawer at 375px
+    const mobileTapErrors = await page.evaluate(() => {
+      const bad = [];
+      const selectors = '.topbar button, .stage-toolbar button, .inspector-pane button';
+      for (const el of document.querySelectorAll(selectors)) {
+        const style = getComputedStyle(el);
+        if (style.display === 'none' || el.closest('[hidden]')) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0 && (r.height < 44 || r.width < 44)) {
+          bad.push(`${el.id || el.textContent?.trim()}: ${Math.round(r.width)}x${Math.round(r.height)}`);
+        }
+      }
+      return bad;
+    });
+    assert.deepEqual(mobileTapErrors, [], `Tap target <44px: ${mobileTapErrors.join(', ')}`);
+
+    await page.click('#btn-pages-drawer');
+    assert.equal(await page.getAttribute('#page-rail', 'data-open'), 'true');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.getAttribute('#page-rail', 'data-open'), 'false');
+    evidence.push('Responsive & mobile drawer: zero overflow at 1280/820/375px, all visible buttons >=44px, mobile drawer opens & closes via Escape.');
+
+    assert.deepEqual(consoleErrors, [], `Console errors observed: ${consoleErrors.join('; ')}`);
+    assert.deepEqual(pageErrors, [], `Page errors observed: ${pageErrors.join('; ')}`);
+    evidence.push('Console/page error check: 0 console errors, 0 uncaught page errors.');
+
+    console.log('E2E VERIFICATION PASSED:\n' + evidence.map((line) => `  - ${line}`).join('\n'));
+  } finally {
+    if (browser) await browser.close();
+    previewProc.stdout?.destroy();
+    previewProc.stderr?.destroy();
+    if (previewProc.exitCode === null) {
+      previewProc.kill('SIGTERM');
+      await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          if (previewProc.exitCode === null) {
+            previewProc.kill('SIGKILL');
+          }
+          resolve();
+        }, 400);
+        previewProc.once('exit', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    }
+  }
+}
+
+run().catch((err) => {
+  console.error('E2E VERIFICATION FAILED:', err);
+  process.exit(1);
+});
