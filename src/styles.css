@@ -373,8 +373,10 @@ input:disabled {
   gap: 8px;
 }
 
-.state-dot-success {
-  background: var(--signal-green);
+.status-update {
+  background: var(--bg-surface);
+  border-color: var(--accent);
+  color: var(--text-primary);
 }
 
 .status-text {
@@ -533,6 +535,13 @@ input:disabled {
   min-width: 0;
 }
 
+.poster-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .state-chip {
   display: inline-flex;
   align-items: center;
@@ -547,6 +556,22 @@ input:disabled {
   font-variant-numeric: tabular-nums;
 }
 
+.state-chip-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 12px;
+  background: var(--bg-surface);
+  font-family: inherit;
+}
+
+.state-chip-btn:hover:not(:disabled) {
+  background: var(--bg-subtle);
+}
+
+.update-check-label {
+  color: var(--accent);
+}
+
 .state-dot {
   width: 10px;
   height: 10px;
@@ -554,6 +579,14 @@ input:disabled {
   border: 1.5px solid var(--border-ink);
   background: var(--border-control);
   flex-shrink: 0;
+}
+
+.state-dot-success {
+  background: var(--signal-green);
+}
+
+.state-dot-update {
+  background: var(--brand-red);
 }
 
 .state-chip[data-ready='true'] .state-dot,

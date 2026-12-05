@@ -15,7 +15,7 @@ Local-first document scanner powered by a zero-dependency Rust core (`crates/sca
 - **9 Document Filters (`scammer_core::filters`):** `Asli`, `Smart HD`, `Magic Enhance`, `Cerahkan`, `Hapus Bayangan`, `Abu-Abu`, `Hitam & Putih`, `Hemat Tinta`, and `Tajamkan`, using a `u32` integral image and an in-place 2-row unsharp mask to keep RAM usage low on mobile devices.
 - **Annotations & Redaction:** Draw ink signatures, solid redaction blocks, or custom text notes on the document canvas with undo and per-item deletion.
 - **Unified Multi-Format Export (`scammer_core::pdf` + Local Packagers):** Single export button supporting `%PDF-1.4` (`DCTDecode`, A4 / Letter / Auto-fit page sizing, margins), JPEG, PNG, and WebP, with single-page, multi-page ZIP archive, or stitched long-image output plus quality and custom text watermark controls.
-- **Accessible & Offline-First:** Indonesian UI, WCAG AA contrast-checked Light and Dark themes, responsive desktop/tablet/mobile drawer layout, keyboard navigation, and local IndexedDB workspace persistence.
+- **Accessible, Offline-First & Built-In Update Check:** Indonesian UI, WCAG AA contrast-checked Light and Dark themes, responsive desktop/tablet/mobile drawer layout, keyboard navigation, local IndexedDB persistence, and non-blocking GitHub Releases update checks on launch.
 
 ## Architecture
 
