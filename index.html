@@ -2,7 +2,7 @@
 <html lang="id">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#B82218" />
     <title>Scammer: Pemindai Dokumen Lokal</title>
     <link rel="icon" type="image/png" href="./logo.png" />
@@ -17,17 +17,13 @@
       <div class="brand-group">
         <h1 class="brand-heading">
           <button type="button" id="btn-brand-home" class="brand-btn" aria-label="Scammer, kembali ke beranda">
-            <img src="./logo.png" alt="" width="36" height="36" class="brand-logo" />
+            <svg class="btn-icon brand-back-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" aria-hidden="true">
+              <path d="M12.5 4.5 7 10l5.5 5.5" />
+            </svg>
+            <img src="./logo.png" alt="" width="34" height="34" class="brand-logo" />
             <span class="brand-title">Scammer</span>
           </button>
         </h1>
-        <button type="button" id="btn-home" class="btn btn-small btn-secondary" aria-label="Kembali ke beranda" hidden>
-          <svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true">
-            <path d="M3 9.5 10 3.5l7 6" />
-            <path d="M5 8.5V16.5h4V12h2v4.5h4V8.5" />
-          </svg>
-          <span>Beranda</span>
-        </button>
       </div>
 
       <div id="doc-title-field" class="doc-title-field" hidden>
@@ -58,22 +54,9 @@
           aria-controls="page-rail"
           hidden
         >
-          Halaman (0)
+          Hal. (0)
         </button>
-        <button type="button" id="btn-import" class="btn btn-secondary" aria-label="Impor Foto">
-          <svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true">
-            <path d="M10 13V4M6.5 7.5 10 4l3.5 3.5M3.5 13.5v2.5h13v-2.5" />
-          </svg>
-          <span class="btn-label-hide-xs">Foto</span>
-        </button>
-        <button type="button" id="btn-camera" class="btn btn-secondary" aria-label="Buka Kamera">
-          <svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true">
-            <path d="M3 6.5h3l1.4-2h5.2l1.4 2h3v9.5H3z" />
-            <circle cx="10" cy="11" r="2.6" />
-          </svg>
-          <span class="btn-label-hide-xs">Kamera</span>
-        </button>
-        <button type="button" id="btn-export" class="btn btn-primary" disabled aria-label="Unduh atau ekspor dokumen">
+        <button type="button" id="btn-export" class="btn btn-primary" disabled hidden aria-label="Unduh atau ekspor dokumen">
           <svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true">
             <path d="M10 3.5v9M6.5 9.5 10 13l3.5-3.5M3.5 14v2.5h13V14" />
           </svg>
@@ -141,20 +124,6 @@
       </div>
 
       <section id="empty-state" class="empty-stage" aria-labelledby="empty-heading">
-        <div id="home-resume-bar" class="resume-bar" hidden>
-          <div class="resume-info">
-            <span class="state-dot state-dot-success" aria-hidden="true"></span>
-            <div class="resume-copy">
-              <strong id="resume-doc-title">Dokumen Pindai</strong>
-              <span id="resume-page-count" class="resume-meta">0 halaman tersimpan</span>
-            </div>
-          </div>
-          <div class="resume-actions">
-            <button type="button" id="btn-resume-workspace" class="btn btn-small btn-primary">Lanjutkan</button>
-            <button type="button" id="btn-new-session" class="btn btn-small btn-secondary">Sesi Baru</button>
-          </div>
-        </div>
-
         <div id="dropzone" class="dropzone poster-frame">
           <span class="corner-mark tl" aria-hidden="true"></span>
           <span class="corner-mark tr" aria-hidden="true"></span>
@@ -173,33 +142,33 @@
           </div>
 
           <div class="poster-body">
-            <div class="poster-meta-row">
-              <div id="engine-status" class="state-chip" data-ready="false">
-                <span class="state-dot" aria-hidden="true"></span>
-                <span id="engine-status-text">Menyiapkan Rust</span>
-              </div>
-              <button type="button" id="btn-check-update" class="state-chip state-chip-btn" aria-label="Periksa pembaruan aplikasi">
-                <span id="app-version-label">v1.2.0</span>
-                <span id="update-check-label" class="update-check-label">Cek update</span>
-              </button>
-            </div>
-
             <h2 id="empty-heading" class="empty-title">Pindai dokumen seketika</h2>
-            <p class="empty-desc">Seret foto ke sini, atau pilih langsung.</p>
+            <p class="empty-desc">Foto langsung dengan kamera atau pilih dari galeri.</p>
 
             <div class="empty-actions">
-              <button type="button" id="btn-empty-upload" class="btn btn-primary btn-large">
-                Pilih Foto
+              <button type="button" id="btn-empty-camera" class="btn btn-primary btn-large">
+                <svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true">
+                  <path d="M3 6.5h3l1.4-2h5.2l1.4 2h3v9.5H3z" />
+                  <circle cx="10" cy="11" r="2.6" />
+                </svg>
+                <span>Kamera</span>
               </button>
-              <button type="button" id="btn-empty-camera" class="btn btn-secondary btn-large">
-                Kamera
-              </button>
-              <button type="button" id="btn-empty-sample" class="btn btn-ghost btn-large">
-                Muat Contoh
+              <button type="button" id="btn-empty-upload" class="btn btn-secondary btn-large">
+                <svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true">
+                  <path d="M10 13V4M6.5 7.5 10 4l3.5 3.5M3.5 13.5v2.5h13v-2.5" />
+                </svg>
+                <span>Pilih Foto</span>
               </button>
             </div>
           </div>
         </div>
+
+        <section id="history-section" class="history-section" aria-labelledby="history-heading" hidden>
+          <div class="history-header">
+            <h3 id="history-heading" class="panel-heading">Riwayat <span id="history-count-badge" class="count-tag">0</span></h3>
+          </div>
+          <ul id="history-list" class="history-list"></ul>
+        </section>
       </section>
 
       <section id="workspace-shell" class="workspace-shell" aria-label="Ruang kerja pemindaian" hidden>
@@ -213,9 +182,12 @@
             </button>
           </div>
           <ul id="page-list" class="page-list"></ul>
-          <div class="rail-footer">
-            <button type="button" id="btn-add-page" class="btn btn-secondary btn-full">
-              + Halaman
+          <div class="rail-footer rail-footer-grid">
+            <button type="button" id="btn-add-camera" class="btn btn-small btn-primary">
+              + Kamera
+            </button>
+            <button type="button" id="btn-add-page" class="btn btn-small btn-secondary">
+              + Foto
             </button>
           </div>
         </aside>
@@ -367,9 +339,6 @@
             </div>
 
             <div class="control-stack">
-              <button type="button" id="btn-annot-center" class="btn btn-secondary btn-full">
-                + Tengah
-              </button>
               <div class="row-actions">
                 <button type="button" id="btn-undo-annot" class="btn btn-small btn-secondary" disabled>Undo</button>
                 <button type="button" id="btn-clear-annot" class="btn btn-small btn-danger-outline" disabled>Hapus</button>
@@ -382,20 +351,41 @@
       </section>
     </main>
 
-    <dialog id="camera-dialog" class="modal-dialog" aria-labelledby="camera-dialog-title">
-      <div class="modal-header">
-        <h2 id="camera-dialog-title" class="panel-heading">Kamera</h2>
-        <button type="button" id="btn-close-camera" class="btn btn-small btn-secondary" aria-label="Tutup kamera">Tutup</button>
+    <dialog id="camera-dialog" class="modal-dialog camera-dialog" aria-labelledby="camera-dialog-title">
+      <div class="camera-topbar">
+        <button type="button" id="btn-close-camera" class="btn btn-small camera-hud-btn" aria-label="Tutup kamera">
+          Tutup
+        </button>
+        <h2 id="camera-dialog-title" class="camera-hud-title">Kamera</h2>
+        <button
+          type="button"
+          id="btn-camera-torch"
+          class="btn btn-small camera-hud-btn"
+          aria-pressed="false"
+          aria-label="Nyalakan lampu kilat"
+          hidden
+        >
+          Kilat
+        </button>
       </div>
-      <div class="modal-body">
-        <p id="camera-error" class="status-banner status-error" role="alert" hidden></p>
-        <div class="camera-frame">
-          <video id="camera-video" playsinline muted width="640" height="480"></video>
+      <div class="camera-stage-full">
+        <p id="camera-error" class="status-banner status-error camera-error-overlay" role="alert" hidden></p>
+        <video id="camera-video" playsinline muted autoplay></video>
+        <div class="camera-guides" aria-hidden="true">
+          <span class="camera-guide tl"></span>
+          <span class="camera-guide tr"></span>
+          <span class="camera-guide bl"></span>
+          <span class="camera-guide br"></span>
         </div>
       </div>
-      <div class="modal-footer">
-        <button type="button" id="btn-camera-fallback-file" class="btn btn-secondary">Pilih File</button>
-        <button type="button" id="btn-capture-frame" class="btn btn-primary" disabled>Jepret</button>
+      <div class="camera-controls-bar">
+        <div class="camera-bar-slot left">
+          <button type="button" id="btn-camera-fallback-file" class="btn btn-small camera-hud-btn">Galeri</button>
+        </div>
+        <button type="button" id="btn-capture-frame" class="camera-shutter-btn" aria-label="Jepret dokumen" disabled>
+          <span class="camera-shutter-inner" aria-hidden="true"></span>
+        </button>
+        <div class="camera-bar-slot right" aria-hidden="true"></div>
       </div>
     </dialog>
 

@@ -15,36 +15,123 @@ function buildLuminance(rgba: Uint8ClampedArray, len: number): Uint8Array {
   return lum;
 }
 
-// Integral image of size (w+1)*(h+1) allows O(1) local box-mean queries at any radius.
-function buildIntegralImage(values: Uint8Array, w: number, h: number): Float64Array {
-  const stride = w + 1;
-  const sat = new Float64Array(stride * (h + 1));
-  for (let y = 1; y <= h; y++) {
-    let rowSum = 0;
-    const srcRow = (y - 1) * w;
-    const dstRow = y * stride;
-    const prevRow = (y - 1) * stride;
-    for (let x = 1; x <= w; x++) {
-      rowSum += values[srcRow + (x - 1)];
-      sat[dstRow + x] = sat[prevRow + x] + rowSum;
-    }
-  }
-  return sat;
+interface BgField {
+  data: Uint8Array;
+  w: number;
+  h: number;
+  downsampled: boolean;
 }
 
-function queryLocalMean(sat: Float64Array, w: number, h: number, cx: number, cy: number, radius: number): number {
-  const x0 = Math.max(0, cx - radius);
-  const y0 = Math.max(0, cy - radius);
-  const x1 = Math.min(w - 1, cx + radius);
-  const y1 = Math.min(h - 1, cy + radius);
-  const stride = w + 1;
-  const sum =
-    sat[(y1 + 1) * stride + (x1 + 1)] -
-    sat[y0 * stride + (x1 + 1)] -
-    sat[(y1 + 1) * stride + x0] +
-    sat[y0 * stride + x0];
-  const area = (x1 - x0 + 1) * (y1 - y0 + 1);
-  return sum / area;
+// Monotonic deque scans a 1D strided line in O(len) time regardless of filter radius.
+function slideExtrema1d(
+  src: Uint8Array,
+  srcOffset: number,
+  len: number,
+  srcStep: number,
+  dst: Uint8Array,
+  dstOffset: number,
+  dstStep: number,
+  radius: number,
+  isMax: boolean,
+  dq: Int32Array,
+): void {
+  let head = 0;
+  let tail = 0;
+  let pushIdx = 0;
+
+  for (let outIdx = 0; outIdx < len; outIdx++) {
+    const hi = Math.min(len - 1, outIdx + radius);
+    while (pushIdx <= hi) {
+      const v = src[srcOffset + pushIdx * srcStep];
+      while (tail > head) {
+        const backVal = src[srcOffset + dq[tail - 1] * srcStep];
+        if (isMax ? v >= backVal : v <= backVal) {
+          tail--;
+        } else {
+          break;
+        }
+      }
+      dq[tail++] = pushIdx;
+      pushIdx++;
+    }
+    const lo = Math.max(0, outIdx - radius);
+    while (head < tail && dq[head] < lo) {
+      head++;
+    }
+    dst[dstOffset + outIdx * dstStep] = src[srcOffset + dq[head] * srcStep];
+  }
+}
+
+function morphExtrema2d(
+  src: Uint8Array,
+  w: number,
+  h: number,
+  radius: number,
+  isMax: boolean,
+  tmp: Uint8Array,
+  dq: Int32Array,
+): Uint8Array {
+  for (let y = 0; y < h; y++) {
+    const off = y * w;
+    slideExtrema1d(src, off, w, 1, tmp, off, 1, radius, isMax, dq);
+  }
+  const out = new Uint8Array(w * h);
+  for (let x = 0; x < w; x++) {
+    slideExtrema1d(tmp, x, h, w, out, x, w, radius, isMax, dq);
+  }
+  return out;
+}
+
+function estimateBgField(plane: Uint8Array, w: number, h: number, baseRadius: number): BgField {
+  if (w >= 380 && h >= 380) {
+    const dw = Math.ceil(w / 2);
+    const dh = Math.ceil(h / 2);
+    const ds = new Uint8Array(dw * dh);
+    for (let dy = 0; dy < dh; dy++) {
+      const y0 = dy * 2;
+      const y1 = Math.min(h - 1, y0 + 1);
+      for (let dx = 0; dx < dw; dx++) {
+        const x0 = dx * 2;
+        const x1 = Math.min(w - 1, x0 + 1);
+        ds[dy * dw + dx] = ((plane[y0 * w + x0] + plane[y0 * w + x1] + plane[y1 * w + x0] + plane[y1 * w + x1]) / 4) | 0;
+      }
+    }
+    const tmp = new Uint8Array(dw * dh);
+    const dq = new Int32Array(Math.max(dw, dh));
+    const rDs = Math.max(4, Math.floor(baseRadius / 2));
+    const dilated = morphExtrema2d(ds, dw, dh, rDs, true, tmp, dq);
+    const closed = morphExtrema2d(dilated, dw, dh, rDs, false, tmp, dq);
+    return { data: closed, w: dw, h: dh, downsampled: true };
+  }
+
+  const tmp = new Uint8Array(w * h);
+  const dq = new Int32Array(Math.max(w, h));
+  const r = Math.max(4, baseRadius);
+  const dilated = morphExtrema2d(plane, w, h, r, true, tmp, dq);
+  const closed = morphExtrema2d(dilated, w, h, r, false, tmp, dq);
+  return { data: closed, w, h, downsampled: false };
+}
+
+function sampleBgField(bg: BgField, x: number, y: number): number {
+  if (!bg.downsampled) {
+    return bg.data[y * bg.w + x];
+  }
+  const fx = Math.max(0, Math.min(bg.w - 1, (x - 0.5) * 0.5));
+  const fy = Math.max(0, Math.min(bg.h - 1, (y - 0.5) * 0.5));
+  const x0 = fx | 0;
+  const y0 = fy | 0;
+  const x1 = Math.min(bg.w - 1, x0 + 1);
+  const y1 = Math.min(bg.h - 1, y0 + 1);
+  const tx = fx - x0;
+  const ty = fy - y0;
+
+  const c00 = bg.data[y0 * bg.w + x0];
+  const c10 = bg.data[y0 * bg.w + x1];
+  const c01 = bg.data[y1 * bg.w + x0];
+  const c11 = bg.data[y1 * bg.w + x1];
+  const top = c00 + (c10 - c00) * tx;
+  const bot = c01 + (c11 - c01) * tx;
+  return top + (bot - top) * ty;
 }
 
 function applyUnsharpMask(rgba: Uint8ClampedArray, w: number, h: number, amount: number): Uint8ClampedArray<ArrayBuffer> {
@@ -120,13 +207,13 @@ export function applyFilterPipeline(
     }
   } else if (preset === 'bw') {
     const lum = buildLuminance(rgba, pixelCount);
-    const sat = buildIntegralImage(lum, width, height);
-    const radius = Math.max(8, Math.floor(Math.min(width, height) / 28));
+    const radius = Math.max(4, Math.min(34, Math.floor(Math.min(width, height) / 18)));
+    const bg = estimateBgField(lum, width, height, radius);
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         const i = y * width + x;
-        const localMean = queryLocalMean(sat, width, height, x, y, radius);
-        const val = lum[i] < localMean * 0.87 - 6 ? 0 : 255;
+        const localBg = sampleBgField(bg, x, y);
+        const val = lum[i] < localBg * 0.79 - 6 ? 0 : 255;
         const idx = i * 4;
         out[idx] = val;
         out[idx + 1] = val;
@@ -135,18 +222,27 @@ export function applyFilterPipeline(
       }
     }
   } else if (preset === 'deshadow' || preset === 'smart_hd' || preset === 'ink_save') {
-    const lum = buildLuminance(rgba, pixelCount);
-    const sat = buildIntegralImage(lum, width, height);
-    const radius = Math.max(12, Math.floor(Math.min(width, height) / 11));
+    const rPlane = new Uint8Array(pixelCount);
+    const gPlane = new Uint8Array(pixelCount);
+    const bPlane = new Uint8Array(pixelCount);
+    for (let i = 0; i < pixelCount; i++) {
+      const idx = i * 4;
+      rPlane[i] = rgba[idx];
+      gPlane[i] = rgba[idx + 1];
+      bPlane[i] = rgba[idx + 2];
+    }
+    const radius = Math.max(4, Math.min(42, Math.floor(Math.min(width, height) / 14)));
+    const bgR = estimateBgField(rPlane, width, height, radius);
+    const bgG = estimateBgField(gPlane, width, height, radius);
+    const bgB = estimateBgField(bPlane, width, height, radius);
+
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         const i = y * width + x;
         const idx = i * 4;
-        const bg = Math.max(42, queryLocalMean(sat, width, height, x, y, radius) * 1.08);
-        const normScale = 244 / bg;
-        let r = rgba[idx] * normScale;
-        let g = rgba[idx + 1] * normScale;
-        let b = rgba[idx + 2] * normScale;
+        let r = rgba[idx] * (246 / Math.max(52, sampleBgField(bgR, x, y)));
+        let g = rgba[idx + 1] * (246 / Math.max(52, sampleBgField(bgG, x, y)));
+        let b = rgba[idx + 2] * (246 / Math.max(52, sampleBgField(bgB, x, y)));
 
         if (preset === 'smart_hd') {
           const avg = (r + g + b) / 3;
@@ -166,9 +262,9 @@ export function applyFilterPipeline(
           g = v;
           b = v;
         } else {
-          r = (r - 128) * 1.12 + 128;
-          g = (g - 128) * 1.12 + 128;
-          b = (b - 128) * 1.12 + 128;
+          r = (r - 128) * 1.14 + 132;
+          g = (g - 128) * 1.14 + 132;
+          b = (b - 128) * 1.14 + 132;
         }
 
         out[idx] = clampByte(r);

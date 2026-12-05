@@ -12,10 +12,10 @@ Local-first document scanner powered by a zero-dependency Rust core (`crates/sca
 ## Capabilities
 
 - **4-Corner Edge Detection & Perspective Warp:** Automatic Sobel gradient boundary detection (`scammer_core::geometry`) with draggable 44px touch targets, keyboard arrow-key nudging, magnifier loupe, 3x3 homography + bilinear resampling, and 2-page book spread splitting.
-- **9 Document Filters (`scammer_core::filters`):** `Asli`, `Smart HD`, `Magic Enhance`, `Cerahkan`, `Hapus Bayangan`, `Abu-Abu`, `Hitam & Putih`, `Hemat Tinta`, and `Tajamkan`, using a `u32` integral image and an in-place 2-row unsharp mask to keep RAM usage low on mobile devices.
-- **Annotations & Redaction:** Draw ink signatures, solid redaction blocks, or custom text notes on the document canvas with undo and per-item deletion.
+- **9 Document Filters (`scammer_core::filters`):** `Asli`, `Smart HD`, `Magic Enhance`, `Cerahkan`, `Hapus Bayangan`, `Abu-Abu`, `Hitam & Putih`, `Hemat Tinta`, and `Tajamkan`, using per-channel separable morphological closing (`Dilate -> Erode` via `O(N)` monotonic deque) illumination normalization to remove sharp paper/hand shadows without halos, plus an in-place 2-row unsharp mask.
+- **Full-Screen Scanner Viewfinder & Live Annotations:** Edge-to-edge camera viewfinder with framing guides and optional torch toggle, plus live-preview ink strokes, solid redaction blocks, and inline multi-line canvas text notes.
 - **Unified Multi-Format Export (`scammer_core::pdf` + Local Packagers):** Single export button supporting `%PDF-1.4` (`DCTDecode`, A4 / Letter / Auto-fit page sizing, margins), JPEG, PNG, and WebP, with single-page, multi-page ZIP archive, or stitched long-image output plus quality and custom text watermark controls.
-- **Accessible, Offline-First & Built-In Update Check:** Indonesian UI, WCAG AA contrast-checked Light and Dark themes, responsive desktop/tablet/mobile drawer layout, keyboard navigation, local IndexedDB persistence, and non-blocking GitHub Releases update checks on launch.
+- **Multi-Document History & Android Ergonomics:** Indonesian UI, WCAG AA contrast Light and Dark themes, multi-document IndexedDB `Riwayat` persistence, Android hardware Back navigation (`popstate` layer stack), Android 15 safe-area insets, and silent background GitHub Releases APK update checks.
 
 ## Architecture
 

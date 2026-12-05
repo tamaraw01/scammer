@@ -21,69 +21,148 @@ fn build_luminance(rgba: &[u8], pixel_count: usize) -> Vec<u8> {
     lum
 }
 
-// Integral image uses u32 (4 bytes/pixel) when sum <= u32::MAX (<= 16M pixels) to halve RAM vs f64.
-enum IntegralImage {
-    Small { stride: usize, data: Vec<u32> },
-    Large { stride: usize, data: Vec<u64> },
+#[derive(Default)]
+struct MorphScratch {
+    tmp: Vec<u8>,
+    dq: Vec<usize>,
 }
 
-impl IntegralImage {
-    fn build(values: &[u8], w: usize, h: usize) -> Self {
-        let stride = w + 1;
-        let len = stride * (h + 1);
-        let pixel_count = w * h;
-        if pixel_count <= 16_000_000 {
-            let mut sat = vec![0u32; len];
-            for y in 1..=h {
-                let mut row_sum = 0u32;
-                let src_row = (y - 1) * w;
-                let dst_row = y * stride;
-                let prev_row = (y - 1) * stride;
-                for x in 1..=w {
-                    row_sum += values[src_row + (x - 1)] as u32;
-                    sat[dst_row + x] = sat[prev_row + x] + row_sum;
+// Monotonic deque maintains sliding min/max across a 1D strided line in O(len) time regardless of radius.
+#[allow(clippy::too_many_arguments)]
+fn slide_extrema_1d(
+    src: &[u8],
+    src_offset: usize,
+    len: usize,
+    src_step: usize,
+    dst: &mut [u8],
+    dst_offset: usize,
+    dst_step: usize,
+    radius: usize,
+    is_max: bool,
+    dq: &mut Vec<usize>,
+) {
+    dq.clear();
+    let mut head = 0usize;
+    let mut push_idx = 0usize;
+
+    for out_idx in 0..len {
+        let hi = (out_idx + radius).min(len - 1);
+        while push_idx <= hi {
+            let v = src[src_offset + push_idx * src_step];
+            while dq.len() > head {
+                let back_val = src[src_offset + dq[dq.len() - 1] * src_step];
+                if if is_max { v >= back_val } else { v <= back_val } {
+                    dq.pop();
+                } else {
+                    break;
                 }
             }
-            Self::Small { stride, data: sat }
+            dq.push(push_idx);
+            push_idx += 1;
+        }
+        let lo = out_idx.saturating_sub(radius);
+        while head < dq.len() && dq[head] < lo {
+            head += 1;
+        }
+        dst[dst_offset + out_idx * dst_step] = src[src_offset + dq[head] * src_step];
+    }
+}
+
+fn morph_extrema_2d(
+    src: &[u8],
+    w: usize,
+    h: usize,
+    radius: usize,
+    is_max: bool,
+    scratch: &mut MorphScratch,
+) -> Vec<u8> {
+    let len = w * h;
+    scratch.tmp.resize(len, 0);
+    for y in 0..h {
+        let row_off = y * w;
+        slide_extrema_1d(src, row_off, w, 1, &mut scratch.tmp, row_off, 1, radius, is_max, &mut scratch.dq);
+    }
+    let mut out = vec![0u8; len];
+    for x in 0..w {
+        slide_extrema_1d(&scratch.tmp, x, h, w, &mut out, x, w, radius, is_max, &mut scratch.dq);
+    }
+    out
+}
+
+fn morph_close_plane(
+    src: &[u8],
+    w: usize,
+    h: usize,
+    radius: usize,
+    scratch: &mut MorphScratch,
+) -> Vec<u8> {
+    let dilated = morph_extrema_2d(src, w, h, radius, true, scratch);
+    morph_extrema_2d(&dilated, w, h, radius, false, scratch)
+}
+
+struct BgField {
+    data: Vec<u8>,
+    w: usize,
+    h: usize,
+    downsampled: bool,
+}
+
+impl BgField {
+    fn estimate(
+        plane: &[u8],
+        w: usize,
+        h: usize,
+        base_radius: usize,
+        scratch: &mut MorphScratch,
+    ) -> Self {
+        if w >= 380 && h >= 380 {
+            let dw = w.div_ceil(2);
+            let dh = h.div_ceil(2);
+            let mut ds = Vec::with_capacity(dw * dh);
+            for dy in 0..dh {
+                let y0 = dy * 2;
+                let y1 = (y0 + 1).min(h - 1);
+                for dx in 0..dw {
+                    let x0 = dx * 2;
+                    let x1 = (x0 + 1).min(w - 1);
+                    let sum = plane[y0 * w + x0] as u16
+                        + plane[y0 * w + x1] as u16
+                        + plane[y1 * w + x0] as u16
+                        + plane[y1 * w + x1] as u16;
+                    ds.push((sum / 4) as u8);
+                }
+            }
+            let r_ds = (base_radius / 2).max(4);
+            let data = morph_close_plane(&ds, dw, dh, r_ds, scratch);
+            Self { data, w: dw, h: dh, downsampled: true }
         } else {
-            let mut sat = vec![0u64; len];
-            for y in 1..=h {
-                let mut row_sum = 0u64;
-                let src_row = (y - 1) * w;
-                let dst_row = y * stride;
-                let prev_row = (y - 1) * stride;
-                for x in 1..=w {
-                    row_sum += values[src_row + (x - 1)] as u64;
-                    sat[dst_row + x] = sat[prev_row + x] + row_sum;
-                }
-            }
-            Self::Large { stride, data: sat }
+            let r = base_radius.max(4);
+            let data = morph_close_plane(plane, w, h, r, scratch);
+            Self { data, w, h, downsampled: false }
         }
     }
 
     #[inline]
-    fn query_mean(&self, w: usize, h: usize, cx: usize, cy: usize, radius: usize) -> f32 {
-        let x0 = cx.saturating_sub(radius);
-        let y0 = cy.saturating_sub(radius);
-        let x1 = (cx + radius).min(w - 1);
-        let y1 = (cy + radius).min(h - 1);
-        let area = ((x1 - x0 + 1) * (y1 - y0 + 1)) as f32;
-        match self {
-            Self::Small { stride, data } => {
-                let a = data[(y1 + 1) * stride + (x1 + 1)] as i64;
-                let b = data[y0 * stride + (x1 + 1)] as i64;
-                let c = data[(y1 + 1) * stride + x0] as i64;
-                let d = data[y0 * stride + x0] as i64;
-                ((a + d) - (b + c)) as f32 / area
-            }
-            Self::Large { stride, data } => {
-                let a = data[(y1 + 1) * stride + (x1 + 1)];
-                let b = data[y0 * stride + (x1 + 1)];
-                let c = data[(y1 + 1) * stride + x0];
-                let d = data[y0 * stride + x0];
-                ((a + d) - (b + c)) as f32 / area
-            }
+    fn sample(&self, x: usize, y: usize) -> f32 {
+        if !self.downsampled {
+            return self.data[y * self.w + x] as f32;
         }
+        let fx = ((x as f32 - 0.5) * 0.5).clamp(0.0, (self.w - 1) as f32);
+        let fy = ((y as f32 - 0.5) * 0.5).clamp(0.0, (self.h - 1) as f32);
+        let x0 = fx as usize;
+        let y0 = fy as usize;
+        let x1 = (x0 + 1).min(self.w - 1);
+        let y1 = (y0 + 1).min(self.h - 1);
+        let tx = fx - x0 as f32;
+        let ty = fy - y0 as f32;
+
+        let c00 = self.data[y0 * self.w + x0] as f32;
+        let c10 = self.data[y0 * self.w + x1] as f32;
+        let c01 = self.data[y1 * self.w + x0] as f32;
+        let c11 = self.data[y1 * self.w + x1] as f32;
+        let top = c00 + (c10 - c00) * tx;
+        let bot = c01 + (c11 - c01) * tx;
+        top + (bot - top) * ty
     }
 }
 
@@ -188,13 +267,14 @@ pub fn apply_filter_in_place(
         }
         FilterPreset::Bw => {
             let lum = build_luminance(rgba, pixel_count);
-            let sat = IntegralImage::build(&lum, w, h);
-            let radius = (w.min(h) / 28).max(8);
+            let radius = (w.min(h) / 18).clamp(4, 34);
+            let mut scratch = MorphScratch::default();
+            let bg = BgField::estimate(&lum, w, h, radius, &mut scratch);
             for y in 0..h {
                 for x in 0..w {
                     let i = y * w + x;
-                    let local_mean = sat.query_mean(w, h, x, y, radius);
-                    let val = if (lum[i] as f32) < local_mean * 0.87 - 6.0 { 0 } else { 255 };
+                    let local_bg = bg.sample(x, y);
+                    let val = if (lum[i] as f32) < local_bg * 0.79 - 6.0 { 0 } else { 255 };
                     let idx = i * 4;
                     rgba[idx] = val;
                     rgba[idx + 1] = val;
@@ -204,18 +284,29 @@ pub fn apply_filter_in_place(
             }
         }
         FilterPreset::Deshadow | FilterPreset::SmartHd | FilterPreset::InkSave => {
-            let lum = build_luminance(rgba, pixel_count);
-            let sat = IntegralImage::build(&lum, w, h);
-            let radius = (w.min(h) / 11).max(12);
+            let mut r_plane = Vec::with_capacity(pixel_count);
+            let mut g_plane = Vec::with_capacity(pixel_count);
+            let mut b_plane = Vec::with_capacity(pixel_count);
+            for px in rgba[..byte_len].chunks_exact(4) {
+                r_plane.push(px[0]);
+                g_plane.push(px[1]);
+                b_plane.push(px[2]);
+            }
+
+            let radius = (w.min(h) / 14).clamp(4, 42);
+            let mut scratch = MorphScratch::default();
+            let bg_r = BgField::estimate(&r_plane, w, h, radius, &mut scratch);
+            let bg_g = BgField::estimate(&g_plane, w, h, radius, &mut scratch);
+            let bg_b = BgField::estimate(&b_plane, w, h, radius, &mut scratch);
+            drop((r_plane, g_plane, b_plane));
+
             for y in 0..h {
                 for x in 0..w {
                     let i = y * w + x;
                     let idx = i * 4;
-                    let bg = (sat.query_mean(w, h, x, y, radius) * 1.08).max(42.0);
-                    let norm_scale = 244.0 / bg;
-                    let mut r = rgba[idx] as f32 * norm_scale;
-                    let mut g = rgba[idx + 1] as f32 * norm_scale;
-                    let mut b = rgba[idx + 2] as f32 * norm_scale;
+                    let mut r = rgba[idx] as f32 * (246.0 / bg_r.sample(x, y).max(52.0));
+                    let mut g = rgba[idx + 1] as f32 * (246.0 / bg_g.sample(x, y).max(52.0));
+                    let mut b = rgba[idx + 2] as f32 * (246.0 / bg_b.sample(x, y).max(52.0));
 
                     match preset {
                         FilterPreset::SmartHd => {
@@ -242,9 +333,9 @@ pub fn apply_filter_in_place(
                             b = v;
                         }
                         _ => {
-                            r = (r - 128.0) * 1.12 + 128.0;
-                            g = (g - 128.0) * 1.12 + 128.0;
-                            b = (b - 128.0) * 1.12 + 128.0;
+                            r = (r - 128.0) * 1.14 + 132.0;
+                            g = (g - 128.0) * 1.14 + 132.0;
+                            b = (b - 128.0) * 1.14 + 132.0;
                         }
                     }
 
@@ -254,8 +345,6 @@ pub fn apply_filter_in_place(
                     rgba[idx + 3] = 255;
                 }
             }
-            drop(sat);
-            drop(lum);
             if preset == FilterPreset::SmartHd {
                 apply_unsharp_mask_in_place(rgba, width, height, 0.55);
             }
@@ -425,6 +514,46 @@ mod tests {
         let mut gray = rgba;
         apply_filter_in_place(&mut gray, w, h, FilterPreset::Grayscale, Adjustments::default()).unwrap();
         assert!(gray.chunks_exact(4).all(|px| px[0] == px[1] && px[1] == px[2]));
+    }
+
+    #[test]
+    fn removes_sharp_hard_shadow_while_preserving_text() {
+        let w = 64u32;
+        let h = 64u32;
+        let mut rgba = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let idx = ((y * w + x) * 4) as usize;
+                let in_shadow = x >= 32;
+                let is_text = (y >= 26 && y <= 30) && ((10..24).contains(&x) || (40..54).contains(&x));
+                let (r, g, b) = if is_text {
+                    if in_shadow { (14, 15, 18) } else { (24, 22, 20) }
+                } else if in_shadow {
+                    (104, 112, 126)
+                } else {
+                    (238, 230, 218)
+                };
+                rgba[idx] = r;
+                rgba[idx + 1] = g;
+                rgba[idx + 2] = b;
+                rgba[idx + 3] = 255;
+            }
+        }
+
+        let mut deshadowed = rgba.clone();
+        apply_filter_in_place(&mut deshadowed, w, h, FilterPreset::Deshadow, Adjustments::default()).unwrap();
+        let edge_shadow_px = ((10 * w + 33) * 4) as usize;
+        let lit_paper_px = ((10 * w + 10) * 4) as usize;
+        let shadow_text_px = ((28 * w + 46) * 4) as usize;
+        assert!(deshadowed[edge_shadow_px] >= 240);
+        assert!(deshadowed[edge_shadow_px + 2] >= 240);
+        assert!(deshadowed[lit_paper_px] >= 240);
+        assert!(deshadowed[shadow_text_px] < 80);
+
+        let mut hd = rgba;
+        apply_filter_in_place(&mut hd, w, h, FilterPreset::SmartHd, Adjustments::default()).unwrap();
+        assert_eq!(hd[edge_shadow_px], 255);
+        assert!(hd[shadow_text_px] < 70);
     }
 
     #[test]

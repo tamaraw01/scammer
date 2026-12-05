@@ -103,7 +103,6 @@ async function run() {
       const logoBytes = lRes.ok ? Array.from(new Uint8Array(await lRes.arrayBuffer()).slice(0, 4)) : [];
       return {
         engine: document.documentElement.dataset.engine,
-        engineText: document.getElementById('engine-status-text')?.textContent?.trim() || '',
         manifestOk: mRes.ok,
         manifestName: manifest?.name || null,
         manifestTheme: manifest?.theme_color || null,
@@ -114,7 +113,6 @@ async function run() {
       };
     });
     assert.equal(pwaCheck.engine, 'rust-wasm');
-    assert.equal(pwaCheck.engineText, 'Rust WASM');
     assert.equal(pwaCheck.manifestOk, true);
     assert.equal(pwaCheck.manifestName, 'Scammer');
     assert.equal(pwaCheck.manifestTheme, '#B82218');
@@ -123,48 +121,23 @@ async function run() {
     assert.equal(pwaCheck.logoOk, true);
     assert.deepEqual(pwaCheck.logoSig, [0x89, 0x50, 0x4e, 0x47]);
     evidence.push('Rust/WASM, logo & PWA check: engine=rust-wasm, logo.png, icon-192.png & manifest theme #B82218 HTTP 200 OK.');
-    await saveShot('shot-empty-desktop.png');
+    await saveShot('shot-home-clean.png');
 
-    // 0b. Built-in GitHub Releases update checker (available update, dismiss, up-to-date)
-    assert.equal((await page.textContent('#app-version-label'))?.trim(), 'v1.2.0');
-    const checkBtnBox = await page.locator('#btn-check-update').boundingBox();
-    assert.ok(checkBtnBox && checkBtnBox.height >= 44 && checkBtnBox.width >= 44, '#btn-check-update should satisfy 44px tap target');
-
-    let mockReleaseTag = 'v9.9.9';
-    await page.route('https://api.github.com/repos/tamaraw01/scammer/releases/latest', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          tag_name: mockReleaseTag,
-          draft: false,
-          prerelease: false,
-          html_url: `https://github.com/tamaraw01/scammer/releases/tag/${mockReleaseTag}`,
-          assets: [
-            {
-              name: 'scammer-android-arm64.apk',
-              browser_download_url: `https://github.com/tamaraw01/scammer/releases/download/${mockReleaseTag}/scammer-android-arm64.apk`,
-            },
-          ],
-        }),
-      });
-    });
-
-    await page.click('#btn-check-update');
-    await page.waitForSelector('#update-banner:not([hidden])');
-    assert.ok((await page.textContent('#update-message'))?.includes('v9.9.9'));
-    assert.ok((await page.getAttribute('#btn-download-update', 'href'))?.endsWith('/v9.9.9/scammer-android-arm64.apk'));
-    await saveShot('shot-update-banner.png');
-
-    await page.click('#btn-dismiss-update');
-    assert.equal(await page.isVisible('#update-banner'), false);
-
-    mockReleaseTag = 'v1.2.0';
-    await page.click('#btn-check-update');
-    await page.waitForFunction(() => document.getElementById('update-check-label')?.textContent?.trim() === 'Sudah terbaru');
-    assert.equal(await page.isVisible('#update-banner'), false);
-    await page.unroute('https://api.github.com/repos/tamaraw01/scammer/releases/latest');
-    evidence.push('Update checker verified: v9.9.9 banner with APK download link, dismiss button, and v1.2.0 "Sudah terbaru" state.');
+    // 0b. Verify removed redundant UI & single clean topbar/home state
+    for (const removedId of [
+      '#btn-import',
+      '#btn-camera',
+      '#btn-home',
+      '#engine-status',
+      '#btn-check-update',
+      '#btn-empty-sample',
+      '#home-resume-bar',
+      '#btn-annot-center',
+      '#btn-download-png',
+    ]) {
+      assert.equal(await page.locator(removedId).count(), 0, `${removedId} should have been removed`);
+    }
+    assert.equal(await page.isVisible('#btn-export'), false, '#btn-export must stay hidden on Home');
 
     // 1. Document semantics & copy check
     const docAudit = await page.evaluate(() => {
@@ -175,9 +148,9 @@ async function run() {
       const hasMain = Boolean(document.querySelector('main'));
       const hasHeader = Boolean(document.querySelector('header'));
       const hasEmDash = document.body.innerText.includes('—');
-      const importCursor = getComputedStyle(document.getElementById('btn-import')).cursor;
+      const camCursor = getComputedStyle(document.getElementById('btn-empty-camera')).cursor;
       const disabledCursor = getComputedStyle(document.getElementById('btn-export')).cursor;
-      return { h1s, lang, title, viewport, hasMain, hasHeader, hasEmDash, importCursor, disabledCursor };
+      return { h1s, lang, title, viewport, hasMain, hasHeader, hasEmDash, camCursor, disabledCursor };
     });
 
     assert.equal(docAudit.lang, 'id');
@@ -186,18 +159,18 @@ async function run() {
     assert.equal(docAudit.hasMain, true);
     assert.equal(docAudit.hasHeader, true);
     assert.equal(docAudit.hasEmDash, false);
+    assert.equal(docAudit.viewport.includes('viewport-fit=cover'), true);
     assert.equal(docAudit.viewport.includes('user-scalable=no'), false);
-    assert.equal(docAudit.importCursor, 'pointer');
+    assert.equal(docAudit.camCursor, 'pointer');
     assert.equal(docAudit.disabledCursor, 'not-allowed');
-    assert.equal(await page.locator('#btn-download-png').count(), 0, 'Only one unified export button should exist');
-    evidence.push('Document semantics, single export CTA & cursors: lang=id, 1 h1, zero em dashes, no #btn-download-png.');
+    evidence.push('Clean Home, semantics, viewport-fit=cover, and 9 removed redundant IDs verified.');
 
-    // 2. Empty state, visibility invariants, and keyboard Tab focus progression
+    // 2. Empty state, full-screen camera modal, and hardware back (page.goBack)
     assert.equal(await page.isVisible('#empty-state'), true);
     assert.equal(await page.isVisible('#workspace-shell'), false);
+    assert.equal(await page.isVisible('#history-section'), false);
     assert.equal(await page.isVisible('#error-banner'), false);
     assert.equal(await page.isVisible('#loading-banner'), false);
-    assert.equal(await page.isDisabled('#btn-export'), true);
 
     const focusedIds = [];
     for (let i = 0; i < 4; i++) {
@@ -220,17 +193,58 @@ async function run() {
     );
     evidence.push(`Keyboard Tab navigation verified (${focusedIds.map((x) => x.id).join(' -> ')}).`);
 
-    await page.click('#btn-empty-sample');
+    await page.click('#btn-empty-camera');
+    assert.equal(await page.evaluate(() => document.getElementById('camera-dialog').open), true);
+    await page.waitForSelector('#camera-error:not([hidden])');
+    const camBox = await page.locator('#camera-dialog').boundingBox();
+    assert.ok(camBox && camBox.width >= 1270 && camBox.height >= 790, `Camera modal should be full-viewport, got ${camBox?.width}x${camBox?.height}`);
+    await saveShot('shot-camera-fullscreen.png');
+    await page.goBack();
+    await page.waitForFunction(() => !document.getElementById('camera-dialog').open);
+    evidence.push(`Full-screen camera modal (${camBox.width}x${camBox.height}) verified + closed cleanly via hardware Back.`);
+
+    // 2b. Synthesize shaded tilted document PNG and ingest via #file-input
+    const shadedB64 = await page.evaluate(() => {
+      const c = document.createElement('canvas');
+      c.width = 880;
+      c.height = 1140;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#332C26';
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.save();
+      ctx.translate(c.width / 2, c.height / 2);
+      ctx.rotate(-0.06);
+      ctx.fillStyle = '#FAF8F2';
+      ctx.fillRect(-300, -420, 600, 840);
+      // Hard directional shadow over the right/bottom area of the page
+      ctx.fillStyle = 'rgba(20, 22, 26, 0.56)';
+      ctx.beginPath();
+      ctx.moveTo(-140, -420);
+      ctx.lineTo(300, -420);
+      ctx.lineTo(300, 420);
+      ctx.lineTo(-140, 420);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#181A1B';
+      ctx.font = 'bold 28px sans-serif';
+      ctx.fillText('NOTA PENGIRIMAN', -250, -340);
+      ctx.fillRect(-250, -240, 220, 14);
+      ctx.fillRect(40, -240, 200, 14);
+      ctx.restore();
+      return c.toDataURL('image/png').split(',')[1];
+    });
+    const tmpDoc1 = path.join(os.tmpdir(), 'shaded-doc-1.png');
+    await fs.writeFile(tmpDoc1, Buffer.from(shadedB64, 'base64'));
+    await page.setInputFiles('#file-input', tmpDoc1);
     await page.waitForSelector('#workspace-shell:not([hidden])');
     assert.equal(await page.isVisible('#empty-state'), false);
+    assert.equal(await page.isVisible('#btn-export'), true);
     assert.equal(await page.isVisible('#workspace-shell'), true);
     assert.equal(await page.isVisible('#panel-crop'), true);
-    assert.equal(await page.isVisible('#panel-filter'), false);
-    assert.equal(await page.isVisible('#panel-annotate'), false);
     assert.equal(await page.locator('#page-list li').count(), 1);
     const statusInitial = await page.textContent('#crop-status-text');
     assert.ok(statusInitial?.includes('Tepi otomatis'));
-    evidence.push(`Empty state -> #btn-empty-sample loads sample and auto-detects edges (${statusInitial?.trim()}).`);
+    evidence.push(`Upload shaded document via #file-input auto-detects edges (${statusInitial?.trim()}).`);
 
     // 3. Crop controls, keyboard arrow nudge, book spread split
     await page.click('#btn-full-frame');
@@ -264,7 +278,15 @@ async function run() {
       assert.equal(await page.getAttribute(`[data-filter="${pid}"]`, 'aria-pressed'), 'true');
     }
     await page.click('[data-filter="smart_hd"]');
-    await saveShot('shot-workspace-filter.png');
+    await page.waitForTimeout(120);
+    const shadowCheck = await page.evaluate(() => {
+      const c = document.getElementById('stage-canvas');
+      const ctx = c.getContext('2d');
+      const px = ctx.getImageData(Math.floor(c.width * 0.8), Math.floor(c.height * 0.18), 1, 1).data;
+      return { r: px[0], g: px[1], b: px[2] };
+    });
+    assert.ok(shadowCheck.r >= 240 && shadowCheck.g >= 240 && shadowCheck.b >= 240, `Hard shadow on paper should normalize to white, got rgb(${shadowCheck.r},${shadowCheck.g},${shadowCheck.b})`);
+    await saveShot('shot-shadow-removed.png');
     await page.locator('#slider-brightness').fill('15');
     await page.locator('#slider-brightness').dispatchEvent('input');
     assert.equal(await page.textContent('#val-brightness'), '15');
@@ -280,7 +302,7 @@ async function run() {
 
     await page.click('[data-filter="smart_hd"]');
     await page.click('#btn-apply-all-filters');
-    evidence.push('Filter panel: verified all 9 presets, brightness slider, compare toggle, reset, and apply-to-all.');
+    evidence.push('Filter panel: verified all 9 presets, hard shadow removal to rgb(255,255,255), brightness slider, compare, reset, apply-to-all.');
 
     // 5. Annotate tools (live animated overlay preview, drag FX, pointer commit + stamp animation, undo, clear)
     await page.click('#tab-annotate');
@@ -405,31 +427,18 @@ async function run() {
     assert.equal(await page.locator('.annot-text-box').count(), 0);
     assert.equal(await page.locator('#annot-list li').count(), 2);
 
-    // Re-add one center text note for undo/clear + stamp FX verification
-    await page.click('#btn-annot-center');
-    await activeTextarea.waitFor({ state: 'visible' });
-    await page.keyboard.type('CATATAN');
-    await page.click('.annot-text-done');
-    assert.equal(await page.locator('#annot-list li').count(), 3);
-
-    // 5d. Center quick insert + commit stamp check + undo + clear
-    await page.click('[data-annot-tool="redact"]');
-    await page.click('#btn-annot-center');
-    assert.equal(await page.locator('#annot-list li').count(), 4);
-
     const fxSeen = await page.evaluate(() => {
       window.__annotObs?.disconnect();
       return window.__annotFxSeen;
     });
     assert.ok(fxSeen.includes('redact'), 'Expected .annot-commit-fx stamp animation for redact');
     assert.ok(fxSeen.includes('ink'), 'Expected .annot-commit-fx stamp animation for ink');
-    assert.ok(fxSeen.includes('text'), 'Expected .annot-commit-fx stamp animation for text');
 
     await page.click('#btn-undo-annot');
-    assert.equal(await page.locator('#annot-list li').count(), 3);
+    assert.equal(await page.locator('#annot-list li').count(), 1);
     await page.click('#btn-clear-annot');
     assert.equal(await page.locator('#annot-list li').count(), 0);
-    evidence.push('Annotate panel: inline multi-line text typing directly on document, live color/size updates, drag handle reposition, re-edit, empty-draft auto-discard, on-canvas delete, plus live Redaksi/Tinta animations & stamp FX verified.');
+    evidence.push('Annotate panel: inline multi-line text, drag handle reposition, re-edit, empty-draft auto-discard, on-canvas delete, and Redaksi/Tinta animations verified.');
 
     // 6. Rotate, page reorder/duplicate/delete
     await page.click('#btn-rotate-right');
@@ -441,14 +450,14 @@ async function run() {
     assert.equal(await page.locator('#page-list li').count(), 2);
     evidence.push('Page stack controls: rotate left/right, duplicate, reorder down, and delete leaving 2 pages.');
 
-    // 7. Camera modal open, fallback error state, and Escape close
-    await page.click('#btn-camera');
+    // 7. Workspace + Kamera triggers fullscreen camera and closes cleanly via Escape
+    await page.click('#btn-add-camera');
     assert.equal(await page.evaluate(() => document.getElementById('camera-dialog').open), true);
     await page.waitForSelector('#camera-error:not([hidden])');
     assert.equal(await page.isDisabled('#btn-capture-frame'), true);
     await page.keyboard.press('Escape');
-    assert.equal(await page.evaluate(() => document.getElementById('camera-dialog').open), false);
-    evidence.push('Camera dialog: opens, surfaces unavailable camera alert gracefully, closes on Escape.');
+    await page.waitForFunction(() => !document.getElementById('camera-dialog').open);
+    evidence.push('Workspace #btn-add-camera: opens fullscreen camera dialog, surfaces error banner gracefully, closes on Escape.');
 
     // 8. Unified multi-format Export modal (JPEG active, PNG, WebP, JPEG ZIP, JPEG long stitched, PDF A4 + watermark)
     await page.click('#btn-export');
@@ -554,37 +563,51 @@ async function run() {
     assert.ok(pdfText.includes('/MediaBox [0 0 595 842]'));
     evidence.push('Unified #btn-export dialog verified: JPEG single, PNG, WebP, multi-page ZIP (-01.jpg/-02.jpg), stitched long JPEG, and 2-page A4 PDF with watermark.');
 
-    // 8g. Return-to-Home flows: post-download banner, Logo click, Topbar Beranda click, Resume & New Session
+    // 8g. Return-to-Home, multi-document Riwayat cards, hardware back stack, and delete
     await page.waitForSelector('#export-done-banner:not([hidden])');
     assert.ok((await page.textContent('#export-done-message'))?.includes('.pdf'));
     await page.click('#btn-export-go-home');
     assert.equal(await page.isVisible('#empty-state'), true);
     assert.equal(await page.isVisible('#workspace-shell'), false);
-    assert.equal(await page.isVisible('#home-resume-bar'), true);
-    assert.ok((await page.textContent('#resume-page-count'))?.includes('2 halaman tersimpan'));
-    await saveShot('shot-home-resume.png');
+    await page.waitForSelector('#history-section:not([hidden])');
+    assert.equal(await page.locator('#history-list li').count(), 1);
 
-    await page.click('#btn-resume-workspace');
-    assert.equal(await page.isVisible('#workspace-shell'), true);
-    assert.equal(await page.locator('#page-list li').count(), 2);
-
-    await page.click('#btn-brand-home');
-    assert.equal(await page.isVisible('#empty-state'), true);
-    assert.equal(await page.isVisible('#workspace-shell'), false);
-
-    await page.click('#btn-resume-workspace');
-    assert.equal(await page.isVisible('#btn-home'), true);
-    await page.click('#btn-home');
-    assert.equal(await page.isVisible('#empty-state'), true);
-    assert.equal(await page.isVisible('#home-resume-bar'), true);
-
-    await page.click('#btn-new-session');
-    assert.equal(await page.isVisible('#home-resume-bar'), false);
-    assert.equal(await page.isDisabled('#btn-export'), true);
-
-    await page.click('#btn-empty-sample');
+    // Upload a second independent scan and ensure first stays preserved in Riwayat
+    const tmpDoc2 = path.join(os.tmpdir(), 'shaded-doc-2.png');
+    await fs.writeFile(tmpDoc2, Buffer.from(shadedB64, 'base64'));
+    await page.setInputFiles('#file-input', tmpDoc2);
     await page.waitForSelector('#workspace-shell:not([hidden])');
-    evidence.push('Return-to-Home flows verified: post-download #btn-export-go-home, logo #btn-brand-home, #btn-home, #btn-resume-workspace, and #btn-new-session.');
+    await fs.unlink(tmpDoc2);
+    await page.fill('#doc-title-input', 'Kontrak Baru');
+    await page.dispatchEvent('#doc-title-input', 'input');
+    await page.waitForTimeout(350);
+
+    // Hardware Back (goBack) inside Workspace returns to Home with 2 saved documents!
+    await page.goBack();
+    await page.waitForSelector('#empty-state:not([hidden])');
+    assert.equal(await page.isVisible('#workspace-shell'), false);
+    assert.equal(await page.locator('#history-list li').count(), 2);
+    await saveShot('shot-home-history.png');
+
+    // Open Kontrak Baru from Riwayat, open Export modal, press Back twice (Export -> Workspace -> Home)
+    await page.locator('.history-open-btn').first().click();
+    await page.waitForSelector('#workspace-shell:not([hidden])');
+    assert.equal(await page.inputValue('#doc-title-input'), 'Kontrak Baru');
+    await page.click('#btn-export');
+    assert.equal(await page.evaluate(() => document.getElementById('export-dialog').open), true);
+    await page.goBack();
+    await page.waitForFunction(() => !document.getElementById('export-dialog').open);
+    assert.equal(await page.isVisible('#workspace-shell'), true);
+    await page.goBack();
+    await page.waitForSelector('#empty-state:not([hidden])');
+
+    // Delete 1 history item cleanly, then reopen the other for error/theme/responsive checks
+    await page.locator('.history-del-btn').first().click();
+    assert.equal(await page.locator('#history-list li').count(), 1);
+    await page.locator('.history-open-btn').first().click();
+    await page.waitForSelector('#workspace-shell:not([hidden])');
+    await fs.unlink(tmpDoc1);
+    evidence.push('Multi-document Riwayat & hardware Back stack verified: 2 independent docs preserved, goBack cascades Export->Workspace->Home, delete updates IDB list.');
 
     // 9. Error state via invalid upload
     const tmpTxt = path.join(os.tmpdir(), 'invalid-upload.txt');
@@ -645,8 +668,12 @@ async function run() {
 
     await page.click('#btn-pages-drawer');
     assert.equal(await page.getAttribute('#page-rail', 'data-open'), 'true');
-    await page.keyboard.press('Escape');
-    assert.equal(await page.getAttribute('#page-rail', 'data-open'), 'false');
+    await page.goBack();
+    await page.waitForFunction(() => {
+      const rail = document.getElementById('page-rail');
+      return rail?.getAttribute('data-open') === 'false' && getComputedStyle(rail).visibility === 'hidden';
+    });
+    assert.equal(await page.isVisible('#workspace-shell'), true);
 
     await page.locator('#btn-reset-filter').scrollIntoViewIfNeeded();
     const bottomCheck = await page.evaluate(() => {
