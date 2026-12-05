@@ -58,7 +58,7 @@ jobs:
           npm run build
 
       - name: Initialize Tauri Android project
-        run: npx --yes @tauri-apps/cli@2.13.0 android init --ci
+        run: npm run tauri -- android init --ci
 
       - name: Add Android camera permission to generated manifest
         run: |
@@ -73,7 +73,7 @@ jobs:
           '
 
       - name: Build release Android ARM64 APK
-        run: npx --yes @tauri-apps/cli@2.13.0 android build --apk --target aarch64
+        run: npm run tauri -- android build --apk --target aarch64
 
       - name: Sign APK for direct installation
         env:
