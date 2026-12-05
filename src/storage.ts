@@ -3,8 +3,10 @@ import type { AppTheme, Quad, ScanPage } from './types';
 import { DEFAULT_ADJUSTMENTS } from './types';
 
 const DB_NAME = 'scammer-local-db';
-const STORE_NAME = 'workspace';
-const WORKSPACE_KEY = 'active-v1';
+const DB_VERSION = 2;
+const LEGACY_STORE_NAME = 'workspace';
+const DOCS_STORE_NAME = 'documents';
+const LEGACY_WORKSPACE_KEY = 'active-v1';
 const THEME_KEY = 'scammer-theme-v1';
 
 const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -19,10 +21,12 @@ export interface DecodedPageInput {
   detectionConfidence: 'detected' | 'fallback';
 }
 
-export interface PersistedWorkspace {
-  documentTitle: string;
+export interface SavedDocumentRecord {
+  id: string;
+  title: string;
   pages: ScanPage[];
   activePageId: string | null;
+  updatedAt: number;
 }
 
 export function loadThemePreference(): AppTheme {
@@ -139,111 +143,20 @@ export function buildScanPage(id: string, input: DecodedPageInput): ScanPage {
   };
 }
 
-export async function createSampleDocumentFile(): Promise<File> {
-  const width = 900;
-  const height = 1160;
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('Tidak dapat membuat dokumen contoh.');
-  }
-
-  // Dark matte desk background so edge detection finds the tilted paper reliably.
-  ctx.fillStyle = '#332C26';
-  ctx.fillRect(0, 0, width, height);
-
-  ctx.save();
-  ctx.translate(width * 0.5, height * 0.5);
-  ctx.rotate(-0.075);
-
-  const pw = 620;
-  const ph = 860;
-  const px = -pw / 2;
-  const py = -ph / 2;
-
-  ctx.fillStyle = '#FAF8F2';
-  ctx.fillRect(px, py, pw, ph);
-
-  // Diagonal lighting shadow across the lower-right half to test Deshadow & Smart HD.
-  const grad = ctx.createLinearGradient(px, py, px + pw, py + ph);
-  grad.addColorStop(0, 'rgba(0, 0, 0, 0)');
-  grad.addColorStop(0.45, 'rgba(0, 0, 0, 0.04)');
-  grad.addColorStop(1, 'rgba(20, 18, 16, 0.34)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(px, py, pw, ph);
-
-  ctx.fillStyle = '#181A1B';
-  ctx.font = 'bold 28px sans-serif';
-  ctx.fillText('NOTA PENGIRIMAN DOKUMEN', px + 48, py + 76);
-
-  ctx.font = '16px sans-serif';
-  ctx.fillStyle = '#3C4246';
-  ctx.fillText('Nomor Arsip: DOC-2026-104', px + 48, py + 114);
-  ctx.fillText('Tanggal    : 05 Desember 2026', px + 48, py + 140);
-
-  ctx.strokeStyle = '#181A1B';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(px + 48, py + 168);
-  ctx.lineTo(px + pw - 48, py + 168);
-  ctx.stroke();
-
-  const rows = [
-    ['Kode', 'Uraian Berkas', 'Jumlah'],
-    ['A-01', 'Kontrak Kerja Sama Mitra', '4 lbr'],
-    ['A-02', 'Lampiran Spesifikasi Teknis', '8 lbr'],
-    ['A-03', 'Berita Acara Serah Terima', '2 lbr'],
-    ['A-04', 'Rekapitulasi Pembayaran', '3 lbr'],
-  ];
-
-  rows.forEach((row, idx) => {
-    const ry = py + 216 + idx * 54;
-    ctx.fillStyle = idx === 0 ? '#0D6A62' : '#181A1B';
-    ctx.font = idx === 0 ? 'bold 17px sans-serif' : '16px sans-serif';
-    ctx.fillText(row[0], px + 48, ry);
-    ctx.fillText(row[1], px + 140, ry);
-    ctx.fillText(row[2], px + 470, ry);
-
-    ctx.strokeStyle = '#B8B2A6';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(px + 48, ry + 18);
-    ctx.lineTo(px + pw - 48, ry + 18);
-    ctx.stroke();
-  });
-
-  ctx.fillStyle = '#2B3034';
-  ctx.font = '15px sans-serif';
-  ctx.fillText('Catatan: Gunakan mode Potong untuk koreksi kemiringan,', px + 48, py + 560);
-  ctx.fillText('lalu coba filter Hapus Bayangan atau Smart HD.', px + 48, py + 586);
-
-  ctx.strokeStyle = '#181A1B';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(px + 48, py + 650, 200, 90);
-  ctx.font = '14px sans-serif';
-  ctx.fillText('Tanda Tangan Penerima', px + 62, py + 762);
-
-  ctx.restore();
-
-  const blob = await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Gagal membuat PNG contoh'))), 'image/png');
-  });
-  return new File([blob], 'contoh-nota-meja.png', { type: 'image/png' });
-}
-
 function openWorkspaceDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
       reject(new Error('IndexedDB unavailable'));
       return;
     }
-    const req = indexedDB.open(DB_NAME, 1);
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME);
+      if (!db.objectStoreNames.contains(LEGACY_STORE_NAME)) {
+        db.createObjectStore(LEGACY_STORE_NAME);
+      }
+      if (!db.objectStoreNames.contains(DOCS_STORE_NAME)) {
+        db.createObjectStore(DOCS_STORE_NAME, { keyPath: 'id' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -251,12 +164,12 @@ function openWorkspaceDb(): Promise<IDBDatabase> {
   });
 }
 
-export async function saveWorkspace(data: PersistedWorkspace): Promise<void> {
+export async function saveDocumentRecord(record: SavedDocumentRecord): Promise<void> {
   try {
     const db = await openWorkspaceDb();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).put(data, WORKSPACE_KEY);
+      const tx = db.transaction(DOCS_STORE_NAME, 'readwrite');
+      tx.objectStore(DOCS_STORE_NAME).put(record);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
@@ -266,18 +179,61 @@ export async function saveWorkspace(data: PersistedWorkspace): Promise<void> {
   }
 }
 
-export async function loadSavedWorkspace(): Promise<PersistedWorkspace | null> {
+export async function deleteDocumentRecord(id: string): Promise<void> {
   try {
     const db = await openWorkspaceDb();
-    const result = await new Promise<PersistedWorkspace | null>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const req = tx.objectStore(STORE_NAME).get(WORKSPACE_KEY);
-      req.onsuccess = () => resolve((req.result as PersistedWorkspace | undefined) ?? null);
-      req.onerror = () => reject(req.error);
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(DOCS_STORE_NAME, 'readwrite');
+      tx.objectStore(DOCS_STORE_NAME).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
     });
     db.close();
-    return result;
   } catch {
-    return null;
+    // Persistence is best-effort.
+  }
+}
+
+export async function listSavedDocuments(): Promise<SavedDocumentRecord[]> {
+  try {
+    const db = await openWorkspaceDb();
+    const docs = await new Promise<SavedDocumentRecord[]>((resolve, reject) => {
+      const tx = db.transaction(DOCS_STORE_NAME, 'readonly');
+      const req = tx.objectStore(DOCS_STORE_NAME).getAll();
+      req.onsuccess = () => resolve(((req.result as SavedDocumentRecord[] | undefined) ?? []).filter((d) => d && Array.isArray(d.pages) && d.pages.length > 0));
+      req.onerror = () => reject(req.error);
+    });
+
+    // Migrate a single pre-v1.3.0 active workspace if the history store is still empty.
+    if (docs.length === 0 && db.objectStoreNames.contains(LEGACY_STORE_NAME)) {
+      const legacy = await new Promise<{ documentTitle?: string; pages?: ScanPage[]; activePageId?: string | null } | null>((resolve) => {
+        const tx = db.transaction(LEGACY_STORE_NAME, 'readonly');
+        const req = tx.objectStore(LEGACY_STORE_NAME).get(LEGACY_WORKSPACE_KEY);
+        req.onsuccess = () => resolve((req.result as { documentTitle?: string; pages?: ScanPage[]; activePageId?: string | null } | undefined) ?? null);
+        req.onerror = () => resolve(null);
+      });
+      if (legacy?.pages && legacy.pages.length > 0) {
+        const migrated: SavedDocumentRecord = {
+          id: 'migrated-v1',
+          title: legacy.documentTitle || 'Dokumen Pindai',
+          pages: legacy.pages,
+          activePageId: legacy.activePageId ?? legacy.pages[0]?.id ?? null,
+          updatedAt: Date.now(),
+        };
+        await new Promise<void>((resolve) => {
+          const tx = db.transaction([DOCS_STORE_NAME, LEGACY_STORE_NAME], 'readwrite');
+          tx.objectStore(DOCS_STORE_NAME).put(migrated);
+          tx.objectStore(LEGACY_STORE_NAME).delete(LEGACY_WORKSPACE_KEY);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        });
+        docs.push(migrated);
+      }
+    }
+
+    db.close();
+    return docs.sort((a, b) => b.updatedAt - a.updatedAt);
+  } catch {
+    return [];
   }
 }

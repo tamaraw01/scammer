@@ -29,7 +29,6 @@ import {
   saveExportFileNative,
 } from './rustEngine';
 import {
-  APP_VERSION,
   checkForAppUpdate,
   getDismissedUpdateVersion,
   setDismissedUpdateVersion,
@@ -37,18 +36,18 @@ import {
 } from './updateChecker';
 import {
   buildScanPage,
-  createSampleDocumentFile,
   decodeImageFile,
-  loadSavedWorkspace,
+  deleteDocumentRecord,
+  listSavedDocuments,
   loadThemePreference,
+  saveDocumentRecord,
   saveThemePreference,
-  saveWorkspace,
+  type SavedDocumentRecord,
 } from './storage';
 import {
   DEFAULT_ADJUSTMENTS,
   DEFAULT_PDF_OPTIONS,
   FILTER_META,
-  type AnnotationItem,
   type AnnotationTool,
   type ExportFormat,
   type FilterPreset,
@@ -113,12 +112,9 @@ document.documentElement.dataset.theme = initialTheme;
 const manager = new DocumentManager({ theme: initialTheme });
 
 const btnBrandHome = byId<HTMLButtonElement>('btn-brand-home');
-const btnHome = byId<HTMLButtonElement>('btn-home');
 const docTitleField = byId<HTMLDivElement>('doc-title-field');
 const docTitleInput = byId<HTMLInputElement>('doc-title-input');
 const fileInput = byId<HTMLInputElement>('file-input');
-const btnImport = byId<HTMLButtonElement>('btn-import');
-const btnCamera = byId<HTMLButtonElement>('btn-camera');
 const btnExport = byId<HTMLButtonElement>('btn-export');
 const btnTheme = byId<HTMLButtonElement>('btn-theme');
 const themeIcon = document.getElementById('theme-icon') as unknown as SVGSVGElement;
@@ -128,6 +124,7 @@ const drawerBackdrop = byId<HTMLDivElement>('drawer-backdrop');
 const pageRail = byId<HTMLElement>('page-rail');
 const pageList = byId<HTMLUListElement>('page-list');
 const pageCountBadge = byId<HTMLSpanElement>('page-count-badge');
+const btnAddCamera = byId<HTMLButtonElement>('btn-add-camera');
 const btnAddPage = byId<HTMLButtonElement>('btn-add-page');
 
 const errorBanner = byId<HTMLDivElement>('error-banner');
@@ -145,20 +142,12 @@ const btnDownloadUpdate = byId<HTMLAnchorElement>('btn-download-update');
 const btnDismissUpdate = byId<HTMLButtonElement>('btn-dismiss-update');
 
 const emptyState = byId<HTMLElement>('empty-state');
-const homeResumeBar = byId<HTMLDivElement>('home-resume-bar');
-const resumeDocTitle = byId<HTMLElement>('resume-doc-title');
-const resumePageCount = byId<HTMLSpanElement>('resume-page-count');
-const btnResumeWorkspace = byId<HTMLButtonElement>('btn-resume-workspace');
-const btnNewSession = byId<HTMLButtonElement>('btn-new-session');
 const dropzone = byId<HTMLDivElement>('dropzone');
-const engineStatus = byId<HTMLDivElement>('engine-status');
-const engineStatusText = byId<HTMLSpanElement>('engine-status-text');
-const btnCheckUpdate = byId<HTMLButtonElement>('btn-check-update');
-const appVersionLabel = byId<HTMLSpanElement>('app-version-label');
-const updateCheckLabel = byId<HTMLSpanElement>('update-check-label');
 const btnEmptyUpload = byId<HTMLButtonElement>('btn-empty-upload');
 const btnEmptyCamera = byId<HTMLButtonElement>('btn-empty-camera');
-const btnEmptySample = byId<HTMLButtonElement>('btn-empty-sample');
+const historySection = byId<HTMLElement>('history-section');
+const historyCountBadge = byId<HTMLSpanElement>('history-count-badge');
+const historyList = byId<HTMLUListElement>('history-list');
 
 const workspaceShell = byId<HTMLElement>('workspace-shell');
 const tabCrop = byId<HTMLButtonElement>('tab-crop');
@@ -195,7 +184,6 @@ const btnApplyAllFilters = byId<HTMLButtonElement>('btn-apply-all-filters');
 
 const sliderAnnotSize = byId<HTMLInputElement>('slider-annot-size');
 const valAnnotSize = byId<HTMLSpanElement>('val-annot-size');
-const btnAnnotCenter = byId<HTMLButtonElement>('btn-annot-center');
 const btnUndoAnnot = byId<HTMLButtonElement>('btn-undo-annot');
 const btnClearAnnot = byId<HTMLButtonElement>('btn-clear-annot');
 const annotList = byId<HTMLUListElement>('annot-list');
@@ -204,6 +192,7 @@ const cameraDialog = byId<HTMLDialogElement>('camera-dialog');
 const cameraVideo = byId<HTMLVideoElement>('camera-video');
 const cameraError = byId<HTMLParagraphElement>('camera-error');
 const btnCloseCamera = byId<HTMLButtonElement>('btn-close-camera');
+const btnCameraTorch = byId<HTMLButtonElement>('btn-camera-torch');
 const btnCaptureFrame = byId<HTMLButtonElement>('btn-capture-frame');
 const btnCameraFallbackFile = byId<HTMLButtonElement>('btn-camera-fallback-file');
 
@@ -231,8 +220,14 @@ const btnCancelExport = byId<HTMLButtonElement>('btn-cancel-export');
 const btnExportBack = byId<HTMLButtonElement>('btn-export-back');
 const btnConfirmExport = byId<HTMLButtonElement>('btn-confirm-export');
 
+type HistoryLayer = 'home' | 'workspace' | 'drawer' | 'export' | 'camera';
+
 let selectedExportFormat: ExportFormat = 'pdf';
 let selectedExportScope: ImageExportScope = 'active';
+let savedDocs: SavedDocumentRecord[] = [];
+let ingestMode: 'new' | 'append' = 'new';
+let torchEnabled = false;
+let suppressPopCount = 0;
 
 let currentAnnotTool: AnnotationTool = 'redact';
 let currentAnnotColor = '#181A19';
@@ -246,6 +241,27 @@ let lastPreviewKey = '';
 let persistTimer: number | null = null;
 const baseStageCanvas = document.createElement('canvas');
 
+if (typeof window !== 'undefined' && (!history.state || !('scammerLayer' in history.state))) {
+  history.replaceState({ scammerLayer: 'home' satisfies HistoryLayer }, '');
+}
+
+function currentHistoryLayer(): HistoryLayer {
+  const st = history.state as { scammerLayer?: HistoryLayer } | null;
+  return st?.scammerLayer ?? 'home';
+}
+
+function pushHistoryLayer(layer: HistoryLayer): void {
+  if (currentHistoryLayer() === layer) return;
+  history.pushState({ scammerLayer: layer }, '');
+}
+
+function popHistoryLayer(expected: HistoryLayer): void {
+  if (currentHistoryLayer() === expected) {
+    suppressPopCount += 1;
+    history.back();
+  }
+}
+
 function showExportDone(message: string): void {
   exportDoneMessage.textContent = message;
   exportDoneBanner.hidden = false;
@@ -255,11 +271,114 @@ function hideExportDone(): void {
   exportDoneBanner.hidden = true;
 }
 
-function returnToHome(): void {
+function returnToHomeUiOnly(): void {
   annotOverlay.clearSelection();
-  setDrawerOpen(false);
+  setDrawerOpenUi(false);
   hideExportDone();
   manager.goHome();
+}
+
+function returnToHome(): void {
+  const wasWorkspace = manager.getSnapshot().view === 'workspace';
+  returnToHomeUiOnly();
+  if (wasWorkspace) {
+    popHistoryLayer('workspace');
+  }
+}
+
+function formatHistoryTime(ts: number): string {
+  try {
+    return new Intl.DateTimeFormat('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(ts));
+  } catch {
+    return '';
+  }
+}
+
+function renderHistoryList(): void {
+  historyList.innerHTML = '';
+  historyCountBadge.textContent = String(savedDocs.length);
+  historySection.hidden = savedDocs.length === 0;
+
+  savedDocs.forEach((doc) => {
+    const li = document.createElement('li');
+    li.className = 'history-card';
+
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'history-open-btn';
+    openBtn.setAttribute('aria-label', `Buka dokumen ${doc.title}`);
+
+    const thumb = document.createElement('img');
+    thumb.className = 'history-thumb';
+    thumb.width = 44;
+    thumb.height = 56;
+    thumb.alt = '';
+    const firstPage = doc.pages[0];
+    thumb.src = firstPage?.thumbnailDataUrl || firstPage?.sourceDataUrl || './logo.png';
+
+    const info = document.createElement('div');
+    info.className = 'history-info';
+
+    const titleEl = document.createElement('span');
+    titleEl.className = 'history-title';
+    titleEl.textContent = doc.title;
+
+    const metaEl = document.createElement('span');
+    metaEl.className = 'history-meta';
+    const when = formatHistoryTime(doc.updatedAt);
+    metaEl.textContent = when ? `${doc.pages.length} hal. · ${when}` : `${doc.pages.length} hal.`;
+
+    info.append(titleEl, metaEl);
+    openBtn.append(thumb, info);
+    openBtn.addEventListener('click', () => {
+      hideExportDone();
+      manager.openDocument(doc);
+      pushHistoryLayer('workspace');
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'btn btn-small btn-danger-outline history-del-btn';
+    delBtn.setAttribute('aria-label', `Hapus riwayat ${doc.title}`);
+    delBtn.innerHTML =
+      '<svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M5.5 5.5 14.5 14.5M14.5 5.5 5.5 14.5"/></svg>';
+    delBtn.addEventListener('click', async () => {
+      savedDocs = savedDocs.filter((d) => d.id !== doc.id);
+      renderHistoryList();
+      if (manager.getSnapshot().documentId === doc.id) {
+        manager.resetWorkspace();
+      }
+      await deleteDocumentRecord(doc.id);
+    });
+
+    li.append(openBtn, delBtn);
+    historyList.appendChild(li);
+  });
+}
+
+async function persistSnapshotNow(snap: WorkspaceSnapshot): Promise<void> {
+  if (!snap.documentId) return;
+  if (snap.pages.length === 0) {
+    savedDocs = savedDocs.filter((d) => d.id !== snap.documentId);
+    renderHistoryList();
+    await deleteDocumentRecord(snap.documentId);
+    return;
+  }
+  const record: SavedDocumentRecord = {
+    id: snap.documentId,
+    title: snap.documentTitle,
+    pages: snap.pages,
+    activePageId: snap.activePageId,
+    updatedAt: Date.now(),
+  };
+  savedDocs = [record, ...savedDocs.filter((d) => d.id !== record.id)];
+  renderHistoryList();
+  await saveDocumentRecord(record);
 }
 
 const filterButtons = new Map<FilterPreset, HTMLButtonElement>();
@@ -340,7 +459,7 @@ async function refreshThumbnail(pageId: string): Promise<void> {
   }
 }
 
-async function ingestFiles(files: FileList | File[]): Promise<void> {
+async function ingestFiles(files: FileList | File[], mode: 'new' | 'append' = ingestMode): Promise<void> {
   const list = Array.from(files);
   if (list.length === 0) return;
 
@@ -364,7 +483,18 @@ async function ingestFiles(files: FileList | File[]): Promise<void> {
 
   manager.setLoading(null);
   if (created.length > 0) {
-    manager.addPages(created);
+    const snap = manager.getSnapshot();
+    if (mode === 'new' || !snap.documentId) {
+      manager.startNewDocument(makeId('doc'), created);
+    } else {
+      manager.addPages(created);
+    }
+    if (currentHistoryLayer() === 'camera') {
+      history.replaceState({ scammerLayer: 'workspace' satisfies HistoryLayer }, '');
+    } else {
+      pushHistoryLayer('workspace');
+    }
+    void persistSnapshotNow(manager.getSnapshot());
   }
   if (errors.length > 0) {
     manager.setError(errors.join(' '));
@@ -372,7 +502,7 @@ async function ingestFiles(files: FileList | File[]): Promise<void> {
 }
 
 // Drawer helpers for mobile (<680px)
-function setDrawerOpen(open: boolean): void {
+function setDrawerOpenUi(open: boolean): void {
   pageRail.dataset.open = open ? 'true' : 'false';
   drawerBackdrop.hidden = !open;
   btnPagesDrawer.setAttribute('aria-expanded', open ? 'true' : 'false');
@@ -380,6 +510,15 @@ function setDrawerOpen(open: boolean): void {
     btnCloseDrawer.focus();
   } else if (document.activeElement && pageRail.contains(document.activeElement)) {
     btnPagesDrawer.focus();
+  }
+}
+
+function setDrawerOpen(open: boolean): void {
+  setDrawerOpenUi(open);
+  if (open) {
+    pushHistoryLayer('drawer');
+  } else {
+    popHistoryLayer('drawer');
   }
 }
 
@@ -396,33 +535,29 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-function openFilePicker(): void {
+function openFilePicker(mode: 'new' | 'append' = 'new'): void {
+  ingestMode = mode;
   fileInput.value = '';
   fileInput.click();
 }
 
 fileInput.addEventListener('change', () => {
   if (fileInput.files && fileInput.files.length > 0) {
-    void ingestFiles(fileInput.files);
+    const picked = Array.from(fileInput.files);
+    const mode = manager.getSnapshot().view === 'home' ? 'new' : ingestMode;
+    fileInput.value = '';
+    void ingestFiles(picked, mode);
   }
 });
 
-btnImport.addEventListener('click', openFilePicker);
-btnEmptyUpload.addEventListener('click', openFilePicker);
+btnEmptyUpload.addEventListener('click', () => openFilePicker('new'));
+btnAddCamera.addEventListener('click', () => {
+  setDrawerOpenUi(false);
+  void openCameraModal(btnAddCamera, 'append');
+});
 btnAddPage.addEventListener('click', () => {
   setDrawerOpen(false);
-  openFilePicker();
-});
-
-btnEmptySample.addEventListener('click', async () => {
-  manager.setLoading('Menyiapkan dokumen contoh...');
-  try {
-    const sample = await createSampleDocumentFile();
-    await ingestFiles([sample]);
-  } catch (err) {
-    manager.setLoading(null);
-    manager.setError(err instanceof Error ? err.message : 'Gagal membuat dokumen contoh.');
-  }
+  openFilePicker('append');
 });
 
 ['dragenter', 'dragover'].forEach((evName) => {
@@ -442,7 +577,7 @@ btnEmptySample.addEventListener('click', async () => {
 dropzone.addEventListener('drop', (e) => {
   const dt = e.dataTransfer;
   if (dt && dt.files.length > 0) {
-    void ingestFiles(dt.files);
+    void ingestFiles(dt.files, 'new');
   }
 });
 
@@ -471,17 +606,8 @@ tabFilter.addEventListener('click', () => switchMode('filter'));
 tabAnnotate.addEventListener('click', () => switchMode('annotate'));
 
 btnBrandHome.addEventListener('click', returnToHome);
-btnHome.addEventListener('click', returnToHome);
 btnExportGoHome.addEventListener('click', returnToHome);
 btnDismissExportDone.addEventListener('click', hideExportDone);
-btnResumeWorkspace.addEventListener('click', () => {
-  hideExportDone();
-  manager.openWorkspace();
-});
-btnNewSession.addEventListener('click', () => {
-  hideExportDone();
-  manager.resetWorkspace();
-});
 
 btnRotateLeft.addEventListener('click', () => {
   const active = manager.getActivePage();
@@ -711,53 +837,6 @@ sliderAnnotSize.addEventListener('change', () => {
   }
 });
 
-btnAnnotCenter.addEventListener('click', () => {
-  const active = manager.getActivePage();
-  if (!active) return;
-  const size = Number(sliderAnnotSize.value);
-  if (currentAnnotTool === 'text') {
-    const textItem: TextAnnotation = {
-      id: makeId('ann'),
-      kind: 'text',
-      x: 0.32,
-      y: 0.44,
-      text: '',
-      fontSize: Math.max(16, size * 1.4),
-      color: currentAnnotColor,
-    };
-    manager.addAnnotation(active.id, textItem);
-    annotOverlay.focusTextById(textItem.id, true);
-    return;
-  }
-
-  const item: AnnotationItem =
-    currentAnnotTool === 'redact'
-      ? {
-          id: makeId('ann'),
-          kind: 'redact',
-          x: 0.3,
-          y: 0.45,
-          width: 0.4,
-          height: 0.08,
-          color: currentAnnotColor,
-        }
-      : {
-          id: makeId('ann'),
-          kind: 'ink',
-          points: [
-            { x: 0.35, y: 0.56 },
-            { x: 0.44, y: 0.48 },
-            { x: 0.52, y: 0.54 },
-            { x: 0.63, y: 0.46 },
-          ],
-          strokeWidth: Math.max(3, Math.round(size * 0.45)),
-          color: currentAnnotColor,
-        };
-  manager.addAnnotation(active.id, item);
-  annotOverlay.flashCommit(item);
-  void refreshThumbnail(active.id);
-});
-
 btnUndoAnnot.addEventListener('click', () => {
   const active = manager.getActivePage();
   if (!active) return;
@@ -772,65 +851,110 @@ btnClearAnnot.addEventListener('click', () => {
   void refreshThumbnail(active.id);
 });
 
+function updateTorchUi(supported: boolean, active: boolean): void {
+  torchEnabled = active;
+  btnCameraTorch.hidden = !supported;
+  btnCameraTorch.setAttribute('aria-pressed', active ? 'true' : 'false');
+  btnCameraTorch.textContent = active ? 'Kilat On' : 'Kilat';
+}
+
 function stopCameraStream(): void {
   if (cameraStream) {
     cameraStream.getTracks().forEach((t) => t.stop());
     cameraStream = null;
   }
   cameraVideo.srcObject = null;
+  updateTorchUi(false, false);
 }
 
-async function openCameraModal(trigger: HTMLElement): Promise<void> {
+async function openCameraModal(trigger: HTMLElement, mode: 'new' | 'append' = 'new'): Promise<void> {
+  ingestMode = mode;
   lastDialogTrigger = trigger;
   cameraError.hidden = true;
   cameraError.textContent = '';
   btnCaptureFrame.disabled = true;
+  updateTorchUi(false, false);
   cameraDialog.showModal();
+  if (currentHistoryLayer() === 'drawer') {
+    history.replaceState({ scammerLayer: 'camera' satisfies HistoryLayer }, '');
+  } else {
+    pushHistoryLayer('camera');
+  }
 
   if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
-    cameraError.textContent = 'Kamera browser tidak tersedia di perangkat ini. Gunakan Pilih File Gambar.';
+    cameraError.textContent = 'Kamera browser tidak tersedia di perangkat ini. Gunakan tombol Galeri.';
     cameraError.hidden = false;
     return;
   }
 
   try {
-    cameraStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'environment' },
-      audio: false,
-    });
+    try {
+      cameraStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } },
+        audio: false,
+      });
+    } catch {
+      cameraStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment' },
+        audio: false,
+      });
+    }
     cameraVideo.srcObject = cameraStream;
     await cameraVideo.play();
     btnCaptureFrame.disabled = false;
+
+    const track = cameraStream.getVideoTracks()[0];
+    const caps =
+      track && typeof track.getCapabilities === 'function'
+        ? (track.getCapabilities() as MediaTrackCapabilities & { torch?: boolean })
+        : null;
+    updateTorchUi(Boolean(caps?.torch), false);
   } catch {
-    cameraError.textContent = 'Izin kamera ditolak atau kamera tidak ditemukan. Anda tetap bisa memilih file gambar lokal.';
+    cameraError.textContent = 'Izin kamera ditolak atau kamera tidak ditemukan. Anda tetap bisa memilih file gambar dari Galeri.';
     cameraError.hidden = false;
   }
 }
 
-function closeCameraModal(): void {
+function closeCameraUiOnly(): void {
   stopCameraStream();
   if (cameraDialog.open) cameraDialog.close();
   lastDialogTrigger?.focus();
 }
 
-btnCamera.addEventListener('click', () => void openCameraModal(btnCamera));
-btnEmptyCamera.addEventListener('click', () => void openCameraModal(btnEmptyCamera));
+function closeCameraModal(): void {
+  closeCameraUiOnly();
+  popHistoryLayer('camera');
+}
+
+btnEmptyCamera.addEventListener('click', () => void openCameraModal(btnEmptyCamera, 'new'));
 btnCloseCamera.addEventListener('click', closeCameraModal);
+btnCameraTorch.addEventListener('click', async () => {
+  const track = cameraStream?.getVideoTracks()[0];
+  if (!track) return;
+  const next = !torchEnabled;
+  try {
+    await track.applyConstraints({
+      advanced: [{ torch: next } as MediaTrackConstraintSet],
+    });
+    updateTorchUi(true, next);
+  } catch {
+    updateTorchUi(false, false);
+  }
+});
 cameraDialog.addEventListener('cancel', (e) => {
   e.preventDefault();
   closeCameraModal();
 });
-cameraDialog.addEventListener('click', (e) => {
-  if (e.target === cameraDialog) closeCameraModal();
-});
 
 btnCameraFallbackFile.addEventListener('click', () => {
+  const targetMode = ingestMode;
   closeCameraModal();
-  openFilePicker();
+  openFilePicker(targetMode);
 });
 
 btnCaptureFrame.addEventListener('click', async () => {
   if (!cameraStream || cameraVideo.videoWidth === 0) return;
+  const targetMode = ingestMode;
   const c = document.createElement('canvas');
   c.width = cameraVideo.videoWidth;
   c.height = cameraVideo.videoHeight;
@@ -838,10 +962,12 @@ btnCaptureFrame.addEventListener('click', async () => {
   if (!ctx) return;
   ctx.drawImage(cameraVideo, 0, 0, c.width, c.height);
   const blob = await new Promise<Blob | null>((resolve) => c.toBlob(resolve, 'image/jpeg', 0.92));
-  closeCameraModal();
+  closeCameraUiOnly();
   if (blob) {
     const file = new File([blob], `kamera-${Date.now()}.jpg`, { type: 'image/jpeg' });
-    await ingestFiles([file]);
+    await ingestFiles([file], targetMode);
+  } else {
+    popHistoryLayer('camera');
   }
 });
 
@@ -887,11 +1013,17 @@ function openExportModal(): void {
   lastDialogTrigger = btnExport;
   syncExportDialog(snap, true);
   exportDialog.showModal();
+  pushHistoryLayer('export');
+}
+
+function closeExportUiOnly(): void {
+  if (exportDialog.open) exportDialog.close();
+  lastDialogTrigger?.focus();
 }
 
 function closeExportModal(): void {
-  if (exportDialog.open) exportDialog.close();
-  lastDialogTrigger?.focus();
+  closeExportUiOnly();
+  popHistoryLayer('export');
 }
 
 btnExport.addEventListener('click', openExportModal);
@@ -1239,9 +1371,10 @@ manager.subscribe((snap) => {
 
   const hasPages = snap.pages.length > 0;
   const inWorkspace = hasPages && snap.view === 'workspace';
+  document.body.dataset.view = inWorkspace ? 'workspace' : 'home';
   docTitleField.hidden = !inWorkspace;
-  btnHome.hidden = !inWorkspace;
-  btnExport.disabled = !hasPages;
+  btnExport.hidden = !inWorkspace;
+  btnExport.disabled = !inWorkspace;
   btnPagesDrawer.textContent = `Hal. (${snap.pages.length})`;
   btnPagesDrawer.hidden = !inWorkspace;
   pageCountBadge.textContent = String(snap.pages.length);
@@ -1262,14 +1395,12 @@ manager.subscribe((snap) => {
 
   emptyState.hidden = inWorkspace;
   workspaceShell.hidden = !inWorkspace;
-  homeResumeBar.hidden = inWorkspace || !hasPages;
-  if (!inWorkspace && hasPages) {
-    resumeDocTitle.textContent = snap.documentTitle;
-    resumePageCount.textContent = `${snap.pages.length} halaman tersimpan`;
-  }
 
   if (!inWorkspace) {
-    setDrawerOpen(false);
+    setDrawerOpenUi(false);
+    if (!hasPages && currentHistoryLayer() === 'workspace') {
+      popHistoryLayer('workspace');
+    }
     void renderActiveStage(snap);
   } else {
     renderPageList(snap);
@@ -1313,57 +1444,45 @@ manager.subscribe((snap) => {
 
   if (persistTimer !== null) window.clearTimeout(persistTimer);
   persistTimer = window.setTimeout(() => {
-    void saveWorkspace({
-      documentTitle: snap.documentTitle,
-      pages: snap.pages,
-      activePageId: snap.activePageId,
-    });
-  }, 400);
+    void persistSnapshotNow(snap);
+  }, 250);
+});
+
+window.addEventListener('popstate', () => {
+  if (suppressPopCount > 0) {
+    suppressPopCount -= 1;
+    return;
+  }
+  if (cameraDialog.open) {
+    closeCameraUiOnly();
+    return;
+  }
+  if (exportDialog.open) {
+    closeExportUiOnly();
+    return;
+  }
+  if (pageRail.dataset.open === 'true') {
+    setDrawerOpenUi(false);
+    return;
+  }
+  if (manager.getSnapshot().view === 'workspace') {
+    returnToHomeUiOnly();
+  }
 });
 
 syncAnnotControls();
-appVersionLabel.textContent = `v${APP_VERSION}`;
 
 let availableUpdateVersion = '';
 
-async function runUpdateCheck(manual: boolean): Promise<void> {
-  if (manual) {
-    btnCheckUpdate.disabled = true;
-    updateCheckLabel.textContent = 'Memeriksa...';
-  }
-  try {
-    const res = await checkForAppUpdate();
-    if (res.status === 'update-available') {
-      availableUpdateVersion = res.release.version;
-      updateCheckLabel.textContent = 'Ada update';
-      if (!manual && getDismissedUpdateVersion() === res.release.version) {
-        return;
-      }
-      updateMessage.textContent = `Versi baru ${res.release.tagName} tersedia (terpasang v${res.currentVersion}).`;
-      btnDownloadUpdate.href = res.release.apkUrl;
-      updateBanner.hidden = false;
-    } else if (res.status === 'up-to-date') {
-      if (manual) {
-        updateBanner.hidden = true;
-      }
-      updateCheckLabel.textContent = 'Sudah terbaru';
-    } else if (res.status === 'offline') {
-      if (manual) {
-        updateCheckLabel.textContent = 'Sedang offline';
-      }
-    } else if (manual) {
-      updateCheckLabel.textContent = 'Gagal cek';
-    }
-  } finally {
-    if (manual) {
-      btnCheckUpdate.disabled = false;
-    }
-  }
+async function runSilentUpdateCheck(): Promise<void> {
+  const res = await checkForAppUpdate();
+  if (res.status !== 'update-available') return;
+  availableUpdateVersion = res.release.version;
+  if (getDismissedUpdateVersion() === res.release.version) return;
+  updateMessage.textContent = `Versi baru ${res.release.tagName} tersedia (terpasang v${res.currentVersion}).`;
+  btnDownloadUpdate.href = res.release.apkUrl;
+  updateBanner.hidden = false;
 }
-
-btnCheckUpdate.addEventListener('click', () => {
-  void runUpdateCheck(true);
-});
 
 btnDismissUpdate.addEventListener('click', () => {
   if (availableUpdateVersion) {
@@ -1382,9 +1501,6 @@ btnDownloadUpdate.addEventListener('click', (e) => {
 
 void initRustEngine().then((kind) => {
   document.documentElement.dataset.engine = kind;
-  engineStatus.dataset.ready = 'true';
-  engineStatusText.textContent =
-    kind === 'rust-native' ? 'Rust Native' : kind === 'rust-wasm' ? 'Rust WASM' : 'Lokal';
 });
 
 if (
@@ -1402,16 +1518,13 @@ if (
   });
 }
 
-void loadSavedWorkspace().then((saved) => {
-  if (saved && saved.pages.length > 0 && manager.getSnapshot().pages.length === 0) {
-    manager.setDocumentTitle(saved.documentTitle);
-    manager.addPages(saved.pages);
-    if (saved.activePageId) manager.selectPage(saved.activePageId);
-  }
+void listSavedDocuments().then((docs) => {
+  savedDocs = docs;
+  renderHistoryList();
 });
 
 if (shouldAutoCheckUpdates()) {
   window.setTimeout(() => {
-    void runUpdateCheck(false);
+    void runSilentUpdateCheck();
   }, 1200);
 }

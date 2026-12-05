@@ -12,8 +12,9 @@
 - **Dial:** `ENERGY 3 / RHYTHM 2 / MOTION 1`
 - **Identity Motifs:**
   1. Vermilion halftone dot mat (`#EE3C30` + crisp Cream `#FAF5EB` dots) framing the poster dropzone artwork, echoed cleanly from `assets/logo.png`.
-  2. Real-state overprint green dot (`#10CE12` bordered in `#181A19` ink) used exclusively on genuine status indicators (`#engine-status` and `#crop-status`).
-  3. Hard `2px` charcoal-ink structural rules and crisp solid-offset stamp shadows (`3px 3px 0` on primary CTAs, `6px 6px 0` on poster frame, modals, drawer, and magnifier loupe).
+  2. Real-state overprint green dot (`#10CE12` bordered in `#181A19` ink) used exclusively on genuine status indicators (`#crop-status` and `#export-done-banner`).
+  3. Hard `2px` charcoal-ink structural rules and crisp solid-offset stamp shadows (`3px 3px 0` on primary CTAs, `6px 6px 0` on poster frame, dialogs, mobile drawer, and magnifier loupe).
+  4. Full-viewport `#0E0F0E` scanner viewfinder for `#camera-dialog` with safe-area padding, crisp white L-bracket framing guides, optional hardware torch button, and a centered 68px circular shutter button.
 - **Logo:** `assets/logo.png` / `public/logo.png` (from `Scammper-logo.jpg`) paired with bold `"Scammer"` wordmark.
 
 ## Palette Tokens (WCAG AA Verified via `contrast-check.py`)
@@ -62,5 +63,5 @@
 - **Icons (R-04):** Sharp `stroke-linecap="square"` stroke SVGs provide instant tool recognition across rotate, compare, upload, download, camera, and mode tabs so panels avoid wordy paragraphs.
 - **Typography (R-06):** Bold system sans headings with `-0.025em` tracking and `tabular-nums` render instantly offline while keeping page numbers and slider values aligned.
 - **Offset Shadows (R-12):** Solid `2px` ink borders with hard offset print shadows appear solely on stamped primary CTAs and elevated overlays (poster box, dialogs, mobile drawer, crop loupe).
-- **3-State Layout (R-03):** Desktop uses a 3-pane studio (`164px` page rail, stage canvas, `288px` inspector); tablet (`680px-1023px`) switches pages to a top filmstrip; mobile (`< 680px`) stacks the canvas above controls with a bottom fixed mode bar and reserved bottom padding so no control overlaps.
+- **3-State Layout (R-03):** Home keeps strictly Primary CTA (`Kamera`), Secondary CTA (`Pilih Foto`), and local IndexedDB `Riwayat` document cards without status pills or sample clutter. Desktop workspace uses a 3-pane studio (`168px` page rail, stage canvas, `292px` inspector); tablet (`680px-1023px`) switches pages to a top filmstrip; mobile (`< 680px`) stacks the canvas above controls with safe-area padding (`env(safe-area-inset-*)`), a bottom fixed mode bar, and hardware Back button navigation across camera, export modal, drawer, workspace, and Home.
 - **Motion (R-19):** Crisp press offset (`120ms ease`) reacts strictly to hover/active input and stops completely under `prefers-reduced-motion: reduce`.

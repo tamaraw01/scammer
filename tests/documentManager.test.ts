@@ -144,4 +144,27 @@ describe('DocumentManager', () => {
     });
     expect(anns[1].kind).toBe('redact');
   });
+
+  it('starts fresh documents and opens saved documents with isolated pages and ids', () => {
+    const dm = new DocumentManager();
+    dm.startNewDocument('doc-1', [makePage('p1')], 'Faktur Mei');
+    expect(dm.getSnapshot().documentId).toBe('doc-1');
+    expect(dm.getSnapshot().documentTitle).toBe('Faktur Mei');
+    expect(dm.getSnapshot().view).toBe('workspace');
+
+    dm.goHome();
+    dm.startNewDocument('doc-2', [makePage('p2'), makePage('p3')], 'Kontrak Sewa');
+    expect(dm.getSnapshot().documentId).toBe('doc-2');
+    expect(dm.getSnapshot().pages.map((p) => p.id)).toEqual(['p2', 'p3']);
+
+    dm.openDocument({
+      id: 'doc-1',
+      title: 'Faktur Mei',
+      pages: [makePage('p1')],
+      activePageId: 'p1',
+    });
+    expect(dm.getSnapshot().documentId).toBe('doc-1');
+    expect(dm.getSnapshot().pages.map((p) => p.id)).toEqual(['p1']);
+    expect(dm.getSnapshot().mode).toBe('crop');
+  });
 });

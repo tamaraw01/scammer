@@ -56,6 +56,40 @@ describe('filters', () => {
     expect(inkSaved[textIdx]).toBeGreaterThanOrEqual(54);
   });
 
+  it('removes sharp hard shadows right at the boundary while preserving dark ink', () => {
+    const w = 64;
+    const h = 64;
+    const src = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        const inShadow = x >= 32;
+        const isText = y >= 26 && y <= 30 && ((x >= 10 && x < 24) || (x >= 40 && x < 54));
+        if (isText) {
+          src[idx] = inShadow ? 14 : 24;
+          src[idx + 1] = inShadow ? 15 : 22;
+          src[idx + 2] = inShadow ? 18 : 20;
+        } else if (inShadow) {
+          src[idx] = 104;
+          src[idx + 1] = 112;
+          src[idx + 2] = 126;
+        } else {
+          src[idx] = 238;
+          src[idx + 1] = 230;
+          src[idx + 2] = 218;
+        }
+        src[idx + 3] = 255;
+      }
+    }
+
+    const hd = applyFilterPipeline(src, w, h, 'smart_hd', DEFAULT_ADJUSTMENTS);
+    const edgeShadowIdx = (10 * w + 33) * 4;
+    const shadowTextIdx = (28 * w + 46) * 4;
+    expect(hd[edgeShadowIdx]).toBe(255);
+    expect(hd[edgeShadowIdx + 2]).toBe(255);
+    expect(hd[shadowTextIdx]).toBeLessThan(70);
+  });
+
   it('rotates RGBA buffers cleanly by 90, 180, and 270 degrees', () => {
     const w = 4;
     const h = 2;

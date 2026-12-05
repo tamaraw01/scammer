@@ -11,6 +11,7 @@ import {
 } from './types';
 
 export interface WorkspaceSnapshot {
+  documentId: string | null;
   documentTitle: string;
   pages: ScanPage[];
   activePageId: string | null;
@@ -36,6 +37,7 @@ export class DocumentManager {
         : (pages[0]?.id ?? null);
 
     this.state = {
+      documentId: initial?.documentId ?? null,
       documentTitle: initial?.documentTitle || 'Dokumen Pindai',
       pages,
       activePageId,
@@ -106,6 +108,42 @@ export class DocumentManager {
   openWorkspace() {
     if (this.state.pages.length === 0) return;
     this.state.view = 'workspace';
+    this.emit();
+  }
+
+  startNewDocument(documentId: string, newPages: ScanPage[], title?: string) {
+    const cloned = newPages.map((p) => this.clonePage(p));
+    this.state.documentId = documentId;
+    this.state.documentTitle = title?.trim() || 'Dokumen Pindai';
+    this.state.pages = cloned;
+    this.state.activePageId = cloned[cloned.length - 1]?.id ?? null;
+    this.state.view = cloned.length > 0 ? 'workspace' : 'home';
+    this.state.mode = 'crop';
+    this.state.compareOriginal = false;
+    this.state.errorMessage = null;
+    this.emit();
+  }
+
+  openDocument(doc: {
+    id: string;
+    title: string;
+    pages: ScanPage[];
+    activePageId?: string | null;
+  }) {
+    const cloned = doc.pages.map((p) => this.clonePage(p));
+    if (cloned.length === 0) return;
+    const activePageId =
+      doc.activePageId && cloned.some((p) => p.id === doc.activePageId)
+        ? doc.activePageId
+        : cloned[0].id;
+    this.state.documentId = doc.id;
+    this.state.documentTitle = doc.title.trim() || 'Dokumen Pindai';
+    this.state.pages = cloned;
+    this.state.activePageId = activePageId;
+    this.state.view = 'workspace';
+    this.state.mode = 'crop';
+    this.state.compareOriginal = false;
+    this.state.errorMessage = null;
     this.emit();
   }
 
@@ -277,6 +315,7 @@ export class DocumentManager {
   }
 
   resetWorkspace() {
+    this.state.documentId = null;
     this.state.documentTitle = 'Dokumen Pindai';
     this.state.pages = [];
     this.state.activePageId = null;
