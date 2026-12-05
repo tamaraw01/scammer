@@ -152,7 +152,9 @@ const historySection = byId<HTMLElement>('history-section');
 const historyCountBadge = byId<HTMLSpanElement>('history-count-badge');
 const historyList = byId<HTMLUListElement>('history-list');
 const aboutSection = byId<HTMLElement>('about-section');
+const aboutDisclosure = byId<HTMLDetailsElement>('about-disclosure');
 const siteFooter = byId<HTMLElement>('site-footer');
+const footerAboutLink = byId<HTMLAnchorElement>('footer-about-link');
 const btnAboutStart = byId<HTMLButtonElement>('btn-about-start');
 
 const workspaceShell = byId<HTMLElement>('workspace-shell');
@@ -1498,6 +1500,13 @@ btnDismissUpdate.addEventListener('click', () => {
     setDismissedUpdateVersion(availableUpdateVersion);
   }
   updateBanner.hidden = true;
+});
+
+footerAboutLink.addEventListener('click', (e) => {
+  e.preventDefault();
+  aboutDisclosure.open = true;
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  aboutDisclosure.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
 });
 
 btnAboutStart.addEventListener('click', () => {

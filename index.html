@@ -74,26 +74,26 @@
             "mainEntity": [
               {
                 "@type": "Question",
-                "name": "Are my scanned documents ever uploaded to a server?",
+                "name": "Are my scans uploaded to a server?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "No. Image decoding, shadow removal, PDF assembly, and scan history all stay on your device through Rust WebAssembly in the browser or native Rust on Android. Once the web app loads, it works completely offline."
+                  "text": "No. Decoding, shadow removal, PDF building, and history run locally in Rust on your device, even offline."
                 }
               },
               {
                 "@type": "Question",
-                "name": "Does Scammer add watermarks or limit how many pages I can scan?",
+                "name": "Are there watermarks or page limits?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "No. There are no forced watermarks, page caps, or paid tiers. If you want an archive stamp on a copy, you can turn on an optional custom text watermark before downloading."
+                  "text": "No. Exports are free with no forced watermark or page cap, and you can add your own optional text stamp."
                 }
               },
               {
                 "@type": "Question",
-                "name": "How do I install Scammer on Android and get updates?",
+                "name": "How do I install and update on Android?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "You can install the web app to your home screen as an offline PWA or download the 3.9 MB ARM64 APK from GitHub Releases. The Android app checks GitHub Releases in the background and shows a download link whenever a newer version ships, and you can also track updates in Obtainium."
+                  "text": "Install the web app as a PWA or download the 3.9 MB APK from GitHub Releases. The app checks for updates in the background and works with Obtainium."
                 }
               },
               {
@@ -101,7 +101,7 @@
                 "name": "Why is the Android APK only 3.9 MB?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Scammer does not bundle ad SDKs, telemetry trackers, or large neural-network weights. Paper edge detection, perspective warping, shadow normalization, and the PDF 1.4 writer are written directly in Rust with minimal dependencies."
+                  "text": "No ad SDKs, trackers, or heavy AI models. Edge detection, perspective warp, shadow cleanup, and PDF export are written directly in Rust."
                 }
               }
             ]
@@ -243,7 +243,7 @@
 
           <div class="poster-body">
             <h2 id="empty-heading" class="empty-title">Scan documents right away</h2>
-            <p class="empty-desc">Take a photo with your camera or pick images from your device.</p>
+            <p class="empty-desc">Use your camera or pick photos. Runs offline.</p>
 
             <div class="empty-actions">
               <button type="button" id="btn-empty-camera" class="btn btn-primary btn-large">
@@ -271,150 +271,139 @@
         </section>
       </section>
 
-      <section id="about-section" class="about-section web-seo-about" aria-labelledby="about-heading">
-        <div class="about-block about-hero-grid">
-          <div class="about-lead">
-            <h2 id="about-heading" class="about-title">Free offline document scanner. No watermarks, no uploads, no ads.</h2>
-            <p class="about-copy">
-              Point your camera at receipts, IDs, contracts, or notebook pages and export clean PDF, JPEG, PNG, or WebP files straight from your browser or phone. Nothing gets sent to a cloud server, and no account is required.
-            </p>
-            <p class="about-copy">
-              The core engine is written in Rust, compiled to a 62 KB WebAssembly module for the web and a native 3.9 MB ARM64 APK for Android. Edge detection, shadow removal, and multi-page PDF assembly all happen on your hardware, even with airplane mode on.
-            </p>
-            <div class="about-ctas">
-              <button type="button" id="btn-about-start" class="btn btn-primary btn-large">
-                Open Scanner Above
-              </button>
-              <a
-                id="btn-about-apk"
-                class="btn btn-secondary btn-large"
-                href="https://github.com/tamaraw01/scammer/releases/latest/download/scammer-android-arm64.apk"
-                rel="noopener noreferrer"
-              >
-                Download Android APK (3.9 MB)
-              </a>
-            </div>
-          </div>
+      <section id="about-section" class="about-section web-seo-about" aria-label="About Scammer">
+        <details id="about-disclosure" class="about-disclosure">
+          <summary id="about-toggle" class="about-toggle">
+            <span class="about-toggle-main">
+              <span class="about-toggle-label">About &amp; Android APK</span>
+              <span class="about-toggle-meta">Offline · No watermark · 3.9 MB</span>
+            </span>
+            <span class="about-toggle-action" aria-hidden="true">
+              <span class="about-toggle-open-label">Show +</span>
+              <span class="about-toggle-close-label">Hide -</span>
+            </span>
+          </summary>
 
-          <dl class="spec-ledger" aria-label="Scammer technical specifications">
-            <div class="spec-row">
-              <dt>Core Engine</dt>
-              <dd>Rust + WebAssembly (62 KB)</dd>
-            </div>
-            <div class="spec-row">
-              <dt>Android APK Size</dt>
-              <dd>3.9 MB (ARM64)</dd>
-            </div>
-            <div class="spec-row">
-              <dt>Export Formats</dt>
-              <dd>PDF, JPEG, PNG, WebP, ZIP</dd>
-            </div>
-            <div class="spec-row">
-              <dt>File Privacy</dt>
-              <dd>100% local, works offline</dd>
-            </div>
-            <div class="spec-row">
-              <dt>License</dt>
-              <dd>MIT Open Source</dd>
-            </div>
-          </dl>
-        </div>
-
-        <div class="about-block">
-          <h3 class="about-subheading">What runs locally on your device</h3>
-          <div class="about-split">
-            <article class="about-detail about-detail-wide">
-              <h4>Automatic cropping and shadow cleanup</h4>
-              <p>
-                Four-corner paper detection trims out the desk automatically, backed by a zoomed loupe for fine corner drags and a 2-page split tool for open books. Nine filter presets (including Smart HD, Deshadow, B&amp;W, and Ink Save) use morphological closing to lift hand shadows off white paper while keeping dark text sharp.
+          <div class="about-body">
+            <div class="about-intro">
+              <h2 id="about-heading" class="about-title">Offline Rust document scanner</h2>
+              <p class="about-copy">
+                Scan receipts, IDs, contracts, or books to PDF, JPEG, PNG, or WebP on your device. No watermarks, accounts, or uploads.
               </p>
-            </article>
-            <article class="about-detail">
-              <h4>Direct canvas annotations</h4>
-              <p>
-                Black out sensitive fields with solid redaction blocks, sketch an ink signature, or drop multi-line text notes you can drag and resize right on the page.
-              </p>
-            </article>
-            <article class="about-detail">
-              <h4>One button for every export format</h4>
-              <p>
-                Build multi-page A4, Letter, or original-size PDFs with custom margins and optional text watermarks, or save as JPEG, PNG, WebP, a multi-page ZIP, or a single stitched long image.
-              </p>
-            </article>
-          </div>
-        </div>
+              <div class="about-ctas">
+                <button type="button" id="btn-about-start" class="btn btn-primary btn-small">
+                  Start Scanning
+                </button>
+                <a
+                  id="btn-about-apk"
+                  class="btn btn-secondary btn-small"
+                  href="https://github.com/tamaraw01/scammer/releases/latest/download/scammer-android-arm64.apk"
+                  rel="noopener noreferrer"
+                >
+                  Android APK (3.9 MB)
+                </a>
+              </div>
+            </div>
 
-        <div class="about-block">
-          <h3 class="about-subheading">How Scammer compares to cloud scanner apps</h3>
-          <div class="compare-table-wrap">
-            <table class="compare-table">
-              <thead>
-                <tr>
-                  <th scope="col">Aspect</th>
-                  <th scope="col">Scammer</th>
-                  <th scope="col">Typical Cloud Scanners</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <th scope="row">Watermark on exported PDF</th>
-                  <td class="compare-good">None (add your own if needed)</td>
-                  <td>Often forced on free plans</td>
-                </tr>
-                <tr>
-                  <th scope="row">Server file uploads</th>
-                  <td class="compare-good">Never, runs 100% on-device</td>
-                  <td>Uploaded for processing or cloud sync</td>
-                </tr>
-                <tr>
-                  <th scope="row">Accounts and ads</th>
-                  <td class="compare-good">No sign-in, no ads</td>
-                  <td>Usually require an account or show ads</td>
-                </tr>
-                <tr>
-                  <th scope="row">Android install size</th>
-                  <td class="compare-good">3.9 MB (native Rust APK)</td>
-                  <td>Commonly 40 MB to 150 MB+</td>
-                </tr>
-                <tr>
-                  <th scope="row">Source code</th>
-                  <td class="compare-good">Open source (MIT on GitHub)</td>
-                  <td>Closed source</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
+            <dl class="spec-strip" aria-label="Scammer technical specifications">
+              <div class="spec-cell">
+                <dt>Engine</dt>
+                <dd>Rust + WASM (62 KB)</dd>
+              </div>
+              <div class="spec-cell">
+                <dt>Android</dt>
+                <dd>3.9 MB ARM64</dd>
+              </div>
+              <div class="spec-cell">
+                <dt>Formats</dt>
+                <dd>PDF, JPG, PNG, WebP, ZIP</dd>
+              </div>
+              <div class="spec-cell">
+                <dt>License</dt>
+                <dd>MIT · 100% offline</dd>
+              </div>
+            </dl>
 
-        <div class="about-block">
-          <h3 class="about-subheading">Frequently asked questions</h3>
-          <div class="faq-list">
-            <details class="faq-item">
-              <summary class="faq-summary">Are my scanned documents ever uploaded to a server?</summary>
-              <div class="faq-answer">
-                <p>No. Image decoding, shadow removal, PDF assembly, and scan history all stay on your device through Rust WebAssembly in the browser or native Rust on Android. Once the web app loads, it works completely offline.</p>
+            <ul class="about-highlights">
+              <li>
+                <strong>Crop &amp; shadows:</strong> Auto 4-corner detection, 2-page book split, and 9 filters with hand-shadow removal.
+              </li>
+              <li>
+                <strong>Canvas markup:</strong> Solid redaction blocks, ink signatures, and draggable multi-line text notes.
+              </li>
+              <li>
+                <strong>One-click export:</strong> A4, Letter, or original PDF, plus JPEG, PNG, WebP, ZIP, or stitched long image.
+              </li>
+            </ul>
+
+            <div class="about-block">
+              <h3 class="about-subheading">Scammer vs cloud scanners</h3>
+              <div class="compare-table-wrap">
+                <table class="compare-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Aspect</th>
+                      <th scope="col">Scammer</th>
+                      <th scope="col">Cloud Scanners</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <th scope="row">Watermark</th>
+                      <td class="compare-good">None (optional yours)</td>
+                      <td>Paid tier</td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Server uploads</th>
+                      <td class="compare-good">Never, 100% local</td>
+                      <td>Cloud servers</td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Accounts &amp; ads</th>
+                      <td class="compare-good">None</td>
+                      <td>Login or ads</td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Android APK</th>
+                      <td class="compare-good">3.9 MB (MIT open source)</td>
+                      <td>40 to 150 MB+ closed</td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
-            </details>
-            <details class="faq-item">
-              <summary class="faq-summary">Does Scammer add watermarks or limit how many pages I can scan?</summary>
-              <div class="faq-answer">
-                <p>No. There are no forced watermarks, page caps, or paid tiers. If you want an archive stamp on a copy, you can turn on an optional custom text watermark before downloading.</p>
+            </div>
+
+            <div class="about-block">
+              <h3 class="about-subheading">FAQ</h3>
+              <div class="faq-list">
+                <details class="faq-item">
+                  <summary class="faq-summary">Are my scans uploaded to a server?</summary>
+                  <div class="faq-answer">
+                    <p>No. Decoding, shadow removal, PDF building, and history run locally in Rust on your device, even offline.</p>
+                  </div>
+                </details>
+                <details class="faq-item">
+                  <summary class="faq-summary">Are there watermarks or page limits?</summary>
+                  <div class="faq-answer">
+                    <p>No. Exports are free with no forced watermark or page cap, and you can add your own optional text stamp.</p>
+                  </div>
+                </details>
+                <details class="faq-item">
+                  <summary class="faq-summary">How do I install and update on Android?</summary>
+                  <div class="faq-answer">
+                    <p>Install the web app as a PWA or download the 3.9 MB APK from GitHub Releases. The app checks for updates in the background and works with Obtainium.</p>
+                  </div>
+                </details>
+                <details class="faq-item">
+                  <summary class="faq-summary">Why is the Android APK only 3.9 MB?</summary>
+                  <div class="faq-answer">
+                    <p>No ad SDKs, trackers, or heavy AI models. Edge detection, perspective warp, shadow cleanup, and PDF export are written directly in Rust.</p>
+                  </div>
+                </details>
               </div>
-            </details>
-            <details class="faq-item">
-              <summary class="faq-summary">How do I install Scammer on Android and get updates?</summary>
-              <div class="faq-answer">
-                <p>You can install the web app to your home screen as an offline PWA or download the 3.9 MB ARM64 APK from GitHub Releases. The Android app checks GitHub Releases in the background and shows a download link whenever a newer version ships, and you can also track updates in Obtainium.</p>
-              </div>
-            </details>
-            <details class="faq-item">
-              <summary class="faq-summary">Why is the Android APK only 3.9 MB?</summary>
-              <div class="faq-answer">
-                <p>Scammer does not bundle ad SDKs, telemetry trackers, or large neural-network weights. Paper edge detection, perspective warping, shadow normalization, and the PDF 1.4 writer are written directly in Rust with minimal dependencies.</p>
-              </div>
-            </details>
+            </div>
           </div>
-        </div>
+        </details>
       </section>
 
       <section id="workspace-shell" class="workspace-shell" aria-label="Scanner workspace" hidden>
@@ -738,16 +727,16 @@
 
     <footer id="site-footer" class="site-footer web-seo-about">
       <div class="site-footer-inner">
-        <p class="footer-note">Scammer · Local MIT-licensed document scanner</p>
+        <p class="footer-note">Scammer · MIT Open Source</p>
         <nav class="footer-links" aria-label="Project links">
-          <a href="#about-heading" class="footer-link">About</a>
+          <a id="footer-about-link" href="#about-disclosure" class="footer-link">About</a>
           <a
             href="https://github.com/tamaraw01/scammer/releases/latest"
             target="_blank"
             rel="noopener noreferrer"
             class="footer-link"
           >
-            Download Android APK
+            Android APK
           </a>
           <a
             href="https://github.com/tamaraw01/scammer"
@@ -763,7 +752,7 @@
             rel="noopener noreferrer"
             class="footer-link"
           >
-            Report an Issue
+            Issues
           </a>
         </nav>
       </div>

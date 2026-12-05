@@ -179,22 +179,62 @@ async function run() {
 
     assert.equal(await page.isVisible('#about-section'), true);
     assert.equal(await page.isVisible('#site-footer'), true);
+    assert.equal(await page.getAttribute('#about-disclosure', 'open'), null, '#about-disclosure should start collapsed');
+
+    const collapsedHeight = await page.evaluate(() => document.documentElement.scrollHeight);
+    assert.ok(collapsedHeight <= 820, `Collapsed desktop Home should fit on one screen, got height ${collapsedHeight}`);
+    await saveShot('shot-home-collapsed-desktop.png', true);
+
+    await page.click('#btn-theme');
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
+    await saveShot('shot-home-collapsed-dark.png', true);
+    await page.click('#btn-theme');
+
+    // Mobile 375px collapsed Home check
+    await page.setViewportSize({ width: 375, height: 812 });
+    const collapsedMobileAudit = await page.evaluate(() => {
+      const scrollW = document.documentElement.scrollWidth;
+      const innerW = window.innerWidth;
+      const bad = [];
+      for (const el of document.querySelectorAll('#about-toggle, #site-footer a')) {
+        const r = el.getBoundingClientRect();
+        if (r.height < 44 || r.width < 44) {
+          bad.push(`${el.id || el.textContent?.trim()}: ${Math.round(r.width)}x${Math.round(r.height)}`);
+        }
+      }
+      return { scrollW, innerW, bad };
+    });
+    assert.ok(
+      collapsedMobileAudit.scrollW <= collapsedMobileAudit.innerW,
+      `Collapsed mobile Home overflow: ${collapsedMobileAudit.scrollW} > ${collapsedMobileAudit.innerW}`
+    );
+    assert.deepEqual(
+      collapsedMobileAudit.bad,
+      [],
+      `Collapsed tap targets <44px on mobile: ${collapsedMobileAudit.bad.join(', ')}`
+    );
+    await saveShot('shot-home-collapsed-mobile-375.png', true);
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // Open #about-disclosure via #about-toggle
+    await page.click('#about-toggle');
+    assert.equal(await page.getAttribute('#about-disclosure', 'open'), '');
     await saveShot('shot-home-about-desktop.png', true);
 
-    // Toggle FAQ <details> open & closed
+    // Toggle FAQ <details> open & closed inside expanded drawer
     const firstFaq = page.locator('.faq-item').first();
     await firstFaq.locator('.faq-summary').click();
     assert.equal(await firstFaq.getAttribute('open'), '');
     await firstFaq.locator('.faq-summary').click();
     assert.equal(await firstFaq.getAttribute('open'), null);
 
-    // Dark mode check on Home + About + Footer
+    // Dark mode check on expanded Home + About + Footer
     await page.click('#btn-theme');
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
     await saveShot('shot-home-about-dark.png', true);
     await page.click('#btn-theme');
 
-    // Mobile 375px Home + About + Table + FAQ + Footer tap target & overflow check
+    // Mobile 375px expanded About + Table + FAQ + Footer tap target & overflow check
     await page.setViewportSize({ width: 375, height: 812 });
     const homeMobileAudit = await page.evaluate(() => {
       const scrollW = document.documentElement.scrollWidth;
@@ -217,7 +257,15 @@ async function run() {
     await page.locator('#btn-about-start').scrollIntoViewIfNeeded();
     await page.click('#btn-about-start');
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'btn-empty-camera');
-    evidence.push('SEO tags, JSON-LD, FAQ toggle, Dark/375px About & Footer tap targets, and #btn-about-start focus jump verified.');
+
+    // Close via #about-toggle, then verify #footer-about-link re-opens it, then close cleanly
+    await page.click('#about-toggle');
+    assert.equal(await page.getAttribute('#about-disclosure', 'open'), null);
+    await page.click('#footer-about-link');
+    assert.equal(await page.getAttribute('#about-disclosure', 'open'), '');
+    await page.click('#about-toggle');
+    assert.equal(await page.getAttribute('#about-disclosure', 'open'), null);
+    evidence.push('SEO tags, JSON-LD, collapsible About toggle, FAQ toggle, Light/Dark/375px tap targets, and footer About link verified.');
 
     // 0c. Verify removed redundant UI & single clean topbar/home state
     for (const removedId of [
