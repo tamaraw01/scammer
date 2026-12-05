@@ -1,8 +1,8 @@
-const CACHE_NAME = 'scammer-offline-v1';
+const CACHE_NAME = 'scammer-offline-v2';
 const PRECACHE_PATHS = [
   './',
   './index.html',
-  './icon.svg',
+  './logo.png',
   './manifest.webmanifest',
   './wasm/scammer_wasm.wasm',
   './icons/icon-192.png',

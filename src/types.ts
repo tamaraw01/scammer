@@ -23,15 +23,15 @@ export interface FilterMeta {
 }
 
 export const FILTER_META: readonly FilterMeta[] = [
-  { id: 'original', label: 'Asli', description: 'Warna asli tanpa pemrosesan filter' },
-  { id: 'smart_hd', label: 'Smart HD', description: 'Ratakan cahaya latar dan pertegas teks' },
-  { id: 'enhance', label: 'Magic Enhance', description: 'Tingkatkan kontras dan kecerahan warna' },
-  { id: 'brighten', label: 'Cerahkan', description: 'Angkat detail dari foto yang redup' },
-  { id: 'deshadow', label: 'Hapus Bayangan', description: 'Hilangkan bayangan miring pada kertas' },
-  { id: 'grayscale', label: 'Abu-Abu', description: 'Konversi monokrom bernada halus' },
-  { id: 'bw', label: 'Hitam & Putih', description: 'Biner kontras tinggi untuk teks cetak' },
-  { id: 'ink_save', label: 'Hemat Tinta', description: 'Putihkan latar dan lunakkan tinta hitam' },
-  { id: 'sharpen', label: 'Tajamkan', description: 'Perjelas tepi huruf dan garis tipis' },
+  { id: 'original', label: 'Asli', description: 'Warna asli' },
+  { id: 'smart_hd', label: 'Smart HD', description: 'Latar bersih & teks tegas' },
+  { id: 'enhance', label: 'Enhance', description: 'Kontras & warna hidup' },
+  { id: 'brighten', label: 'Cerahkan', description: 'Terangkan foto redup' },
+  { id: 'deshadow', label: 'Bayangan', description: 'Hilangkan bayangan' },
+  { id: 'grayscale', label: 'Abu-Abu', description: 'Monokrom halus' },
+  { id: 'bw', label: 'B&W', description: 'Hitam putih biner' },
+  { id: 'ink_save', label: 'Tinta', description: 'Hemat tinta cetak' },
+  { id: 'sharpen', label: 'Tajam', description: 'Perjelas tepi huruf' },
 ];
 
 export interface Adjustments {
