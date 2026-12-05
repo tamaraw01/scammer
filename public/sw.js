@@ -1,4 +1,4 @@
-const CACHE_NAME = 'scammer-offline-v4';
+const CACHE_NAME = 'scammer-offline-v5';
 const PRECACHE_PATHS = [
   './',
   './index.html',
