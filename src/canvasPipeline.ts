@@ -56,11 +56,57 @@ export async function getDecodedSource(page: ScanPage): Promise<DecodedSourceCac
   return entry;
 }
 
+function wrapCanvasLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+): string[] {
+  const paragraphs = text.replace(/\r\n/g, '\n').split('\n');
+  if (maxWidth <= 24) return paragraphs;
+  const result: string[] = [];
+
+  for (const para of paragraphs) {
+    if (!para) {
+      result.push('');
+      continue;
+    }
+    let current = '';
+    const tokens = para.split(/(\s+)/);
+    for (const token of tokens) {
+      if (!token) continue;
+      const candidate = current + token;
+      if (ctx.measureText(candidate).width <= maxWidth) {
+        current = candidate;
+      } else {
+        if (current) {
+          result.push(current.trimEnd());
+          current = token.trimStart();
+        } else {
+          current = token;
+        }
+        while (current && ctx.measureText(current).width > maxWidth && current.length > 1) {
+          let splitAt = current.length - 1;
+          while (splitAt > 1 && ctx.measureText(current.slice(0, splitAt)).width > maxWidth) {
+            splitAt--;
+          }
+          result.push(current.slice(0, splitAt));
+          current = current.slice(splitAt);
+        }
+      }
+    }
+    if (current || paragraphs.length === 1) {
+      result.push(current);
+    }
+  }
+  return result;
+}
+
 export function drawAnnotationsOnContext(
   ctx: CanvasRenderingContext2D,
   annotations: AnnotationItem[],
   width: number,
   height: number,
+  options?: { skipText?: boolean },
 ): void {
   const baseScale = Math.max(width, height) / 1000;
   for (const item of annotations) {
@@ -80,13 +126,20 @@ export function drawAnnotationsOnContext(
       }
       ctx.stroke();
       ctx.restore();
-    } else if (item.kind === 'text' && item.text.trim()) {
+    } else if (item.kind === 'text' && !options?.skipText && item.text.trim()) {
       ctx.save();
       ctx.fillStyle = item.color;
       const fontPx = Math.max(12, Math.round(item.fontSize * baseScale));
+      const lineHeight = Math.round(fontPx * 1.25);
       ctx.font = `600 ${fontPx}px sans-serif`;
       ctx.textBaseline = 'top';
-      ctx.fillText(item.text, item.x * width, item.y * height);
+      const startX = item.x * width;
+      const startY = item.y * height;
+      const maxTextWidth = Math.max(32, width * 0.98 - startX);
+      const lines = wrapCanvasLines(ctx, item.text, maxTextWidth);
+      for (let li = 0; li < lines.length; li++) {
+        ctx.fillText(lines[li], startX, startY + li * lineHeight);
+      }
       ctx.restore();
     }
   }

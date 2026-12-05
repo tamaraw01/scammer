@@ -250,6 +250,16 @@ export class DocumentManager {
     }));
   }
 
+  updateAnnotation(
+    pageId: string,
+    annotationId: string,
+    updater: (item: AnnotationItem) => AnnotationItem,
+  ) {
+    this.updatePage(pageId, (page) => ({
+      annotations: page.annotations.map((a) => (a.id === annotationId ? updater(a) : a)),
+    }));
+  }
+
   undoAnnotation(pageId: string) {
     this.updatePage(pageId, (page) => ({
       annotations: page.annotations.slice(0, -1),

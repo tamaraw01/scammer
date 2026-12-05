@@ -47,6 +47,7 @@ import {
   type ImageExportScope,
   type PdfExportOptions,
   type ScanPage,
+  type TextAnnotation,
   type WatermarkOptions,
   type WorkspaceMode,
 } from './types';
@@ -179,8 +180,6 @@ const btnApplyAllFilters = byId<HTMLButtonElement>('btn-apply-all-filters');
 
 const sliderAnnotSize = byId<HTMLInputElement>('slider-annot-size');
 const valAnnotSize = byId<HTMLSpanElement>('val-annot-size');
-const annotTextControls = byId<HTMLDivElement>('annot-text-controls');
-const inputAnnotText = byId<HTMLInputElement>('input-annot-text');
 const btnAnnotCenter = byId<HTMLButtonElement>('btn-annot-center');
 const btnUndoAnnot = byId<HTMLButtonElement>('btn-undo-annot');
 const btnClearAnnot = byId<HTMLButtonElement>('btn-clear-annot');
@@ -242,6 +241,7 @@ function hideExportDone(): void {
 }
 
 function returnToHome(): void {
+  annotOverlay.clearSelection();
   setDrawerOpen(false);
   hideExportDone();
   manager.goHome();
@@ -446,6 +446,9 @@ docTitleInput.addEventListener('input', () => {
 btnDismissError.addEventListener('click', () => manager.setError(null));
 
 function switchMode(mode: WorkspaceMode): void {
+  if (mode !== 'annotate') {
+    annotOverlay.clearSelection();
+  }
   manager.setMode(mode);
 }
 tabCrop.addEventListener('click', () => switchMode('crop'));
@@ -587,7 +590,6 @@ const annotOverlay = createAnnotOverlay(annotLayer, {
       tool: currentAnnotTool,
       color: currentAnnotColor,
       size: Number(sliderAnnotSize.value),
-      text: inputAnnotText.value,
       active: snap.view === 'workspace' && snap.mode === 'annotate' && Boolean(snap.activePageId),
     };
   },
@@ -596,6 +598,38 @@ const annotOverlay = createAnnotOverlay(annotLayer, {
     if (!active) return;
     manager.addAnnotation(active.id, item);
     void refreshThumbnail(active.id);
+  },
+  onCreateText: (item) => {
+    const active = manager.getActivePage();
+    if (!active) return;
+    manager.addAnnotation(active.id, item);
+  },
+  onUpdateText: (id, patch) => {
+    const active = manager.getActivePage();
+    if (!active) return;
+    manager.updateAnnotation(active.id, id, (existing) =>
+      existing.kind === 'text' ? { ...existing, ...patch } : existing,
+    );
+  },
+  onDeleteText: (id) => {
+    const active = manager.getActivePage();
+    if (!active) return;
+    manager.removeAnnotation(active.id, id);
+    void refreshThumbnail(active.id);
+  },
+  onSelectText: (item) => {
+    if (!item) return;
+    currentAnnotColor = item.color;
+    const mappedSize = Math.max(6, Math.min(48, Math.round(item.fontSize / 1.4)));
+    sliderAnnotSize.value = String(mappedSize);
+    valAnnotSize.textContent = String(mappedSize);
+    for (const btn of swatchButtons) {
+      btn.setAttribute('aria-pressed', btn.dataset.annotColor === currentAnnotColor ? 'true' : 'false');
+    }
+  },
+  onTextCommitDone: () => {
+    const active = manager.getActivePage();
+    if (active) void refreshThumbnail(active.id);
   },
   createId: () => makeId('ann'),
 });
@@ -610,7 +644,6 @@ function syncAnnotControls(): void {
   for (const btn of swatchButtons) {
     btn.setAttribute('aria-pressed', btn.dataset.annotColor === currentAnnotColor ? 'true' : 'false');
   }
-  annotTextControls.hidden = currentAnnotTool !== 'text';
   annotOverlay.syncTool();
 }
 
@@ -629,58 +662,82 @@ swatchButtons.forEach((btn) => {
     if (!color) return;
     currentAnnotColor = color;
     syncAnnotControls();
+
+    const selectedTextId = annotOverlay.getSelectedTextId();
+    const active = manager.getActivePage();
+    if (selectedTextId && active) {
+      manager.updateAnnotation(active.id, selectedTextId, (item) =>
+        item.kind === 'text' ? { ...item, color } : item,
+      );
+      void refreshThumbnail(active.id);
+    }
   });
 });
 
 sliderAnnotSize.addEventListener('input', () => {
   valAnnotSize.textContent = sliderAnnotSize.value;
   annotOverlay.syncTool();
+
+  const selectedTextId = annotOverlay.getSelectedTextId();
+  const active = manager.getActivePage();
+  if (selectedTextId && active) {
+    const nextFontSize = Math.max(16, Number(sliderAnnotSize.value) * 1.4);
+    manager.updateAnnotation(active.id, selectedTextId, (item) =>
+      item.kind === 'text' ? { ...item, fontSize: nextFontSize } : item,
+    );
+  }
 });
 
-inputAnnotText.addEventListener('input', () => {
-  annotOverlay.syncTool();
+sliderAnnotSize.addEventListener('change', () => {
+  const selectedTextId = annotOverlay.getSelectedTextId();
+  const active = manager.getActivePage();
+  if (selectedTextId && active) {
+    void refreshThumbnail(active.id);
+  }
 });
 
 btnAnnotCenter.addEventListener('click', () => {
   const active = manager.getActivePage();
   if (!active) return;
   const size = Number(sliderAnnotSize.value);
-  let item: AnnotationItem;
-  if (currentAnnotTool === 'redact') {
-    item = {
-      id: makeId('ann'),
-      kind: 'redact',
-      x: 0.3,
-      y: 0.45,
-      width: 0.4,
-      height: 0.08,
-      color: currentAnnotColor,
-    };
-  } else if (currentAnnotTool === 'ink') {
-    item = {
-      id: makeId('ann'),
-      kind: 'ink',
-      points: [
-        { x: 0.35, y: 0.56 },
-        { x: 0.44, y: 0.48 },
-        { x: 0.52, y: 0.54 },
-        { x: 0.63, y: 0.46 },
-      ],
-      strokeWidth: Math.max(3, Math.round(size * 0.45)),
-      color: currentAnnotColor,
-    };
-  } else {
-    const text = inputAnnotText.value.trim() || 'CATATAN';
-    item = {
+  if (currentAnnotTool === 'text') {
+    const textItem: TextAnnotation = {
       id: makeId('ann'),
       kind: 'text',
       x: 0.32,
-      y: 0.46,
-      text,
+      y: 0.44,
+      text: '',
       fontSize: Math.max(16, size * 1.4),
       color: currentAnnotColor,
     };
+    manager.addAnnotation(active.id, textItem);
+    annotOverlay.focusTextById(textItem.id, true);
+    return;
   }
+
+  const item: AnnotationItem =
+    currentAnnotTool === 'redact'
+      ? {
+          id: makeId('ann'),
+          kind: 'redact',
+          x: 0.3,
+          y: 0.45,
+          width: 0.4,
+          height: 0.08,
+          color: currentAnnotColor,
+        }
+      : {
+          id: makeId('ann'),
+          kind: 'ink',
+          points: [
+            { x: 0.35, y: 0.56 },
+            { x: 0.44, y: 0.48 },
+            { x: 0.52, y: 0.54 },
+            { x: 0.63, y: 0.46 },
+          ],
+          strokeWidth: Math.max(3, Math.round(size * 0.45)),
+          color: currentAnnotColor,
+        };
   manager.addAnnotation(active.id, item);
   annotOverlay.flashCommit(item);
   void refreshThumbnail(active.id);
@@ -1034,14 +1091,36 @@ function renderAnnotationList(page: ScanPage): void {
   page.annotations.forEach((ann, idx) => {
     const li = document.createElement('li');
     li.className = 'annot-item';
+    const firstLine = ann.kind === 'text' ? ann.text.trim().split('\n')[0] : '';
     const label =
       ann.kind === 'redact'
         ? `Redaksi #${idx + 1}`
         : ann.kind === 'ink'
           ? `Tinta #${idx + 1}`
-          : `"${ann.text}"`;
-    const span = document.createElement('span');
-    span.textContent = label;
+          : firstLine
+            ? `"${firstLine}"`
+            : 'Teks baru';
+
+    if (ann.kind === 'text') {
+      const jumpBtn = document.createElement('button');
+      jumpBtn.type = 'button';
+      jumpBtn.className = 'annot-item-jump';
+      jumpBtn.textContent = label;
+      jumpBtn.setAttribute('aria-label', `Edit ${label}`);
+      jumpBtn.addEventListener('click', () => {
+        currentAnnotTool = 'text';
+        syncAnnotControls();
+        if (manager.getSnapshot().mode !== 'annotate') {
+          manager.setMode('annotate');
+        }
+        annotOverlay.focusTextById(ann.id, true);
+      });
+      li.appendChild(jumpBtn);
+    } else {
+      const span = document.createElement('span');
+      span.textContent = label;
+      li.appendChild(span);
+    }
 
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
@@ -1053,7 +1132,7 @@ function renderAnnotationList(page: ScanPage): void {
       void refreshThumbnail(page.id);
     });
 
-    li.append(span, delBtn);
+    li.appendChild(delBtn);
     annotList.appendChild(li);
   });
 }
@@ -1119,11 +1198,16 @@ async function renderActiveStage(snap: WorkspaceSnapshot): Promise<void> {
     stageCanvas.width = baseStageCanvas.width;
     stageCanvas.height = baseStageCanvas.height;
     const ctx = stageCanvas.getContext('2d');
+    const isAnnotate = snap.mode === 'annotate';
     if (ctx && baseStageCanvas.width > 0 && baseStageCanvas.height > 0) {
       ctx.drawImage(baseStageCanvas, 0, 0);
-      drawAnnotationsOnContext(ctx, active.annotations, stageCanvas.width, stageCanvas.height);
+      drawAnnotationsOnContext(ctx, active.annotations, stageCanvas.width, stageCanvas.height, {
+        skipText: isAnnotate,
+      });
     }
-    annotOverlay.setVisible(snap.mode === 'annotate');
+    const textItems = active.annotations.filter((a): a is TextAnnotation => a.kind === 'text');
+    annotOverlay.syncTextItems(isAnnotate ? textItems : []);
+    annotOverlay.setVisible(isAnnotate);
   }
 }
 

@@ -301,16 +301,74 @@ async function run() {
     await page.mouse.up();
     assert.equal(await page.locator('#annot-list li').count(), 2);
 
-    // 5c. Teks live hover & drag preview + commit stamp FX
+    // 5c. Teks inline multi-line editing on document, live color/size sync, drag move, re-edit, empty auto-discard & delete
+    assert.equal(await page.locator('#input-annot-text').count(), 0, 'Sidebar text input should not exist');
     await page.click('[data-annot-tool="text"]');
-    await page.fill('#input-annot-text', 'LUNAS');
-    await page.mouse.move(box.x + box.width * 0.36, box.y + box.height * 0.64);
+    await page.mouse.move(box.x + box.width * 0.34, box.y + box.height * 0.62);
     assert.equal(await page.getAttribute('#annot-layer', 'data-preview-active'), 'true');
-    assert.ok((await countLiveCanvasPixels()) > 20, 'Teks hover should render live floating text badge on #annot-live-canvas');
+    assert.ok((await countLiveCanvasPixels()) > 10, 'Teks hover should render animated insertion caret on #annot-live-canvas');
+
+    await page.mouse.click(box.x + box.width * 0.34, box.y + box.height * 0.62);
+    const activeTextarea = page.locator('.annot-text-input:not([hidden])');
+    await activeTextarea.waitFor({ state: 'visible' });
+    assert.equal(await activeTextarea.evaluate((el) => document.activeElement === el), true, 'New inline text box should receive immediate focus');
+
+    await page.keyboard.type('LUNAS');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('05 Des 2026');
+
+    await page.click('[data-annot-color="#B82218"]');
+    await page.locator('#slider-annot-size').fill('28');
+    await page.locator('#slider-annot-size').dispatchEvent('input');
+    const inlineStyle = await activeTextarea.evaluate((el) => ({
+      color: getComputedStyle(el).color,
+      fontSize: parseFloat(getComputedStyle(el).fontSize),
+    }));
+    assert.equal(inlineStyle.color, 'rgb(184, 34, 24)');
+    assert.ok(inlineStyle.fontSize >= 14);
+    await saveShot('shot-annot-inline-text.png');
+
+    const dragHandle = page.locator('.annot-text-handle').first();
+    const beforeBox = await page.locator('.annot-text-box').first().boundingBox();
+    const handleBox = await dragHandle.boundingBox();
+    assert.ok(beforeBox && handleBox);
+    await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
     await page.mouse.down();
-    await page.mouse.move(box.x + box.width * 0.42, box.y + box.height * 0.68, { steps: 3 });
-    assert.equal(await page.getAttribute('#annot-layer', 'data-drawing'), 'true');
+    await page.mouse.move(handleBox.x + handleBox.width / 2 + 45, handleBox.y + handleBox.height / 2 - 24, { steps: 4 });
     await page.mouse.up();
+    const afterBox = await page.locator('.annot-text-box').first().boundingBox();
+    assert.ok(afterBox && Math.abs(afterBox.x - beforeBox.x) > 15, 'Dragging text handle should reposition box');
+
+    await page.click('.annot-text-done');
+    assert.equal(await page.locator('.annot-text-input:visible').count(), 0);
+    assert.equal(await page.locator('#annot-list li').count(), 3);
+    assert.ok((await page.locator('.annot-text-display').first().textContent())?.includes('05 Des 2026'));
+
+    // Re-open by clicking text on canvas and edit via Escape
+    await page.locator('.annot-text-display').first().click();
+    await activeTextarea.waitFor({ state: 'visible' });
+    await page.keyboard.type(' OK');
+    await page.keyboard.press('Escape');
+    assert.ok((await page.locator('.annot-text-display').first().textContent())?.includes('05 Des 2026 OK'));
+
+    // Clicking blank area then Escape without typing auto-discards empty draft
+    await page.mouse.click(box.x + box.width * 0.18, box.y + box.height * 0.82);
+    await activeTextarea.waitFor({ state: 'visible' });
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.annot-text-box').count(), 1);
+    assert.equal(await page.locator('#annot-list li').count(), 3);
+
+    // Delete text directly via floating action bar
+    await page.locator('.annot-text-display').first().click();
+    await page.click('.annot-text-del');
+    assert.equal(await page.locator('.annot-text-box').count(), 0);
+    assert.equal(await page.locator('#annot-list li').count(), 2);
+
+    // Re-add one center text note for undo/clear + stamp FX verification
+    await page.click('#btn-annot-center');
+    await activeTextarea.waitFor({ state: 'visible' });
+    await page.keyboard.type('CATATAN');
+    await page.click('.annot-text-done');
     assert.equal(await page.locator('#annot-list li').count(), 3);
 
     // 5d. Center quick insert + commit stamp check + undo + clear
@@ -330,7 +388,7 @@ async function run() {
     assert.equal(await page.locator('#annot-list li').count(), 3);
     await page.click('#btn-clear-annot');
     assert.equal(await page.locator('#annot-list li').count(), 0);
-    evidence.push('Annotate panel: live animated canvas preview during redact drag, ink stroke, and text placement + deterministic .annot-commit-fx stamp animation verified for all 3 tools, plus undo & clear.');
+    evidence.push('Annotate panel: inline multi-line text typing directly on document, live color/size updates, drag handle reposition, re-edit, empty-draft auto-discard, on-canvas delete, plus live Redaksi/Tinta animations & stamp FX verified.');
 
     // 6. Rotate, page reorder/duplicate/delete
     await page.click('#btn-rotate-right');

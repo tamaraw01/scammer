@@ -920,6 +920,183 @@ input:disabled {
   }
 }
 
+.annot-text-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.annot-text-box {
+  position: absolute;
+  pointer-events: auto;
+  z-index: 4;
+  animation: annot-box-in 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.annot-layer:not([data-tool='text']) .annot-text-layer,
+.annot-layer:not([data-tool='text']) .annot-text-box {
+  pointer-events: none;
+}
+
+@keyframes annot-box-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.annot-text-bar {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  display: none;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: var(--bg-surface);
+  border: 1.5px solid var(--border-ink);
+  border-radius: var(--radius-sm);
+  box-shadow: 2px 2px 0 var(--border-ink);
+  z-index: 8;
+}
+
+.annot-text-box[data-flip-bar='true'] .annot-text-bar {
+  bottom: auto;
+  top: calc(100% + 6px);
+}
+
+.annot-text-box[data-selected='true'] .annot-text-bar,
+.annot-text-box[data-editing='true'] .annot-text-bar {
+  display: inline-flex;
+}
+
+.annot-text-handle,
+.annot-text-done,
+.annot-text-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.annot-text-handle {
+  cursor: grab;
+  touch-action: none;
+}
+
+.annot-text-handle:active {
+  cursor: grabbing;
+}
+
+.annot-text-handle:hover {
+  background: var(--bg-subtle);
+}
+
+.annot-text-done {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--border-ink);
+}
+
+.annot-text-del {
+  color: var(--danger);
+}
+
+.annot-text-del:hover {
+  background: var(--danger-bg);
+}
+
+.annot-mini-icon {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.annot-text-display {
+  display: block;
+  padding: 2px 4px;
+  margin: -2px 0 0 -4px;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  font-family: sans-serif;
+  font-weight: 600;
+  border: 1.5px dashed transparent;
+  border-radius: 3px;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.annot-layer[data-tool='text'] .annot-text-display:hover,
+.annot-text-box[data-selected='true'] .annot-text-display {
+  border-color: var(--accent);
+  background: rgba(250, 245, 235, 0.38);
+}
+
+.annot-text-box[data-dragging='true'] .annot-text-display {
+  cursor: grabbing;
+  background: rgba(250, 245, 235, 0.72);
+}
+
+.annot-text-input {
+  display: block;
+  margin: -4px 0 0 -6px;
+  padding: 3px 5px;
+  border: 2px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: rgba(250, 245, 235, 0.9);
+  box-shadow: 2px 2px 0 #181A19;
+  font-family: sans-serif;
+  font-weight: 600;
+  resize: none;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  outline: none;
+}
+
+.annot-text-input::placeholder {
+  color: #5E584E;
+  opacity: 1;
+}
+
+.annot-item-jump {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 600;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.annot-item-jump:hover {
+  background: var(--bg-subtle);
+}
+
 .inspector-pane {
   background: var(--bg-surface);
   border-left: 2px solid var(--border-ink);
@@ -1371,6 +1548,13 @@ input:disabled {
 
   .form-grid-2 {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .annot-text-handle,
+  .annot-text-done,
+  .annot-text-del {
+    min-width: 44px;
+    min-height: 44px;
   }
 }
 

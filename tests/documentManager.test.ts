@@ -102,4 +102,46 @@ describe('DocumentManager', () => {
     expect(dm.getSnapshot().activePageId).toBeNull();
     expect(dm.getSnapshot().documentTitle).toBe('Dokumen Pindai');
   });
+
+  it('updates inline text annotations without affecting siblings', () => {
+    const dm = new DocumentManager();
+    dm.addPages([makePage('p1')]);
+    dm.addAnnotation('p1', {
+      id: 't1',
+      kind: 'text',
+      x: 0.2,
+      y: 0.3,
+      text: 'Awal',
+      fontSize: 22,
+      color: '#181A19',
+    });
+    dm.addAnnotation('p1', {
+      id: 'r1',
+      kind: 'redact',
+      x: 0.1,
+      y: 0.1,
+      width: 0.2,
+      height: 0.1,
+      color: '#181A19',
+    });
+
+    dm.updateAnnotation('p1', 't1', (item) =>
+      item.kind === 'text'
+        ? { ...item, x: 0.45, y: 0.55, text: 'Baris 1\nBaris 2', color: '#B82218', fontSize: 32 }
+        : item,
+    );
+
+    const anns = dm.getActivePage()?.annotations ?? [];
+    expect(anns.length).toBe(2);
+    expect(anns[0]).toEqual({
+      id: 't1',
+      kind: 'text',
+      x: 0.45,
+      y: 0.55,
+      text: 'Baris 1\nBaris 2',
+      color: '#B82218',
+      fontSize: 32,
+    });
+    expect(anns[1].kind).toBe('redact');
+  });
 });
