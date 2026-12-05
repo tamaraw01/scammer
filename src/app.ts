@@ -1,4 +1,10 @@
-import { generatePageThumbnail, renderPageForPdfExport, renderProcessedPage, renderSourcePreview } from './canvasPipeline';
+import {
+  generateFilterPreviews,
+  generatePageThumbnail,
+  renderPageForPdfExport,
+  renderProcessedPage,
+  renderSourcePreview,
+} from './canvasPipeline';
 import { createCropOverlay } from './cropOverlay';
 import { DocumentManager, type WorkspaceSnapshot } from './documentManager';
 import { clamp01, createInsetQuad } from './geometry';
@@ -87,13 +93,14 @@ document.documentElement.dataset.theme = initialTheme;
 
 const manager = new DocumentManager({ theme: initialTheme });
 
+const docTitleField = byId<HTMLDivElement>('doc-title-field');
 const docTitleInput = byId<HTMLInputElement>('doc-title-input');
 const fileInput = byId<HTMLInputElement>('file-input');
 const btnImport = byId<HTMLButtonElement>('btn-import');
 const btnCamera = byId<HTMLButtonElement>('btn-camera');
 const btnExportPdf = byId<HTMLButtonElement>('btn-export-pdf');
 const btnTheme = byId<HTMLButtonElement>('btn-theme');
-const themeLabel = byId<HTMLSpanElement>('theme-label');
+const themeIcon = document.getElementById('theme-icon') as unknown as SVGSVGElement;
 const btnPagesDrawer = byId<HTMLButtonElement>('btn-pages-drawer');
 const btnCloseDrawer = byId<HTMLButtonElement>('btn-close-drawer');
 const drawerBackdrop = byId<HTMLDivElement>('drawer-backdrop');
@@ -110,6 +117,8 @@ const loadingMessage = byId<HTMLSpanElement>('loading-message');
 
 const emptyState = byId<HTMLElement>('empty-state');
 const dropzone = byId<HTMLDivElement>('dropzone');
+const engineStatus = byId<HTMLDivElement>('engine-status');
+const engineStatusText = byId<HTMLSpanElement>('engine-status-text');
 const btnEmptyUpload = byId<HTMLButtonElement>('btn-empty-upload');
 const btnEmptyCamera = byId<HTMLButtonElement>('btn-empty-camera');
 const btnEmptySample = byId<HTMLButtonElement>('btn-empty-sample');
@@ -131,7 +140,8 @@ const panelCrop = byId<HTMLDivElement>('panel-crop');
 const panelFilter = byId<HTMLDivElement>('panel-filter');
 const panelAnnotate = byId<HTMLDivElement>('panel-annotate');
 
-const cropStatusText = byId<HTMLParagraphElement>('crop-status-text');
+const cropStatus = byId<HTMLDivElement>('crop-status');
+const cropStatusText = byId<HTMLSpanElement>('crop-status-text');
 const btnAutoDetect = byId<HTMLButtonElement>('btn-auto-detect');
 const btnFullFrame = byId<HTMLButtonElement>('btn-full-frame');
 const btnSplitBook = byId<HTMLButtonElement>('btn-split-book');
@@ -182,21 +192,42 @@ const btnCancelPdf = byId<HTMLButtonElement>('btn-cancel-pdf');
 const btnPdfBack = byId<HTMLButtonElement>('btn-pdf-back');
 
 let currentAnnotTool: AnnotationTool = 'redact';
-let currentAnnotColor = '#181A1B';
+let currentAnnotColor = '#181A19';
 let cameraStream: MediaStream | null = null;
 let lastDialogTrigger: HTMLElement | null = null;
 let renderSeq = 0;
+let previewSeq = 0;
 let lastStageKey = '';
+let lastPreviewKey = '';
 let persistTimer: number | null = null;
 
 const filterButtons = new Map<FilterPreset, HTMLButtonElement>();
+const filterThumbs = new Map<FilterPreset, HTMLImageElement>();
 for (const meta of FILTER_META) {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'filter-btn';
   btn.dataset.filter = meta.id;
   btn.setAttribute('aria-pressed', 'false');
-  btn.innerHTML = `<span class="filter-btn-title">${meta.label}</span><span class="filter-btn-desc">${meta.description}</span>`;
+  btn.setAttribute('aria-label', meta.label);
+  btn.title = meta.description;
+
+  const box = document.createElement('span');
+  box.className = 'filter-thumb-box';
+  box.setAttribute('aria-hidden', 'true');
+  const thumb = document.createElement('img');
+  thumb.className = 'filter-thumb';
+  thumb.width = 76;
+  thumb.height = 58;
+  thumb.alt = '';
+  thumb.hidden = true;
+  box.appendChild(thumb);
+
+  const label = document.createElement('span');
+  label.className = 'filter-btn-title';
+  label.textContent = meta.label;
+
+  btn.append(box, label);
   btn.addEventListener('click', () => {
     const active = manager.getActivePage();
     if (!active) return;
@@ -204,7 +235,28 @@ for (const meta of FILTER_META) {
     void refreshThumbnail(active.id);
   });
   filterButtons.set(meta.id, btn);
+  filterThumbs.set(meta.id, thumb);
   filterGrid.appendChild(btn);
+}
+
+async function refreshFilterPreviews(page: ScanPage): Promise<void> {
+  const key = JSON.stringify({ id: page.id, rot: page.rotation, crn: page.corners });
+  if (key === lastPreviewKey) return;
+  lastPreviewKey = key;
+  const seq = ++previewSeq;
+  try {
+    const previews = await generateFilterPreviews(page);
+    if (seq !== previewSeq) return;
+    for (const [presetId, thumb] of filterThumbs.entries()) {
+      const url = previews.get(presetId);
+      if (url) {
+        thumb.src = url;
+        thumb.hidden = false;
+      }
+    }
+  } catch {
+    // Keep previous preview thumbnails if offscreen generation fails.
+  }
 }
 
 const cropOverlay = createCropOverlay(canvasViewport, (nextCorners) => {
@@ -510,6 +562,9 @@ toolButtons.forEach((btn) => {
 
 void initRustEngine().then((kind) => {
   document.documentElement.dataset.engine = kind;
+  engineStatus.dataset.ready = 'true';
+  engineStatusText.textContent =
+    kind === 'rust-native' ? 'Rust Native' : kind === 'rust-wasm' ? 'Rust WASM' : 'Lokal';
 });
 
 if (
@@ -538,6 +593,9 @@ swatchButtons.forEach((btn) => {
 
 void initRustEngine().then((kind) => {
   document.documentElement.dataset.engine = kind;
+  engineStatus.dataset.ready = 'true';
+  engineStatusText.textContent =
+    kind === 'rust-native' ? 'Rust Native' : kind === 'rust-wasm' ? 'Rust WASM' : 'Lokal';
 });
 
 if (
@@ -871,12 +929,11 @@ function renderPageList(snap: WorkspaceSnapshot): void {
     img.alt = `Pratinjau halaman ${index + 1}`;
     img.src = page.thumbnailDataUrl || page.sourceDataUrl;
 
-    const metaRow = document.createElement('div');
-    metaRow.className = 'page-meta-row';
-    const presetLabel = FILTER_META.find((m) => m.id === page.preset)?.label ?? 'Asli';
-    metaRow.innerHTML = `<span class="page-num">Hal. ${index + 1}</span><span class="page-preset-tag">${presetLabel}</span>`;
+    const metaPill = document.createElement('span');
+    metaPill.className = 'page-num-pill';
+    metaPill.textContent = String(index + 1).padStart(2, '0');
 
-    selectBtn.append(img, metaRow);
+    selectBtn.append(img, metaPill);
     selectBtn.addEventListener('click', () => {
       manager.selectPage(page.id);
       if (pageRail.dataset.open === 'true') setDrawerOpen(false);
@@ -888,30 +945,38 @@ function renderPageList(snap: WorkspaceSnapshot): void {
     const btnUp = document.createElement('button');
     btnUp.type = 'button';
     btnUp.className = 'btn btn-small btn-secondary';
-    btnUp.textContent = 'Naik';
+    btnUp.innerHTML =
+      '<svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M10 15V5M5.5 9.5 10 5l4.5 4.5"/></svg>';
     btnUp.disabled = index === 0;
+    btnUp.title = 'Naik';
     btnUp.setAttribute('aria-label', `Pindah halaman ${index + 1} naik`);
     btnUp.addEventListener('click', () => manager.movePage(page.id, -1));
 
     const btnDown = document.createElement('button');
     btnDown.type = 'button';
     btnDown.className = 'btn btn-small btn-secondary';
-    btnDown.textContent = 'Turun';
+    btnDown.innerHTML =
+      '<svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M10 5v10M5.5 10.5 10 15l4.5-4.5"/></svg>';
     btnDown.disabled = index === snap.pages.length - 1;
+    btnDown.title = 'Turun';
     btnDown.setAttribute('aria-label', `Pindah halaman ${index + 1} turun`);
     btnDown.addEventListener('click', () => manager.movePage(page.id, 1));
 
     const btnDup = document.createElement('button');
     btnDup.type = 'button';
     btnDup.className = 'btn btn-small btn-secondary';
-    btnDup.textContent = 'Duplikat';
+    btnDup.innerHTML =
+      '<svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><rect x="7" y="7" width="9" height="9"/><path d="M13 7V4H4v9h3"/></svg>';
+    btnDup.title = 'Duplikat';
     btnDup.setAttribute('aria-label', `Duplikat halaman ${index + 1}`);
     btnDup.addEventListener('click', () => manager.duplicatePage(page.id, () => makeId('page')));
 
     const btnDel = document.createElement('button');
     btnDel.type = 'button';
     btnDel.className = 'btn btn-small btn-danger-outline';
-    btnDel.textContent = 'Hapus';
+    btnDel.innerHTML =
+      '<svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M5.5 5.5 14.5 14.5M14.5 5.5 5.5 14.5"/></svg>';
+    btnDel.title = 'Hapus';
     btnDel.setAttribute('aria-label', `Hapus halaman ${index + 1}`);
     btnDel.addEventListener('click', () => manager.deletePage(page.id));
 
@@ -931,10 +996,10 @@ function renderAnnotationList(page: ScanPage): void {
     li.className = 'annot-item';
     const label =
       ann.kind === 'redact'
-        ? `Blok Redaksi #${idx + 1}`
+        ? `Redaksi #${idx + 1}`
         : ann.kind === 'ink'
-          ? `Goresan Tinta #${idx + 1}`
-          : `Teks: "${ann.text}"`;
+          ? `Tinta #${idx + 1}`
+          : `"${ann.text}"`;
     const span = document.createElement('span');
     span.textContent = label;
 
@@ -1000,11 +1065,15 @@ manager.subscribe((snap) => {
   const isDark = snap.theme === 'dark';
   btnTheme.setAttribute('aria-pressed', isDark ? 'true' : 'false');
   btnTheme.setAttribute('aria-label', isDark ? 'Aktifkan mode terang' : 'Aktifkan mode gelap');
-  themeLabel.textContent = isDark ? 'Terang' : 'Gelap';
+  themeIcon.innerHTML = isDark
+    ? '<circle cx="10" cy="10" r="3.2"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"/>'
+    : '<path d="M14.8 12.6A5.8 5.8 0 0 1 7.4 5.2a6 6 0 1 0 7.4 7.4z"/>';
 
-  btnExportPdf.disabled = snap.pages.length === 0;
-  btnPagesDrawer.textContent = `Halaman (${snap.pages.length})`;
-  btnPagesDrawer.hidden = snap.pages.length === 0;
+  const hasPages = snap.pages.length > 0;
+  docTitleField.hidden = !hasPages;
+  btnExportPdf.disabled = !hasPages;
+  btnPagesDrawer.textContent = `Hal. (${snap.pages.length})`;
+  btnPagesDrawer.hidden = !hasPages;
   pageCountBadge.textContent = String(snap.pages.length);
 
   if (snap.errorMessage) {
@@ -1021,7 +1090,6 @@ manager.subscribe((snap) => {
     loadingBanner.hidden = true;
   }
 
-  const hasPages = snap.pages.length > 0;
   emptyState.hidden = hasPages;
   workspaceShell.hidden = !hasPages;
 
@@ -1044,13 +1112,17 @@ manager.subscribe((snap) => {
 
     const active = snap.pages.find((p) => p.id === snap.activePageId);
     if (active) {
+      cropStatus.dataset.detected = active.detectionConfidence === 'detected' ? 'true' : 'false';
       cropStatusText.textContent =
         active.detectionConfidence === 'detected'
-          ? `Tepi dokumen terdeteksi otomatis (${active.sourceWidth} x ${active.sourceHeight} px)`
-          : `Batas manual (${active.sourceWidth} x ${active.sourceHeight} px)`;
+          ? `Tepi otomatis (${active.sourceWidth}x${active.sourceHeight})`
+          : `Manual (${active.sourceWidth}x${active.sourceHeight})`;
 
       for (const [presetId, btn] of filterButtons.entries()) {
         btn.setAttribute('aria-pressed', active.preset === presetId ? 'true' : 'false');
+      }
+      if (snap.mode === 'filter') {
+        void refreshFilterPreviews(active);
       }
       sliderBrightness.value = String(active.adjustments.brightness);
       valBrightness.textContent = String(active.adjustments.brightness);
@@ -1078,6 +1150,9 @@ syncAnnotControls();
 
 void initRustEngine().then((kind) => {
   document.documentElement.dataset.engine = kind;
+  engineStatus.dataset.ready = 'true';
+  engineStatusText.textContent =
+    kind === 'rust-native' ? 'Rust Native' : kind === 'rust-wasm' ? 'Rust WASM' : 'Lokal';
 });
 
 if (

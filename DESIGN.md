@@ -3,49 +3,64 @@
 ## Product & Audience
 - **Name:** Scammer
 - **Purpose:** Local-first browser and Android document scanner with perspective correction, 9 image enhancement filters, annotations, and multi-page PDF export.
-- **Audience:** Desktop and mobile users who want fast, private document scanning in the browser without cloud uploads, accounts, paywalls, or forced brand watermarks.
-- **Language:** Indonesian (`id`), natural technical wording, zero em dashes, zero marketing buzzwords.
+- **Audience:** Desktop and mobile users scanning documents locally without cloud uploads, accounts, paywalls, or cluttered prose.
+- **Language:** Indonesian (`id`), minimal UI copy, icon-led workspace controls, zero em dashes, zero marketing buzzwords.
 
 ## Design Read & Dials
-> Reading this as: local-first document scanner workspace for desktop and mobile users, in a Warm Paper Studio archival drafting style, dial ENERGY 2 / RHYTHM 2 / MOTION 1.
+> Reading this as: editorial document scanner workspace for desktop and mobile users, in a Swiss Risograph Print Studio style matching the Scammer logo, dial ENERGY 3 / RHYTHM 2 / MOTION 1.
 
-- **Dial:** `ENERGY 2 / RHYTHM 2 / MOTION 1`
-- **Identity Motif:** Archival drafting corner registration marks (`[ ]`) on the dropzone frame, active page thumbnail indicator, and interactive 4-point perspective handles.
-- **Logo:** Existing `assets/icon.svg` (copied to `public/icon.svg`) paired with `"Scammer"` wordmark.
+- **Dial:** `ENERGY 3 / RHYTHM 2 / MOTION 1`
+- **Identity Motifs:**
+  1. Vermilion halftone dot mat (`#EE3C30` + crisp Cream `#FAF5EB` dots) framing the poster dropzone artwork, echoed cleanly from `assets/logo.png`.
+  2. Real-state overprint green dot (`#10CE12` bordered in `#181A19` ink) used exclusively on genuine status indicators (`#engine-status` and `#crop-status`).
+  3. Hard `2px` charcoal-ink structural rules and crisp solid-offset stamp shadows (`3px 3px 0` on primary CTAs, `6px 6px 0` on poster frame, modals, drawer, and magnifier loupe).
+- **Logo:** `assets/logo.png` / `public/logo.png` (from `Scammper-logo.jpg`) paired with bold `"Scammer"` wordmark.
 
 ## Palette Tokens (WCAG AA Verified via `contrast-check.py`)
 
-### Light Mode (Default: Warm Paper Studio)
-- `--bg-canvas`: `#F6F4EF` (warm archival paper surface; reduces harsh glare while framing scanned white documents)
-- `--bg-surface`: `#FFFFFF` (active sheet, top bar, inspector panel)
-- `--bg-subtle`: `#ECE8DF` (secondary drafting rail, comparison well)
-- `--text-primary`: `#181A1B` (`15.89:1` on `#F6F4EF`, `17.46:1` on `#FFFFFF`, `14.28:1` on `#ECE8DF`)
-- `--text-secondary`: `#4B5257` (`7.23:1` on `#F6F4EF`, `7.94:1` on `#FFFFFF`, `6.50:1` on `#ECE8DF`)
-- `--border-control`: `#737A80` (`>=3.96:1` non-text boundary contrast on paper and white surfaces)
-- `--border-subtle`: `#D6D1C7`
-- `--accent`: `#0D6A62` (focused archival teal; `5.87:1` on `#F6F4EF`, `5.28:1` on `#ECE8DF`, `#FFFFFF` on `#0D6A62` = `6.45:1`)
-- `--accent-hover`: `#09524C`
+### Light Mode (Default: Swiss Risograph Cream)
+- `--bg-canvas`: `#F2E7D5` (warm print stock from logo background)
+- `--bg-surface`: `#FAF5EB` (crisp cream sheet for header, panels, and active cards)
+- `--bg-subtle`: `#E6D9C2` (halftone paper rail & comparison tray)
+- `--bg-stage-well`: `#DDD0B8` (recessed drafting stage well framing scanned white pages)
+- `--text-primary`: `#181A19` (`14.30:1` on `#F2E7D5`, `16.10:1` on `#FAF5EB`)
+- `--text-secondary`: `#47443E` (`7.93:1` on `#F2E7D5`, `8.93:1` on `#FAF5EB`, `6.96:1` on `#E6D9C2`)
+- `--border-ink`: `#181A19` (`14.30:1` non-text boundary contrast)
+- `--border-control`: `#5E584E` (`5.76:1` on `#F2E7D5`, `6.48:1` on `#FAF5EB`)
+- `--border-subtle`: `#CBBDA6`
+- `--accent`: `#B82218` (print-safe vermilion ink for accessible text & primary CTAs: `#FFFFFF` on `#B82218` = `6.40:1`, `#B82218` on `#FAF5EB` = `5.89:1`, `#B82218` on `#F2E7D5` = `5.23:1`, `#B82218` on `#E6D9C2` = `4.59:1`)
+- `--accent-hover`: `#961A12`
 - `--accent-fg`: `#FFFFFF`
-- `--danger`: `#B91C1C` (`6.47:1` on `#FFFFFF`, `5.91:1` on `#FEF2F2`)
-- `--danger-bg`: `#FEF2F2`
+- `--brand-red`: `#EE3C30` (exact logo vermilion for graphic poster frames, halftone backdrop, and active crop polygon strokes `>= 3.22:1` non-text contrast)
+- `--signal-green`: `#10CE12` (exact logo overprint dot for real live state dots only)
+- `--signal-green-text`: `#0D5E0A` (`7.37:1` on `#FAF5EB`, `6.55:1` on `#F2E7D5`)
+- `--danger`: `#B31E14` (`5.86:1` on `#FDEBE8`)
+- `--danger-bg`: `#FDEBE8`
 
-### Dark Mode (Preserves Document Contrast)
-- `--bg-canvas`: `#121415`
-- `--bg-surface`: `#1B1F21`
-- `--bg-subtle`: `#242A2D`
-- `--text-primary`: `#F3F4F6` (`16.79:1` on `#121415`, `15.09:1` on `#1B1F21`, `13.21:1` on `#242A2D`)
-- `--text-secondary`: `#B8C0C6` (`10.02:1` on `#121415`, `9.01:1` on `#1B1F21`, `7.89:1` on `#242A2D`)
-- `--border-control`: `#7E8890` (`4.60:1` on `#1B1F21`, `5.11:1` on `#121415`)
-- `--border-subtle`: `#31383D`
-- `--accent`: `#2DD4BF` (`9.93:1` on `#121415`, `8.92:1` on `#1B1F21`, `7.81:1` on `#242A2D`; `#072B28` on `#2DD4BF` = `8.14:1`)
-- `--accent-hover`: `#5EEAD4` (`#072B28` on `#5EEAD4` = `10.25:1`)
-- `--accent-fg`: `#072B28`
-- `--danger`: `#FCA5A5` (`8.75:1` on `#1B1F21`, `9.11:1` on `#2B1416`)
-- `--danger-bg`: `#2B1416`
-- `--danger-btn`: `#B91C1C` (`#FFFFFF` on `#B91C1C` = `6.47:1`)
+### Dark Mode (Carbon Press)
+- `--bg-canvas`: `#141514`
+- `--bg-surface`: `#1D1F1D`
+- `--bg-subtle`: `#262926`
+- `--bg-stage-well`: `#0D0E0D`
+- `--text-primary`: `#F4ECE0` (`15.62:1` on `#141514`, `14.16:1` on `#1D1F1D`)
+- `--text-secondary`: `#BEB5A5` (`9.02:1` on `#141514`, `8.17:1` on `#1D1F1D`, `7.24:1` on `#262926`)
+- `--border-ink`: `#E8DEC9`
+- `--border-control`: `#827B6F` (`3.96:1` non-text on `#1D1F1D`)
+- `--border-subtle`: `#343734`
+- `--accent`: `#FF5A4E` (`#141514` on `#FF5A4E` = `5.95:1`, `#FF5A4E` on `#1D1F1D` = `5.39:1`)
+- `--accent-hover`: `#FF7A70`
+- `--accent-fg`: `#141514`
+- `--brand-red`: `#EE3C30`
+- `--signal-green`: `#2EE630` (`9.86:1` on `#1D1F1D`)
+- `--signal-green-text`: `#2EE630`
+- `--danger`: `#FF8A80` (`7.41:1` on `#2E1614`)
+- `--danger-bg`: `#2E1614`
 
-## Typography & Layout Reasons (R-31)
-- **Typography:** System sans stack (`'Plus Jakarta Sans', 'Ubuntu', 'Segoe UI', system-ui, sans-serif`) with `font-variant-numeric: tabular-nums` for page indices, dimensions, and slider values; zero blocking external font requests for instant offline launch.
-- **Layout:** Asymmetric 3-pane studio on desktop (`184px` page rail, flexible stage canvas, `320px` contextual tool inspector) so the active document canvas stays the single focal point, collapsing to a horizontal filmstrip on tablet (`680px–1023px`) and a stacked canvas + slide-over drawer on mobile (`<680px`).
-- **Radius & Shadow:** Sharp drafting radii (`4px` badges/tags, `8px` buttons/controls, `12px` frames/dialogs) and flat surfaces; shadow is reserved strictly for modals and the crop magnifier loupe.
-- **Motion:** Functional hover/focus transitions (`140ms ease`) only, disabled under `prefers-reduced-motion: reduce`.
+## Decision Reasons (R-31)
+- **Color Palette (R-01, R-29):** Warm print cream (`#F2E7D5`), charcoal ink (`#181A19`), vermilion (`#B82218` / `#EE3C30`), and overprint green (`#10CE12`) directly inherit the Scammer logo palette with strict AA text contrast.
+- **Halftone Backdrop (R-07):** A radial dot pattern appears strictly behind the empty-state poster artwork to echo the world halftone map inside the logo, never across content or editing surfaces.
+- **Icons (R-04):** Sharp `stroke-linecap="square"` stroke SVGs provide instant tool recognition across rotate, compare, PNG, camera, and mode tabs so panels avoid wordy paragraphs.
+- **Typography (R-06):** Bold system sans headings with `-0.025em` tracking and `tabular-nums` render instantly offline while keeping page numbers and slider values aligned.
+- **Offset Shadows (R-12):** Solid `2px` ink borders with hard offset print shadows appear solely on stamped primary CTAs and elevated overlays (poster box, dialogs, mobile drawer, crop loupe).
+- **3-State Layout (R-03):** Desktop uses a 3-pane studio (`164px` page rail, stage canvas, `288px` inspector); tablet (`680px-1023px`) switches pages to a top filmstrip; mobile (`< 680px`) stacks the canvas above controls with a bottom fixed mode bar and reserved bottom padding so no control overlaps.
+- **Motion (R-19):** Crisp press offset (`120ms ease`) reacts strictly to hover/active input and stops completely under `prefers-reduced-motion: reduce`.

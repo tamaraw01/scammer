@@ -1,6 +1,13 @@
 import { dataUrlToUint8Array, type RenderedPdfPage } from './pdfExporter';
 import { processPageAccelerated } from './rustEngine';
-import { DEFAULT_ADJUSTMENTS, type AnnotationItem, type PdfExportOptions, type ScanPage } from './types';
+import {
+  DEFAULT_ADJUSTMENTS,
+  FILTER_META,
+  type AnnotationItem,
+  type FilterPreset,
+  type PdfExportOptions,
+  type ScanPage,
+} from './types';
 
 interface DecodedSourceCacheEntry {
   width: number;
@@ -174,8 +181,34 @@ export async function renderProcessedPage(
 
 export async function generatePageThumbnail(page: ScanPage, maxDim = 220): Promise<string> {
   const canvas = document.createElement('canvas');
-  await renderProcessedPage(page, canvas, { maxDim });
-  return canvas.toDataURL('image/jpeg', 0.8);
+  try {
+    await renderProcessedPage(page, canvas, { maxDim });
+    return canvas.toDataURL('image/jpeg', 0.8);
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
+export async function generateFilterPreviews(page: ScanPage, maxDim = 96): Promise<Map<FilterPreset, string>> {
+  const results = new Map<FilterPreset, string>();
+  const canvas = document.createElement('canvas');
+  try {
+    for (const meta of FILTER_META) {
+      const samplePage: ScanPage = {
+        ...page,
+        preset: meta.id,
+        adjustments: { ...DEFAULT_ADJUSTMENTS },
+        annotations: [],
+      };
+      await renderProcessedPage(samplePage, canvas, { maxDim });
+      results.set(meta.id, canvas.toDataURL('image/jpeg', 0.72));
+    }
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+  return results;
 }
 
 export async function renderPageForPdfExport(

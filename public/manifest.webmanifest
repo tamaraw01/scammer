@@ -1,13 +1,13 @@
 {
   "name": "Scammer",
   "short_name": "Scammer",
-  "description": "Pemindai dokumen lokal dengan pemotongan perspektif, 9 filter peningkatan, dan ekspor PDF multi-halaman.",
+  "description": "Pemindai dokumen lokal berkecepatan tinggi dengan Rust dan WebAssembly.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "theme_color": "#0D6A62",
-  "background_color": "#F6F4EF",
+  "theme_color": "#B82218",
+  "background_color": "#F2E7D5",
   "icons": [
     {
       "src": "./icons/icon-192.png",

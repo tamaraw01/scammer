@@ -66,7 +66,7 @@ export function createCropOverlay(
     const cx = pt.x * sw;
     const cy = pt.y * sh;
 
-    ctx.fillStyle = '#181A1B';
+    ctx.fillStyle = '#181A19';
     ctx.fillRect(0, 0, loupe.width, loupe.height);
     ctx.drawImage(
       activeSourceCanvas,
@@ -80,7 +80,7 @@ export function createCropOverlay(
       loupe.height,
     );
 
-    ctx.strokeStyle = '#0D6A62';
+    ctx.strokeStyle = '#EE3C30';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(loupe.width / 2 - 14, loupe.height / 2);

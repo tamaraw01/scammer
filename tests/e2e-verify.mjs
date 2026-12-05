@@ -67,6 +67,13 @@ async function run() {
     });
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
+    const SHOTS_DIR = process.env.E2E_SHOTS_DIR || '';
+    const saveShot = async (filename) => {
+      if (!SHOTS_DIR) return;
+      await fs.mkdir(SHOTS_DIR, { recursive: true });
+      await page.screenshot({ path: path.join(SHOTS_DIR, filename), fullPage: false });
+    };
+
     await page.goto(PREVIEW_URL, { waitUntil: 'networkidle' });
     await page.waitForFunction(() => document.documentElement.dataset.engine === 'rust-wasm');
 
@@ -75,20 +82,31 @@ async function run() {
       const manifest = mRes.ok ? await mRes.json() : null;
       const iRes = await fetch('./icons/icon-192.png');
       const iconBytes = iRes.ok ? Array.from(new Uint8Array(await iRes.arrayBuffer()).slice(0, 4)) : [];
+      const lRes = await fetch('./logo.png');
+      const logoBytes = lRes.ok ? Array.from(new Uint8Array(await lRes.arrayBuffer()).slice(0, 4)) : [];
       return {
         engine: document.documentElement.dataset.engine,
+        engineText: document.getElementById('engine-status-text')?.textContent?.trim() || '',
         manifestOk: mRes.ok,
         manifestName: manifest?.name || null,
+        manifestTheme: manifest?.theme_color || null,
         iconOk: iRes.ok,
         iconSig: iconBytes,
+        logoOk: lRes.ok,
+        logoSig: logoBytes,
       };
     });
     assert.equal(pwaCheck.engine, 'rust-wasm');
+    assert.equal(pwaCheck.engineText, 'Rust WASM');
     assert.equal(pwaCheck.manifestOk, true);
     assert.equal(pwaCheck.manifestName, 'Scammer');
+    assert.equal(pwaCheck.manifestTheme, '#B82218');
     assert.equal(pwaCheck.iconOk, true);
     assert.deepEqual(pwaCheck.iconSig, [0x89, 0x50, 0x4e, 0x47]);
-    evidence.push('Rust/WASM & PWA check: engine=rust-wasm, manifest.webmanifest & icon-192.png HTTP 200 OK.');
+    assert.equal(pwaCheck.logoOk, true);
+    assert.deepEqual(pwaCheck.logoSig, [0x89, 0x50, 0x4e, 0x47]);
+    evidence.push('Rust/WASM, logo & PWA check: engine=rust-wasm, logo.png, icon-192.png & manifest theme #B82218 HTTP 200 OK.');
+    await saveShot('shot-empty-desktop.png');
 
     // 1. Document semantics & copy check
     const docAudit = await page.evaluate(() => {
@@ -152,14 +170,14 @@ async function run() {
     assert.equal(await page.isVisible('#panel-annotate'), false);
     assert.equal(await page.locator('#page-list li').count(), 1);
     const statusInitial = await page.textContent('#crop-status-text');
-    assert.ok(statusInitial?.includes('Tepi dokumen terdeteksi otomatis'));
+    assert.ok(statusInitial?.includes('Tepi otomatis'));
     evidence.push(`Empty state -> #btn-empty-sample loads sample and auto-detects edges (${statusInitial?.trim()}).`);
 
     // 3. Crop controls, keyboard arrow nudge, book spread split
     await page.click('#btn-full-frame');
-    assert.ok((await page.textContent('#crop-status-text'))?.includes('Batas manual'));
+    assert.ok((await page.textContent('#crop-status-text'))?.includes('Manual'));
     await page.click('#btn-auto-detect');
-    assert.ok((await page.textContent('#crop-status-text'))?.includes('Tepi dokumen terdeteksi otomatis'));
+    assert.ok((await page.textContent('#crop-status-text'))?.includes('Tepi otomatis'));
 
     const tlHandle = page.locator('[data-corner-index="0"]');
     const beforeVal = await tlHandle.getAttribute('aria-valuetext');
@@ -176,12 +194,18 @@ async function run() {
     assert.equal(await page.isVisible('#panel-filter'), true);
     evidence.push('Crop controls: full-frame, auto-detect, Shift+ArrowRight corner nudge, book split (2 pages), apply to Filter.');
 
-    // 4. All 9 filters, sliders, compare, reset, apply all
+    // 4. All 9 filters + live preview thumbs, sliders, compare, reset, apply all
+    await page.waitForFunction(() => {
+      const thumbs = Array.from(document.querySelectorAll('.filter-thumb'));
+      return thumbs.length === 9 && thumbs.every((img) => !img.hidden && img.getAttribute('src')?.startsWith('data:image/jpeg'));
+    });
     const presetIds = ['original', 'smart_hd', 'enhance', 'brighten', 'deshadow', 'grayscale', 'bw', 'ink_save', 'sharpen'];
     for (const pid of presetIds) {
       await page.click(`[data-filter="${pid}"]`);
       assert.equal(await page.getAttribute(`[data-filter="${pid}"]`, 'aria-pressed'), 'true');
     }
+    await page.click('[data-filter="smart_hd"]');
+    await saveShot('shot-workspace-filter.png');
     await page.locator('#slider-brightness').fill('15');
     await page.locator('#slider-brightness').dispatchEvent('input');
     assert.equal(await page.textContent('#val-brightness'), '15');
@@ -283,6 +307,7 @@ async function run() {
     evidence.push('Error state: unsupported file upload shows role=alert banner and dismisses cleanly.');
 
     // 10. Theme toggle (Light <-> Dark)
+    await page.click('#tab-filter');
     await page.click('#btn-theme');
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
     assert.equal(await page.getAttribute('#btn-theme', 'aria-pressed'), 'true');
@@ -290,8 +315,9 @@ async function run() {
       bg: getComputedStyle(document.body).backgroundColor,
       fg: getComputedStyle(document.body).color,
     }));
-    assert.equal(darkColors.bg, 'rgb(18, 20, 21)');
-    assert.equal(darkColors.fg, 'rgb(243, 244, 246)');
+    assert.equal(darkColors.bg, 'rgb(20, 21, 20)');
+    assert.equal(darkColors.fg, 'rgb(244, 236, 224)');
+    await saveShot('shot-workspace-dark.png');
     await page.click('#btn-theme');
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'light');
     evidence.push('Theme toggle: Light <-> Dark verified with expected computed surface/text tokens.');
@@ -330,7 +356,17 @@ async function run() {
     assert.equal(await page.getAttribute('#page-rail', 'data-open'), 'true');
     await page.keyboard.press('Escape');
     assert.equal(await page.getAttribute('#page-rail', 'data-open'), 'false');
-    evidence.push('Responsive & mobile drawer: zero overflow at 1280/820/375px, all visible buttons >=44px, mobile drawer opens & closes via Escape.');
+
+    await page.locator('#btn-reset-filter').scrollIntoViewIfNeeded();
+    const bottomCheck = await page.evaluate(() => {
+      const resetRect = document.getElementById('btn-reset-filter').getBoundingClientRect();
+      const barRect = document.querySelector('.mode-tabs').getBoundingClientRect();
+      return { resetBottom: resetRect.bottom, barTop: barRect.top };
+    });
+    assert.ok(bottomCheck.resetBottom <= bottomCheck.barTop + 1, 'Fixed mobile bottom bar must not cover inspector actions');
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await saveShot('shot-mobile-375.png');
+    evidence.push('Responsive & mobile drawer: zero overflow at 1280/820/375px, all visible buttons >=44px, fixed bottom bar clears inspector content, mobile drawer opens & closes via Escape.');
 
     assert.deepEqual(consoleErrors, [], `Console errors observed: ${consoleErrors.join('; ')}`);
     assert.deepEqual(pageErrors, [], `Page errors observed: ${pageErrors.join('; ')}`);
