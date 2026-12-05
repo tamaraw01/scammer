@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://tamaraw01.github.io/scammer/sitemap.xml
