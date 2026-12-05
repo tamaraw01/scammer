@@ -967,6 +967,7 @@ input:disabled {
 .modal-dialog {
   width: min(94vw, 480px);
   max-height: 90dvh;
+  overflow-y: auto;
   padding: 0;
   border: 2px solid var(--border-ink);
   border-radius: var(--radius-lg);
@@ -1019,6 +1020,22 @@ input:disabled {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+
+.format-selector {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.format-btn {
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 4px;
+}
+
+.format-btn[aria-pressed='true'] {
+  box-shadow: 2px 2px 0 var(--border-ink);
 }
 
 .checkbox-row {

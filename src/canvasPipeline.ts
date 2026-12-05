@@ -1,3 +1,4 @@
+import { getFormatMime } from './exportFormats';
 import { dataUrlToUint8Array, type RenderedPdfPage } from './pdfExporter';
 import { processPageAccelerated } from './rustEngine';
 import {
@@ -5,8 +6,10 @@ import {
   FILTER_META,
   type AnnotationItem,
   type FilterPreset,
+  type ImageExportFormat,
   type PdfExportOptions,
   type ScanPage,
+  type WatermarkOptions,
 } from './types';
 
 interface DecodedSourceCacheEntry {
@@ -139,7 +142,7 @@ export async function renderSourcePreview(page: ScanPage, canvas: HTMLCanvasElem
 export async function renderProcessedPage(
   page: ScanPage,
   canvas: HTMLCanvasElement,
-  options?: { maxDim?: number; compareOriginal?: boolean; watermark?: Pick<PdfExportOptions, 'watermarkEnabled' | 'watermarkText' | 'watermarkOpacity' | 'watermarkTiled'> },
+  options?: { maxDim?: number; compareOriginal?: boolean; watermark?: WatermarkOptions },
 ): Promise<{ width: number; height: number }> {
   const decoded = await getDecodedSource(page);
   const maxDim = options?.maxDim ?? 1400;
@@ -211,19 +214,149 @@ export async function generateFilterPreviews(page: ScanPage, maxDim = 96): Promi
   return results;
 }
 
+async function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality?: number): Promise<Blob> {
+  const blob = await new Promise<Blob | null>((resolve) => {
+    canvas.toBlob(resolve, mime, quality);
+  });
+  if (blob && blob.size > 0) return blob;
+  const dataUrl = canvas.toDataURL(mime, quality);
+  const bytes = dataUrlToUint8Array(dataUrl);
+  return new Blob([new Uint8Array(bytes)], { type: mime });
+}
+
 export async function renderPageForPdfExport(
   page: ScanPage,
   pdfOptions: PdfExportOptions,
 ): Promise<RenderedPdfPage> {
   const canvas = document.createElement('canvas');
-  const dims = await renderProcessedPage(page, canvas, {
-    maxDim: 1800,
-    watermark: pdfOptions,
-  });
-  const dataUrl = canvas.toDataURL('image/jpeg', pdfOptions.jpegQuality);
-  return {
-    jpegBytes: dataUrlToUint8Array(dataUrl),
-    pixelWidth: dims.width,
-    pixelHeight: dims.height,
-  };
+  try {
+    const dims = await renderProcessedPage(page, canvas, {
+      maxDim: 1800,
+      watermark: pdfOptions,
+    });
+    const dataUrl = canvas.toDataURL('image/jpeg', pdfOptions.jpegQuality);
+    return {
+      jpegBytes: dataUrlToUint8Array(dataUrl),
+      pixelWidth: dims.width,
+      pixelHeight: dims.height,
+    };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
+export async function renderPageToImageBlob(
+  page: ScanPage,
+  format: ImageExportFormat,
+  options: {
+    maxDim?: number;
+    quality: number;
+    watermark?: WatermarkOptions;
+  },
+): Promise<{ blob: Blob; bytes: Uint8Array; width: number; height: number }> {
+  const canvas = document.createElement('canvas');
+  try {
+    const dims = await renderProcessedPage(page, canvas, {
+      maxDim: options.maxDim ?? 1800,
+      watermark: options.watermark,
+    });
+    const mime = getFormatMime(format);
+    const qualityArg = format === 'png' ? undefined : options.quality;
+    const blob = await canvasToBlob(canvas, mime, qualityArg);
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    return {
+      blob,
+      bytes,
+      width: dims.width,
+      height: dims.height,
+    };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
+export async function renderPagesToLongImageBlob(
+  pages: ReadonlyArray<ScanPage>,
+  format: ImageExportFormat,
+  options: {
+    quality: number;
+    gapPx?: number;
+    watermark?: WatermarkOptions;
+  },
+): Promise<Blob> {
+  if (pages.length === 0) {
+    throw new Error('Tidak ada halaman untuk digabung.');
+  }
+
+  const perPageMaxDim = pages.length > 6 ? 1200 : 1600;
+  const gapPx = options.gapPx ?? 16;
+  const rendered: Array<{ canvas: HTMLCanvasElement; width: number; height: number }> = [];
+
+  try {
+    for (const page of pages) {
+      const c = document.createElement('canvas');
+      rendered.push({ canvas: c, width: 0, height: 0 });
+      const dims = await renderProcessedPage(page, c, {
+        maxDim: perPageMaxDim,
+        watermark: options.watermark,
+      });
+      rendered[rendered.length - 1].width = dims.width;
+      rendered[rendered.length - 1].height = dims.height;
+    }
+
+    const baseWidth = Math.min(1600, Math.max(...rendered.map((item) => item.width)));
+    const scaledHeights = rendered.map((item) =>
+      Math.max(1, Math.round(item.height * (baseWidth / Math.max(1, item.width)))),
+    );
+    const rawTotalHeight =
+      scaledHeights.reduce((acc, h) => acc + h, 0) + gapPx * Math.max(0, rendered.length - 1);
+
+    const MAX_LONG_HEIGHT = 12000;
+    const scaleDown = rawTotalHeight > MAX_LONG_HEIGHT ? MAX_LONG_HEIGHT / rawTotalHeight : 1;
+    const outWidth = Math.max(1, Math.round(baseWidth * scaleDown));
+    const finalGap = Math.max(2, Math.round(gapPx * scaleDown));
+    const finalHeights = scaledHeights.map((h) => Math.max(1, Math.round(h * scaleDown)));
+    const outHeight =
+      finalHeights.reduce((acc, h) => acc + h, 0) + finalGap * Math.max(0, rendered.length - 1);
+
+    const sheet = document.createElement('canvas');
+    sheet.width = outWidth;
+    sheet.height = outHeight;
+    try {
+      const ctx = sheet.getContext('2d');
+      if (!ctx) throw new Error('Kanvas 2D tidak tersedia.');
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, outWidth, outHeight);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+
+      let y = 0;
+      for (let i = 0; i < rendered.length; i++) {
+        const item = rendered[i];
+        const drawH = finalHeights[i];
+        ctx.drawImage(item.canvas, 0, y, outWidth, drawH);
+        y += drawH;
+        if (i < rendered.length - 1) {
+          ctx.fillStyle = '#E6D9C2';
+          ctx.fillRect(0, y, outWidth, finalGap);
+          y += finalGap;
+        }
+      }
+
+      const mime = getFormatMime(format);
+      const qualityArg = format === 'png' ? undefined : options.quality;
+      return await canvasToBlob(sheet, mime, qualityArg);
+    } finally {
+      sheet.width = 0;
+      sheet.height = 0;
+    }
+  } finally {
+    for (const item of rendered) {
+      item.canvas.width = 0;
+      item.canvas.height = 0;
+    }
+  }
 }

@@ -2,7 +2,7 @@
 
 # Scammer
 
-Local-first document scanner powered by a zero-dependency Rust core (`crates/scammer-core`). Runs directly in your browser via WebAssembly (PWA) and on Android via Tauri v2 with native ARM64 Rust execution. Every edge detection pass, perspective warp, image filter, annotation, and multi-page PDF export runs offline on your device without server uploads, accounts, paywalls, or ads.
+Local-first document scanner powered by a zero-dependency Rust core (`crates/scammer-core`). Runs directly in your browser via WebAssembly (PWA) and on Android via Tauri v2 with native ARM64 Rust execution. Every edge detection pass, perspective warp, image filter, annotation, and export (PDF, JPEG, PNG, WebP, ZIP, or stitched long image) runs offline on your device without server uploads, accounts, paywalls, or ads.
 
 ## Use Now
 
@@ -14,7 +14,7 @@ Local-first document scanner powered by a zero-dependency Rust core (`crates/sca
 - **4-Corner Edge Detection & Perspective Warp:** Automatic Sobel gradient boundary detection (`scammer_core::geometry`) with draggable 44px touch targets, keyboard arrow-key nudging, magnifier loupe, 3x3 homography + bilinear resampling, and 2-page book spread splitting.
 - **9 Document Filters (`scammer_core::filters`):** `Asli`, `Smart HD`, `Magic Enhance`, `Cerahkan`, `Hapus Bayangan`, `Abu-Abu`, `Hitam & Putih`, `Hemat Tinta`, and `Tajamkan`, using a `u32` integral image and an in-place 2-row unsharp mask to keep RAM usage low on mobile devices.
 - **Annotations & Redaction:** Draw ink signatures, solid redaction blocks, or custom text notes on the document canvas with undo and per-item deletion.
-- **Client-Side Multi-Page PDF Builder (`scammer_core::pdf`):** Generates standards-compliant `%PDF-1.4` binaries directly in Rust using JPEG `DCTDecode` streams, A4 / Letter / Auto-fit page sizing, margins, JPEG quality controls, and optional custom text watermarks.
+- **Unified Multi-Format Export (`scammer_core::pdf` + Local Packagers):** Single export button supporting `%PDF-1.4` (`DCTDecode`, A4 / Letter / Auto-fit page sizing, margins), JPEG, PNG, and WebP, with single-page, multi-page ZIP archive, or stitched long-image output plus quality and custom text watermark controls.
 - **Accessible & Offline-First:** Indonesian UI, WCAG AA contrast-checked Light and Dark themes, responsive desktop/tablet/mobile drawer layout, keyboard navigation, and local IndexedDB workspace persistence.
 
 ## Architecture

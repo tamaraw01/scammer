@@ -2,7 +2,7 @@
 
 ## Product & Audience
 - **Name:** Scammer
-- **Purpose:** Local-first browser and Android document scanner with perspective correction, 9 image enhancement filters, annotations, and multi-page PDF export.
+- **Purpose:** Local-first browser and Android document scanner with perspective correction, 9 image enhancement filters, annotations, and unified multi-format export (PDF, JPEG, PNG, WebP, ZIP, stitched long image).
 - **Audience:** Desktop and mobile users scanning documents locally without cloud uploads, accounts, paywalls, or cluttered prose.
 - **Language:** Indonesian (`id`), minimal UI copy, icon-led workspace controls, zero em dashes, zero marketing buzzwords.
 
@@ -59,7 +59,7 @@
 ## Decision Reasons (R-31)
 - **Color Palette (R-01, R-29):** Warm print cream (`#F2E7D5`), charcoal ink (`#181A19`), vermilion (`#B82218` / `#EE3C30`), and overprint green (`#10CE12`) directly inherit the Scammer logo palette with strict AA text contrast.
 - **Halftone Backdrop (R-07):** A radial dot pattern appears strictly behind the empty-state poster artwork to echo the world halftone map inside the logo, never across content or editing surfaces.
-- **Icons (R-04):** Sharp `stroke-linecap="square"` stroke SVGs provide instant tool recognition across rotate, compare, PNG, camera, and mode tabs so panels avoid wordy paragraphs.
+- **Icons (R-04):** Sharp `stroke-linecap="square"` stroke SVGs provide instant tool recognition across rotate, compare, upload, download, camera, and mode tabs so panels avoid wordy paragraphs.
 - **Typography (R-06):** Bold system sans headings with `-0.025em` tracking and `tabular-nums` render instantly offline while keeping page numbers and slider values aligned.
 - **Offset Shadows (R-12):** Solid `2px` ink borders with hard offset print shadows appear solely on stamped primary CTAs and elevated overlays (poster box, dialogs, mobile drawer, crop loupe).
 - **3-State Layout (R-03):** Desktop uses a 3-pane studio (`164px` page rail, stage canvas, `288px` inspector); tablet (`680px-1023px`) switches pages to a top filmstrip; mobile (`< 680px`) stacks the canvas above controls with a bottom fixed mode bar and reserved bottom padding so no control overlaps.

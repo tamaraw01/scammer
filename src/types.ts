@@ -99,17 +99,23 @@ export interface ScanPage {
 
 export type PdfPageSize = 'auto' | 'a4' | 'letter';
 export type PdfOrientation = 'auto' | 'portrait' | 'landscape';
+export type ExportFormat = 'pdf' | 'jpeg' | 'png' | 'webp';
+export type ImageExportFormat = 'jpeg' | 'png' | 'webp';
+export type ImageExportScope = 'active' | 'zip' | 'long';
 
-export interface PdfExportOptions {
+export interface WatermarkOptions {
+  watermarkEnabled: boolean;
+  watermarkText: string;
+  watermarkOpacity: number;
+  watermarkTiled: boolean;
+}
+
+export interface PdfExportOptions extends WatermarkOptions {
   filename: string;
   pageSize: PdfPageSize;
   orientation: PdfOrientation;
   marginPt: 0 | 18 | 36;
   jpegQuality: number;
-  watermarkEnabled: boolean;
-  watermarkText: string;
-  watermarkOpacity: number;
-  watermarkTiled: boolean;
 }
 
 export const DEFAULT_PDF_OPTIONS: PdfExportOptions = {

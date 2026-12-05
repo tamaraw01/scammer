@@ -2,11 +2,21 @@ import {
   generateFilterPreviews,
   generatePageThumbnail,
   renderPageForPdfExport,
+  renderPagesToLongImageBlob,
+  renderPageToImageBlob,
   renderProcessedPage,
   renderSourcePreview,
 } from './canvasPipeline';
 import { createCropOverlay } from './cropOverlay';
 import { DocumentManager, type WorkspaceSnapshot } from './documentManager';
+import {
+  buildStoreZip,
+  buildZipPageFilename,
+  getFormatLabel,
+  getFormatMime,
+  stripExportExtension,
+  swapExportExtension,
+} from './exportFormats';
 import { clamp01, createInsetQuad } from './geometry';
 import {
   detectDocumentCornersAccelerated,
@@ -30,10 +40,13 @@ import {
   FILTER_META,
   type AnnotationItem,
   type AnnotationTool,
+  type ExportFormat,
   type FilterPreset,
+  type ImageExportScope,
   type PdfExportOptions,
   type Point,
   type ScanPage,
+  type WatermarkOptions,
   type WorkspaceMode,
 } from './types';
 
@@ -98,7 +111,7 @@ const docTitleInput = byId<HTMLInputElement>('doc-title-input');
 const fileInput = byId<HTMLInputElement>('file-input');
 const btnImport = byId<HTMLButtonElement>('btn-import');
 const btnCamera = byId<HTMLButtonElement>('btn-camera');
-const btnExportPdf = byId<HTMLButtonElement>('btn-export-pdf');
+const btnExport = byId<HTMLButtonElement>('btn-export');
 const btnTheme = byId<HTMLButtonElement>('btn-theme');
 const themeIcon = document.getElementById('theme-icon') as unknown as SVGSVGElement;
 const btnPagesDrawer = byId<HTMLButtonElement>('btn-pages-drawer');
@@ -130,7 +143,6 @@ const tabAnnotate = byId<HTMLButtonElement>('tab-annotate');
 const btnRotateLeft = byId<HTMLButtonElement>('btn-rotate-left');
 const btnRotateRight = byId<HTMLButtonElement>('btn-rotate-right');
 const btnCompare = byId<HTMLButtonElement>('btn-compare');
-const btnDownloadPng = byId<HTMLButtonElement>('btn-download-png');
 
 const canvasViewport = byId<HTMLDivElement>('canvas-viewport');
 const stageCanvas = byId<HTMLCanvasElement>('stage-canvas');
@@ -173,23 +185,32 @@ const btnCloseCamera = byId<HTMLButtonElement>('btn-close-camera');
 const btnCaptureFrame = byId<HTMLButtonElement>('btn-capture-frame');
 const btnCameraFallbackFile = byId<HTMLButtonElement>('btn-camera-fallback-file');
 
-const pdfDialog = byId<HTMLDialogElement>('pdf-dialog');
-const pdfForm = byId<HTMLFormElement>('pdf-form');
-const pdfSummary = byId<HTMLParagraphElement>('pdf-summary');
-const pdfFilenameInput = byId<HTMLInputElement>('pdf-filename');
-const pdfPageSizeSelect = byId<HTMLSelectElement>('pdf-page-size');
-const pdfOrientationSelect = byId<HTMLSelectElement>('pdf-orientation');
-const pdfMarginSelect = byId<HTMLSelectElement>('pdf-margin');
-const pdfQualitySlider = byId<HTMLInputElement>('pdf-quality');
-const pdfQualityVal = byId<HTMLSpanElement>('pdf-quality-val');
-const pdfWatermarkCheck = byId<HTMLInputElement>('pdf-watermark-enabled');
-const pdfWatermarkFields = byId<HTMLDivElement>('pdf-watermark-fields');
-const pdfWatermarkText = byId<HTMLInputElement>('pdf-watermark-text');
-const pdfWatermarkOpacity = byId<HTMLInputElement>('pdf-watermark-opacity');
-const pdfWatermarkOpacityVal = byId<HTMLSpanElement>('pdf-watermark-opacity-val');
-const pdfWatermarkTiled = byId<HTMLInputElement>('pdf-watermark-tiled');
-const btnCancelPdf = byId<HTMLButtonElement>('btn-cancel-pdf');
-const btnPdfBack = byId<HTMLButtonElement>('btn-pdf-back');
+const exportDialog = byId<HTMLDialogElement>('export-dialog');
+const exportForm = byId<HTMLFormElement>('export-form');
+const exportSummary = byId<HTMLParagraphElement>('export-summary');
+const exportFormatButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-export-format]'));
+const exportScopeGroup = byId<HTMLDivElement>('export-scope-group');
+const exportScopeSelect = byId<HTMLSelectElement>('export-scope');
+const exportFilenameInput = byId<HTMLInputElement>('export-filename');
+const exportPdfOptions = byId<HTMLDivElement>('export-pdf-options');
+const exportPageSizeSelect = byId<HTMLSelectElement>('export-page-size');
+const exportOrientationSelect = byId<HTMLSelectElement>('export-orientation');
+const exportMarginSelect = byId<HTMLSelectElement>('export-margin');
+const exportQualityGroup = byId<HTMLDivElement>('export-quality-group');
+const exportQualitySlider = byId<HTMLInputElement>('export-quality');
+const exportQualityVal = byId<HTMLSpanElement>('export-quality-val');
+const exportWatermarkCheck = byId<HTMLInputElement>('export-watermark-enabled');
+const exportWatermarkFields = byId<HTMLDivElement>('export-watermark-fields');
+const exportWatermarkText = byId<HTMLInputElement>('export-watermark-text');
+const exportWatermarkOpacity = byId<HTMLInputElement>('export-watermark-opacity');
+const exportWatermarkOpacityVal = byId<HTMLSpanElement>('export-watermark-opacity-val');
+const exportWatermarkTiled = byId<HTMLInputElement>('export-watermark-tiled');
+const btnCancelExport = byId<HTMLButtonElement>('btn-cancel-export');
+const btnExportBack = byId<HTMLButtonElement>('btn-export-back');
+const btnConfirmExport = byId<HTMLButtonElement>('btn-confirm-export');
+
+let selectedExportFormat: ExportFormat = 'pdf';
+let selectedExportScope: ImageExportScope = 'active';
 
 let currentAnnotTool: AnnotationTool = 'redact';
 let currentAnnotColor = '#181A19';
@@ -424,26 +445,6 @@ btnCompare.addEventListener('click', () => {
   manager.setCompareOriginal(!snap.compareOriginal);
 });
 
-btnDownloadPng.addEventListener('click', async () => {
-  const active = manager.getActivePage();
-  if (!active) return;
-  manager.setLoading('Menyiapkan file PNG...');
-  try {
-    const outCanvas = document.createElement('canvas');
-    await renderProcessedPage(active, outCanvas, { maxDim: 1800 });
-    const blob = await new Promise<Blob>((resolve, reject) => {
-      outCanvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Gagal membuat PNG'))), 'image/png');
-    });
-    const pageIndex = manager.getSnapshot().pages.findIndex((p) => p.id === active.id) + 1;
-    const baseName = slugifyFilename(manager.getSnapshot().documentTitle);
-    void triggerDownload(blob, `${baseName}-halaman-${pageIndex}.png`);
-  } catch (err) {
-    manager.setError(err instanceof Error ? err.message : 'Gagal mengekspor PNG.');
-  } finally {
-    manager.setLoading(null);
-  }
-});
-
 btnAutoDetect.addEventListener('click', async () => {
   const active = manager.getActivePage();
   if (!active) return;
@@ -559,28 +560,6 @@ toolButtons.forEach((btn) => {
     if (!tool) return;
     currentAnnotTool = tool;
     syncAnnotControls();
-
-void initRustEngine().then((kind) => {
-  document.documentElement.dataset.engine = kind;
-  engineStatus.dataset.ready = 'true';
-  engineStatusText.textContent =
-    kind === 'rust-native' ? 'Rust Native' : kind === 'rust-wasm' ? 'Rust WASM' : 'Lokal';
-});
-
-if (
-  typeof window !== 'undefined' &&
-  !isTauriRuntime() &&
-  'serviceWorker' in navigator &&
-  window.location.protocol.startsWith('http')
-) {
-  window.addEventListener('load', () => {
-    const base = import.meta.env.BASE_URL || './';
-    const swUrl = `${base.endsWith('/') ? base : `${base}/`}sw.js`;
-    void navigator.serviceWorker.register(swUrl).catch(() => {
-      // Offline cache registration is optional; scanning works regardless.
-    });
-  });
-}
   });
 });
 
@@ -590,28 +569,6 @@ swatchButtons.forEach((btn) => {
     if (!color) return;
     currentAnnotColor = color;
     syncAnnotControls();
-
-void initRustEngine().then((kind) => {
-  document.documentElement.dataset.engine = kind;
-  engineStatus.dataset.ready = 'true';
-  engineStatusText.textContent =
-    kind === 'rust-native' ? 'Rust Native' : kind === 'rust-wasm' ? 'Rust WASM' : 'Lokal';
-});
-
-if (
-  typeof window !== 'undefined' &&
-  !isTauriRuntime() &&
-  'serviceWorker' in navigator &&
-  window.location.protocol.startsWith('http')
-) {
-  window.addEventListener('load', () => {
-    const base = import.meta.env.BASE_URL || './';
-    const swUrl = `${base.endsWith('/') ? base : `${base}/`}sw.js`;
-    void navigator.serviceWorker.register(swUrl).catch(() => {
-      // Offline cache registration is optional; scanning works regardless.
-    });
-  });
-}
   });
 });
 
@@ -837,74 +794,178 @@ btnCaptureFrame.addEventListener('click', async () => {
   }
 });
 
-function openPdfModal(): void {
-  const snap = manager.getSnapshot();
-  if (snap.pages.length === 0) return;
-  lastDialogTrigger = btnExportPdf;
-  pdfSummary.textContent = `${snap.pages.length} halaman siap disusun ke PDF secara lokal`;
-  pdfFilenameInput.value = `${slugifyFilename(snap.documentTitle)}.pdf`;
-  pdfDialog.showModal();
+function syncExportDialog(snap: WorkspaceSnapshot, resetFilename = false): void {
+  for (const btn of exportFormatButtons) {
+    btn.setAttribute('aria-pressed', btn.dataset.exportFormat === selectedExportFormat ? 'true' : 'false');
+  }
+
+  const pageCount = snap.pages.length;
+  const activeIdx = Math.max(0, snap.pages.findIndex((p) => p.id === snap.activePageId));
+  const isPdf = selectedExportFormat === 'pdf';
+  const multiImage = !isPdf && pageCount > 1;
+
+  exportScopeGroup.hidden = !multiImage;
+  exportScopeSelect.value = selectedExportScope;
+  exportPdfOptions.hidden = !isPdf;
+  exportQualityGroup.hidden = selectedExportFormat === 'png';
+
+  const stemSource = resetFilename
+    ? slugifyFilename(snap.documentTitle)
+    : exportFilenameInput.value || slugifyFilename(snap.documentTitle);
+  exportFilenameInput.value = swapExportExtension(stemSource, selectedExportFormat, selectedExportScope, pageCount);
+
+  const label = getFormatLabel(selectedExportFormat);
+  if (isPdf) {
+    exportSummary.textContent = `${pageCount} halaman siap diekspor ke PDF secara lokal`;
+    btnConfirmExport.textContent = 'Unduh PDF';
+  } else if (multiImage && selectedExportScope === 'zip') {
+    exportSummary.textContent = `${pageCount} halaman ke arsip ZIP (${label})`;
+    btnConfirmExport.textContent = 'Unduh ZIP';
+  } else if (multiImage && selectedExportScope === 'long') {
+    exportSummary.textContent = `${pageCount} halaman digabung jadi 1 gambar ${label}`;
+    btnConfirmExport.textContent = `Unduh ${label}`;
+  } else {
+    exportSummary.textContent = `Halaman ${activeIdx + 1} ke ${label} secara lokal`;
+    btnConfirmExport.textContent = `Unduh ${label}`;
+  }
 }
 
-function closePdfModal(): void {
-  if (pdfDialog.open) pdfDialog.close();
+function openExportModal(): void {
+  const snap = manager.getSnapshot();
+  if (snap.pages.length === 0) return;
+  lastDialogTrigger = btnExport;
+  syncExportDialog(snap, true);
+  exportDialog.showModal();
+}
+
+function closeExportModal(): void {
+  if (exportDialog.open) exportDialog.close();
   lastDialogTrigger?.focus();
 }
 
-btnExportPdf.addEventListener('click', openPdfModal);
-btnCancelPdf.addEventListener('click', closePdfModal);
-btnPdfBack.addEventListener('click', closePdfModal);
-pdfDialog.addEventListener('cancel', (e) => {
+btnExport.addEventListener('click', openExportModal);
+btnCancelExport.addEventListener('click', closeExportModal);
+btnExportBack.addEventListener('click', closeExportModal);
+exportDialog.addEventListener('cancel', (e) => {
   e.preventDefault();
-  closePdfModal();
+  closeExportModal();
 });
-pdfDialog.addEventListener('click', (e) => {
-  if (e.target === pdfDialog) closePdfModal();
-});
-
-pdfQualitySlider.addEventListener('input', () => {
-  pdfQualityVal.textContent = `${pdfQualitySlider.value}%`;
-});
-pdfWatermarkCheck.addEventListener('change', () => {
-  pdfWatermarkFields.hidden = !pdfWatermarkCheck.checked;
-});
-pdfWatermarkOpacity.addEventListener('input', () => {
-  pdfWatermarkOpacityVal.textContent = `${pdfWatermarkOpacity.value}%`;
+exportDialog.addEventListener('click', (e) => {
+  if (e.target === exportDialog) closeExportModal();
 });
 
-pdfForm.addEventListener('submit', async (e) => {
+exportFormatButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const fmt = btn.dataset.exportFormat as ExportFormat | undefined;
+    if (!fmt) return;
+    selectedExportFormat = fmt;
+    syncExportDialog(manager.getSnapshot(), false);
+  });
+});
+
+exportScopeSelect.addEventListener('change', () => {
+  selectedExportScope = exportScopeSelect.value as ImageExportScope;
+  syncExportDialog(manager.getSnapshot(), false);
+});
+
+exportQualitySlider.addEventListener('input', () => {
+  exportQualityVal.textContent = `${exportQualitySlider.value}%`;
+});
+exportWatermarkCheck.addEventListener('change', () => {
+  exportWatermarkFields.hidden = !exportWatermarkCheck.checked;
+});
+exportWatermarkOpacity.addEventListener('input', () => {
+  exportWatermarkOpacityVal.textContent = `${exportWatermarkOpacity.value}%`;
+});
+
+exportForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   const snap = manager.getSnapshot();
   if (snap.pages.length === 0) return;
 
-  const rawName = pdfFilenameInput.value.trim() || `${slugifyFilename(snap.documentTitle)}.pdf`;
-  const filename = rawName.toLowerCase().endsWith('.pdf') ? rawName : `${rawName}.pdf`;
-  const options: PdfExportOptions = {
-    ...DEFAULT_PDF_OPTIONS,
-    filename,
-    pageSize: pdfPageSizeSelect.value as PdfExportOptions['pageSize'],
-    orientation: pdfOrientationSelect.value as PdfExportOptions['orientation'],
-    marginPt: Number(pdfMarginSelect.value) as PdfExportOptions['marginPt'],
-    jpegQuality: Number(pdfQualitySlider.value) / 100,
-    watermarkEnabled: pdfWatermarkCheck.checked,
-    watermarkText: pdfWatermarkText.value,
-    watermarkOpacity: Number(pdfWatermarkOpacity.value) / 100,
-    watermarkTiled: pdfWatermarkTiled.checked,
+  const format = selectedExportFormat;
+  const scope = selectedExportScope;
+  const filename = swapExportExtension(
+    exportFilenameInput.value || slugifyFilename(snap.documentTitle),
+    format,
+    scope,
+    snap.pages.length,
+  );
+  const quality = Number(exportQualitySlider.value) / 100;
+  const watermark: WatermarkOptions = {
+    watermarkEnabled: exportWatermarkCheck.checked,
+    watermarkText: exportWatermarkText.value,
+    watermarkOpacity: Number(exportWatermarkOpacity.value) / 100,
+    watermarkTiled: exportWatermarkTiled.checked,
   };
 
-  closePdfModal();
-  manager.setLoading(`Menyusun PDF (${snap.pages.length} halaman)...`);
+  closeExportModal();
 
   try {
-    const rendered = [];
-    for (const page of snap.pages) {
-      rendered.push(await renderPageForPdfExport(page, options));
+    if (format === 'pdf') {
+      manager.setLoading(`Menyusun PDF (${snap.pages.length} halaman)...`);
+      const options: PdfExportOptions = {
+        ...DEFAULT_PDF_OPTIONS,
+        filename,
+        pageSize: exportPageSizeSelect.value as PdfExportOptions['pageSize'],
+        orientation: exportOrientationSelect.value as PdfExportOptions['orientation'],
+        marginPt: Number(exportMarginSelect.value) as PdfExportOptions['marginPt'],
+        jpegQuality: quality,
+        ...watermark,
+      };
+      const rendered = [];
+      for (const page of snap.pages) {
+        rendered.push(await renderPageForPdfExport(page, options));
+      }
+      const pdfBytes = await exportPagesToPdfAccelerated(rendered, options);
+      const pdfBlob = new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' });
+      await triggerDownload(pdfBlob, options.filename);
+      return;
     }
-    const pdfBytes = await exportPagesToPdfAccelerated(rendered, options);
-    const pdfBlob = new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' });
-    await triggerDownload(pdfBlob, options.filename);
+
+    const label = getFormatLabel(format);
+    if (snap.pages.length > 1 && scope === 'zip') {
+      manager.setLoading(`Menyiapkan ZIP ${label} (${snap.pages.length} halaman)...`);
+      const stem = stripExportExtension(filename);
+      const entries = [];
+      for (let i = 0; i < snap.pages.length; i++) {
+        const rendered = await renderPageToImageBlob(snap.pages[i], format, {
+          maxDim: 1800,
+          quality,
+          watermark,
+        });
+        entries.push({
+          name: buildZipPageFilename(stem, i + 1, snap.pages.length, format),
+          data: rendered.bytes,
+        });
+      }
+      const zipBytes = buildStoreZip(entries);
+      const zipBlob = new Blob([new Uint8Array(zipBytes)], { type: 'application/zip' });
+      await triggerDownload(zipBlob, filename);
+      return;
+    }
+
+    if (snap.pages.length > 1 && scope === 'long') {
+      manager.setLoading(`Menggabung ${snap.pages.length} halaman ke ${label}...`);
+      const longBlob = await renderPagesToLongImageBlob(snap.pages, format, {
+        quality,
+        watermark,
+      });
+      await triggerDownload(longBlob, filename);
+      return;
+    }
+
+    const active = snap.pages.find((p) => p.id === snap.activePageId) ?? snap.pages[0];
+    manager.setLoading(`Menyiapkan file ${label}...`);
+    const single = await renderPageToImageBlob(active, format, {
+      maxDim: 1800,
+      quality,
+      watermark,
+    });
+    const outBlob = single.blob.type ? single.blob : new Blob([single.blob], { type: getFormatMime(format) });
+    await triggerDownload(outBlob, filename);
   } catch (err) {
-    manager.setError(err instanceof Error ? err.message : 'Gagal membuat file PDF.');
+    manager.setError(err instanceof Error ? err.message : 'Gagal mengekspor dokumen.');
   } finally {
     manager.setLoading(null);
   }
@@ -1071,7 +1132,7 @@ manager.subscribe((snap) => {
 
   const hasPages = snap.pages.length > 0;
   docTitleField.hidden = !hasPages;
-  btnExportPdf.disabled = !hasPages;
+  btnExport.disabled = !hasPages;
   btnPagesDrawer.textContent = `Hal. (${snap.pages.length})`;
   btnPagesDrawer.hidden = !hasPages;
   pageCountBadge.textContent = String(snap.pages.length);
