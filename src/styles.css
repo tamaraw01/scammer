@@ -413,13 +413,313 @@ body[data-view='workspace'] .brand-back-icon {
 }
 
 .empty-stage {
-  flex: 1;
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 20px;
+  padding: clamp(24px, 5vh, 48px) 20px 28px;
+}
+
+html[data-runtime='tauri'] .web-seo-about {
+  display: none !important;
+}
+
+html[data-runtime='tauri'] .empty-stage {
+  flex: 1;
+  justify-content: center;
   padding: 24px 20px calc(24px + env(safe-area-inset-bottom));
+}
+
+.about-section {
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 28px 20px 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+  border-top: 2px solid var(--border-subtle);
+}
+
+.about-block {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.about-hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.9fr);
+  align-items: start;
+  gap: 28px;
+}
+
+.about-lead {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.about-title {
+  margin: 0;
+  font-size: clamp(1.375rem, 2.6vw, 1.875rem);
+  font-weight: 800;
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+  color: var(--text-primary);
+}
+
+.about-subheading {
+  margin: 0;
+  font-size: clamp(1.125rem, 2vw, 1.375rem);
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.about-copy {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.96875rem;
+  line-height: 1.6;
+}
+
+.about-ctas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 6px;
+}
+
+.spec-ledger {
+  margin: 0;
+  background: var(--bg-surface);
+  border: 2px solid var(--border-ink);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-stamp);
+  overflow: hidden;
+}
+
+.spec-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1.5px solid var(--border-subtle);
+}
+
+.spec-row:last-child {
+  border-bottom: 0;
+}
+
+.spec-row dt {
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.spec-row dd {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.about-split {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 14px;
+}
+
+.about-detail {
+  padding: 18px 20px;
+  background: var(--bg-surface);
+  border: 2px solid var(--border-ink);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.about-detail-wide {
+  grid-column: 1 / -1;
+  background: var(--bg-subtle);
+}
+
+.about-detail h4 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.about-detail p {
+  margin: 0;
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.compare-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  background: var(--bg-surface);
+  border: 2px solid var(--border-ink);
+  border-radius: var(--radius-md);
+}
+
+.compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+  text-align: left;
+}
+
+.compare-table th,
+.compare-table td {
+  padding: 12px 14px;
+  border-bottom: 1.5px solid var(--border-subtle);
+  vertical-align: top;
+}
+
+.compare-table thead th {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-weight: 800;
+  border-bottom: 2px solid var(--border-ink);
+}
+
+.compare-table tbody tr:last-child th,
+.compare-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.compare-table tbody th {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.compare-table td {
+  color: var(--text-secondary);
+}
+
+.compare-table .compare-good {
+  color: var(--signal-green-text);
+  font-weight: 700;
+}
+
+.faq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.faq-item {
+  background: var(--bg-surface);
+  border: 2px solid var(--border-ink);
+  border-radius: var(--radius-md);
+}
+
+.faq-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 12px 16px;
+  font-size: 0.9375rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  list-style: none;
+}
+
+.faq-summary::-webkit-details-marker {
+  display: none;
+}
+
+.faq-summary::after {
+  content: '+';
+  font-size: 1.25rem;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.faq-item[open] .faq-summary::after {
+  content: '-';
+}
+
+.faq-summary:hover {
+  background: var(--bg-subtle);
+}
+
+.faq-answer {
+  padding: 0 16px 14px;
+  border-top: 1.5px solid var(--border-subtle);
+}
+
+.faq-answer p {
+  margin: 12px 0 0;
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.site-footer {
+  background: var(--bg-surface);
+  border-top: 2px solid var(--border-ink);
+  padding: 14px 20px calc(16px + env(safe-area-inset-bottom));
+}
+
+.site-footer-inner {
+  max-width: 960px;
+  margin: 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+}
+
+.footer-note {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.footer-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.footer-link:hover {
+  background: var(--bg-subtle);
+  color: var(--accent);
 }
 
 .history-section {
@@ -1728,6 +2028,31 @@ body[data-view='workspace'] .brand-back-icon {
   .poster-logo {
     width: 140px;
     height: 140px;
+  }
+
+  .about-section {
+    padding: 22px 14px 36px;
+    gap: 28px;
+  }
+
+  .about-hero-grid,
+  .about-split {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .spec-row {
+    padding: 10px 12px;
+  }
+
+  .compare-table th,
+  .compare-table td {
+    padding: 10px;
+    font-size: 0.8125rem;
+  }
+
+  .site-footer {
+    padding: 12px 14px calc(16px + env(safe-area-inset-bottom));
   }
 
   .workspace-shell {

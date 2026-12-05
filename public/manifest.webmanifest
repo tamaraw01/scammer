@@ -1,7 +1,8 @@
 {
   "name": "Scammer",
   "short_name": "Scammer",
-  "description": "Pemindai dokumen lokal berkecepatan tinggi dengan Rust dan WebAssembly.",
+  "description": "Scan dokumen dari kamera ke PDF, JPG, PNG, atau WebP gratis, offline, tanpa watermark dan tanpa upload server.",
+  "categories": ["utilities", "productivity"],
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

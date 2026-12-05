@@ -85,10 +85,10 @@ async function run() {
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
     const SHOTS_DIR = process.env.E2E_SHOTS_DIR || '';
-    const saveShot = async (filename) => {
+    const saveShot = async (filename, fullPage = false) => {
       if (!SHOTS_DIR) return;
       await fs.mkdir(SHOTS_DIR, { recursive: true });
-      await page.screenshot({ path: path.join(SHOTS_DIR, filename), fullPage: false });
+      await page.screenshot({ path: path.join(SHOTS_DIR, filename), fullPage });
     };
 
     await page.goto(PREVIEW_URL, { waitUntil: 'networkidle' });
@@ -101,6 +101,12 @@ async function run() {
       const iconBytes = iRes.ok ? Array.from(new Uint8Array(await iRes.arrayBuffer()).slice(0, 4)) : [];
       const lRes = await fetch('./logo.png');
       const logoBytes = lRes.ok ? Array.from(new Uint8Array(await lRes.arrayBuffer()).slice(0, 4)) : [];
+      const rRes = await fetch('./robots.txt');
+      const robotsTxt = rRes.ok ? await rRes.text() : '';
+      const sRes = await fetch('./sitemap.xml');
+      const sitemapXml = sRes.ok ? await sRes.text() : '';
+      const ogRes = await fetch('./og-image.png');
+      const ogBytes = ogRes.ok ? Array.from(new Uint8Array(await ogRes.arrayBuffer()).slice(0, 4)) : [];
       return {
         engine: document.documentElement.dataset.engine,
         manifestOk: mRes.ok,
@@ -110,6 +116,12 @@ async function run() {
         iconSig: iconBytes,
         logoOk: lRes.ok,
         logoSig: logoBytes,
+        robotsOk: rRes.ok,
+        robotsTxt,
+        sitemapOk: sRes.ok,
+        sitemapXml,
+        ogOk: ogRes.ok,
+        ogSig: ogBytes,
       };
     });
     assert.equal(pwaCheck.engine, 'rust-wasm');
@@ -120,10 +132,92 @@ async function run() {
     assert.deepEqual(pwaCheck.iconSig, [0x89, 0x50, 0x4e, 0x47]);
     assert.equal(pwaCheck.logoOk, true);
     assert.deepEqual(pwaCheck.logoSig, [0x89, 0x50, 0x4e, 0x47]);
-    evidence.push('Rust/WASM, logo & PWA check: engine=rust-wasm, logo.png, icon-192.png & manifest theme #B82218 HTTP 200 OK.');
+    assert.equal(pwaCheck.robotsOk, true);
+    assert.ok(pwaCheck.robotsTxt.includes('Sitemap: https://tamaraw01.github.io/scammer/sitemap.xml'));
+    assert.equal(pwaCheck.sitemapOk, true);
+    assert.ok(pwaCheck.sitemapXml.includes('<loc>https://tamaraw01.github.io/scammer/</loc>'));
+    assert.equal(pwaCheck.ogOk, true);
+    assert.deepEqual(pwaCheck.ogSig, [0x89, 0x50, 0x4e, 0x47]);
+    evidence.push('Rust/WASM, PWA, robots.txt, sitemap.xml & og-image.png (valid PNG) verified HTTP 200 OK.');
     await saveShot('shot-home-clean.png');
 
-    // 0b. Verify removed redundant UI & single clean topbar/home state
+    // 0b. SEO metadata, JSON-LD schema, heading hierarchy & #about-section interaction checks
+    const seoAudit = await page.evaluate(() => {
+      const desc = document.querySelector('meta[name="description"]')?.getAttribute('content') || '';
+      const canonical = document.querySelector('link[rel="canonical"]')?.getAttribute('href') || '';
+      const ogTitle = document.querySelector('meta[property="og:title"]')?.getAttribute('content') || '';
+      const ogImg = document.querySelector('meta[property="og:image"]')?.getAttribute('content') || '';
+      const twCard = document.querySelector('meta[name="twitter:card"]')?.getAttribute('content') || '';
+      const ldRaw = document.querySelector('script[type="application/ld+json"]')?.textContent || '{}';
+      const ldJson = JSON.parse(ldRaw);
+      const headings = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6'))
+        .filter((h) => !h.closest('[hidden]'))
+        .map((h) => Number(h.tagName.slice(1)));
+      let skippedHeading = false;
+      for (let i = 1; i < headings.length; i++) {
+        if (headings[i] - headings[i - 1] > 1) skippedHeading = true;
+      }
+      const extLinks = Array.from(document.querySelectorAll('a[href^="https://"]')).map((a) => ({
+        href: a.getAttribute('href') || '',
+        rel: a.getAttribute('rel') || '',
+      }));
+      return { desc, canonical, ogTitle, ogImg, twCard, ldJson, headings, skippedHeading, extLinks };
+    });
+    assert.ok(seoAudit.desc.includes('watermark'), 'meta description should mention no watermark');
+    assert.equal(seoAudit.canonical, 'https://tamaraw01.github.io/scammer/');
+    assert.ok(seoAudit.ogTitle.includes('Scammer'));
+    assert.equal(seoAudit.ogImg, 'https://tamaraw01.github.io/scammer/og-image.png');
+    assert.equal(seoAudit.twCard, 'summary_large_image');
+    assert.ok(Array.isArray(seoAudit.ldJson['@graph']) && seoAudit.ldJson['@graph'].length === 2);
+    assert.equal(seoAudit.ldJson['@graph'][0]['@type'], 'SoftwareApplication');
+    assert.equal(seoAudit.ldJson['@graph'][1]['@type'], 'FAQPage');
+    assert.equal(seoAudit.skippedHeading, false, `Skipped heading hierarchy detected: ${seoAudit.headings.join(' -> ')}`);
+    assert.ok(seoAudit.extLinks.length >= 4);
+    assert.ok(seoAudit.extLinks.every((l) => l.rel.includes('noopener') && l.rel.includes('noreferrer')));
+
+    assert.equal(await page.isVisible('#about-section'), true);
+    assert.equal(await page.isVisible('#site-footer'), true);
+    await saveShot('shot-home-about-desktop.png', true);
+
+    // Toggle FAQ <details> open & closed
+    const firstFaq = page.locator('.faq-item').first();
+    await firstFaq.locator('.faq-summary').click();
+    assert.equal(await firstFaq.getAttribute('open'), '');
+    await firstFaq.locator('.faq-summary').click();
+    assert.equal(await firstFaq.getAttribute('open'), null);
+
+    // Dark mode check on Home + About + Footer
+    await page.click('#btn-theme');
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
+    await saveShot('shot-home-about-dark.png', true);
+    await page.click('#btn-theme');
+
+    // Mobile 375px Home + About + Table + FAQ + Footer tap target & overflow check
+    await page.setViewportSize({ width: 375, height: 812 });
+    const homeMobileAudit = await page.evaluate(() => {
+      const scrollW = document.documentElement.scrollWidth;
+      const innerW = window.innerWidth;
+      const bad = [];
+      for (const el of document.querySelectorAll('#about-section button, #about-section a, #about-section summary, #site-footer a')) {
+        const r = el.getBoundingClientRect();
+        if (r.height < 44 || r.width < 44) {
+          bad.push(`${el.id || el.textContent?.trim()}: ${Math.round(r.width)}x${Math.round(r.height)}`);
+        }
+      }
+      return { scrollW, innerW, bad };
+    });
+    assert.ok(homeMobileAudit.scrollW <= homeMobileAudit.innerW, `Mobile Home+About overflow: ${homeMobileAudit.scrollW} > ${homeMobileAudit.innerW}`);
+    assert.deepEqual(homeMobileAudit.bad, [], `About/footer tap targets <44px on mobile: ${homeMobileAudit.bad.join(', ')}`);
+    await saveShot('shot-home-about-mobile-375.png', true);
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // Clicking #btn-about-start scrolls up and focuses #btn-empty-camera
+    await page.locator('#btn-about-start').scrollIntoViewIfNeeded();
+    await page.click('#btn-about-start');
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'btn-empty-camera');
+    evidence.push('SEO tags, JSON-LD, FAQ toggle, Dark/375px About & Footer tap targets, and #btn-about-start focus jump verified.');
+
+    // 0c. Verify removed redundant UI & single clean topbar/home state
     for (const removedId of [
       '#btn-import',
       '#btn-camera',
@@ -238,6 +332,8 @@ async function run() {
     await page.setInputFiles('#file-input', tmpDoc1);
     await page.waitForSelector('#workspace-shell:not([hidden])');
     assert.equal(await page.isVisible('#empty-state'), false);
+    assert.equal(await page.isVisible('#about-section'), false, '#about-section must hide inside Workspace');
+    assert.equal(await page.isVisible('#site-footer'), false, '#site-footer must hide inside Workspace');
     assert.equal(await page.isVisible('#btn-export'), true);
     assert.equal(await page.isVisible('#workspace-shell'), true);
     assert.equal(await page.isVisible('#panel-crop'), true);

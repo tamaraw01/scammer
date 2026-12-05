@@ -2,12 +2,30 @@
 
 # Scammer
 
-Local-first document scanner powered by a zero-dependency Rust core (`crates/scammer-core`). Runs directly in your browser via WebAssembly (PWA) and on Android via Tauri v2 with native ARM64 Rust execution. Every edge detection pass, perspective warp, image filter, annotation, and export (PDF, JPEG, PNG, WebP, ZIP, or stitched long image) runs offline on your device without server uploads, accounts, paywalls, or ads.
+[![License: MIT](https://img.shields.io/badge/License-MIT-181A19.svg)](LICENSE)
+[![Release v1.3.0](https://img.shields.io/github/v/release/tamaraw01/scammer?color=B82218)](https://github.com/tamaraw01/scammer/releases/latest)
+[![Web PWA](https://img.shields.io/badge/Web_PWA-tamaraw01.github.io-0D5E0A)](https://tamaraw01.github.io/scammer/)
 
-## Use Now
+**Free, offline, open-source document scanner & CamScanner alternative without watermarks, accounts, or ads.**
+**Aplikasi scan dokumen ke PDF, JPEG, PNG, dan WebP gratis tanpa watermark dan tanpa upload server.**
 
-- **Web App (Desktop & Mobile PWA):** [https://tamaraw01.github.io/scammer/](https://tamaraw01.github.io/scammer/) (works offline once loaded and can be installed to your home screen)
-- **Android APK Download:** [GitHub Releases](https://github.com/tamaraw01/scammer/releases/latest) (download `scammer-android-arm64.apk`, or track updates automatically with [Obtainium](https://github.com/ImranR98/Obtainium))
+Scammer runs 100% locally on your device using a zero-dependency Rust core (`crates/scammer-core`). Use it directly in any desktop or mobile browser via WebAssembly (installable PWA) or install the native Android APK (**3.9 MB** ARM64 via Tauri v2). Every edge detection pass, perspective warp, shadow removal filter, canvas annotation, and PDF build runs offline on your hardware.
+
+## Use & Install
+
+- **Web App & Offline PWA:** [https://tamaraw01.github.io/scammer/](https://tamaraw01.github.io/scammer/) (works offline once loaded and installs cleanly to your home screen)
+- **Android APK (`v1.3.0`, 3.9 MB ARM64):** [Download scammer-android-arm64.apk](https://github.com/tamaraw01/scammer/releases/download/v1.3.0/scammer-android-arm64.apk) or open [GitHub Releases](https://github.com/tamaraw01/scammer/releases/latest)
+- **Auto-Updates on Android:** Track releases in [Obtainium](https://github.com/ImranR98/Obtainium) using `https://github.com/tamaraw01/scammer`; the app also checks GitHub Releases silently on startup and displays an update banner when a newer tag is available.
+
+## Scammer vs Typical Cloud Scanners
+
+| Feature | Scammer | Typical Free Cloud Scanners |
+| --- | --- | --- |
+| Watermark on exported PDF | None (optional user watermark available) | Locked behind paid tiers |
+| Server / cloud uploads | Never, 100% local in Rust | Files uploaded to cloud servers |
+| Accounts & ads | No login, no ads | Account prompts and ads |
+| Android APK size | 3.9 MB (`scammer-android-arm64.apk`) | Often 40 MB to 150 MB+ |
+| Source code & license | MIT open source | Closed source |
 
 ## Capabilities
 

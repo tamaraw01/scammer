@@ -108,6 +108,9 @@ async function triggerDownload(blob: Blob, filename: string): Promise<void> {
 
 const initialTheme = loadThemePreference();
 document.documentElement.dataset.theme = initialTheme;
+if (isTauriRuntime()) {
+  document.documentElement.dataset.runtime = 'tauri';
+}
 
 const manager = new DocumentManager({ theme: initialTheme });
 
@@ -148,6 +151,9 @@ const btnEmptyCamera = byId<HTMLButtonElement>('btn-empty-camera');
 const historySection = byId<HTMLElement>('history-section');
 const historyCountBadge = byId<HTMLSpanElement>('history-count-badge');
 const historyList = byId<HTMLUListElement>('history-list');
+const aboutSection = byId<HTMLElement>('about-section');
+const siteFooter = byId<HTMLElement>('site-footer');
+const btnAboutStart = byId<HTMLButtonElement>('btn-about-start');
 
 const workspaceShell = byId<HTMLElement>('workspace-shell');
 const tabCrop = byId<HTMLButtonElement>('tab-crop');
@@ -1394,6 +1400,8 @@ manager.subscribe((snap) => {
   }
 
   emptyState.hidden = inWorkspace;
+  aboutSection.hidden = inWorkspace;
+  siteFooter.hidden = inWorkspace;
   workspaceShell.hidden = !inWorkspace;
 
   if (!inWorkspace) {
@@ -1489,6 +1497,12 @@ btnDismissUpdate.addEventListener('click', () => {
     setDismissedUpdateVersion(availableUpdateVersion);
   }
   updateBanner.hidden = true;
+});
+
+btnAboutStart.addEventListener('click', () => {
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  dropzone.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' });
+  btnEmptyCamera.focus({ preventScroll: true });
 });
 
 btnDownloadUpdate.addEventListener('click', (e) => {
