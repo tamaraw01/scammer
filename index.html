@@ -121,6 +121,25 @@
         </div>
       </div>
 
+      <div id="update-banner" class="status-banner status-update" role="status" aria-live="polite" hidden>
+        <div class="status-text">
+          <span class="state-dot state-dot-update" aria-hidden="true"></span>
+          <span id="update-message">Versi baru tersedia.</span>
+        </div>
+        <div class="status-actions">
+          <a
+            id="btn-download-update"
+            class="btn btn-small btn-primary"
+            href="https://github.com/tamaraw01/scammer/releases/latest"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Unduh APK
+          </a>
+          <button type="button" id="btn-dismiss-update" class="btn btn-small btn-secondary">Nanti</button>
+        </div>
+      </div>
+
       <section id="empty-state" class="empty-stage" aria-labelledby="empty-heading">
         <div id="home-resume-bar" class="resume-bar" hidden>
           <div class="resume-info">
@@ -154,9 +173,15 @@
           </div>
 
           <div class="poster-body">
-            <div id="engine-status" class="state-chip" data-ready="false">
-              <span class="state-dot" aria-hidden="true"></span>
-              <span id="engine-status-text">Menyiapkan Rust</span>
+            <div class="poster-meta-row">
+              <div id="engine-status" class="state-chip" data-ready="false">
+                <span class="state-dot" aria-hidden="true"></span>
+                <span id="engine-status-text">Menyiapkan Rust</span>
+              </div>
+              <button type="button" id="btn-check-update" class="state-chip state-chip-btn" aria-label="Periksa pembaruan aplikasi">
+                <span id="app-version-label">v1.2.0</span>
+                <span id="update-check-label" class="update-check-label">Cek update</span>
+              </button>
             </div>
 
             <h2 id="empty-heading" class="empty-title">Pindai dokumen seketika</h2>

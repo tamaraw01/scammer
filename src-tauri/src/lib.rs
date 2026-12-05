@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::Manager;
+use tauri_plugin_opener::OpenerExt;
 
 use scammer_core::geometry::detect_document_corners;
 use scammer_core::pdf::export_pages_to_pdf_from_pack;
@@ -284,14 +285,26 @@ fn save_export_file_native(app: tauri::AppHandle, request: Request<'_>) -> Resul
     Ok(dest.display().to_string())
 }
 
+#[tauri::command]
+fn open_external_url_native(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    if !url.starts_with("https://github.com/tamaraw01/scammer/") {
+        return Err("URL tidak diizinkan".to_string());
+    }
+    app.opener()
+        .open_url(&url, None::<&str>)
+        .map_err(|e| format!("Gagal membuka tautan: {e}"))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             detect_corners_native,
             process_page_native,
             export_pdf_native,
-            save_export_file_native
+            save_export_file_native,
+            open_external_url_native
         ])
         .run(tauri::generate_context!())
         .expect("error while running Scammer Tauri application");

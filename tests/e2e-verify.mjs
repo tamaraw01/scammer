@@ -125,6 +125,47 @@ async function run() {
     evidence.push('Rust/WASM, logo & PWA check: engine=rust-wasm, logo.png, icon-192.png & manifest theme #B82218 HTTP 200 OK.');
     await saveShot('shot-empty-desktop.png');
 
+    // 0b. Built-in GitHub Releases update checker (available update, dismiss, up-to-date)
+    assert.equal((await page.textContent('#app-version-label'))?.trim(), 'v1.2.0');
+    const checkBtnBox = await page.locator('#btn-check-update').boundingBox();
+    assert.ok(checkBtnBox && checkBtnBox.height >= 44 && checkBtnBox.width >= 44, '#btn-check-update should satisfy 44px tap target');
+
+    let mockReleaseTag = 'v9.9.9';
+    await page.route('https://api.github.com/repos/tamaraw01/scammer/releases/latest', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          tag_name: mockReleaseTag,
+          draft: false,
+          prerelease: false,
+          html_url: `https://github.com/tamaraw01/scammer/releases/tag/${mockReleaseTag}`,
+          assets: [
+            {
+              name: 'scammer-android-arm64.apk',
+              browser_download_url: `https://github.com/tamaraw01/scammer/releases/download/${mockReleaseTag}/scammer-android-arm64.apk`,
+            },
+          ],
+        }),
+      });
+    });
+
+    await page.click('#btn-check-update');
+    await page.waitForSelector('#update-banner:not([hidden])');
+    assert.ok((await page.textContent('#update-message'))?.includes('v9.9.9'));
+    assert.ok((await page.getAttribute('#btn-download-update', 'href'))?.endsWith('/v9.9.9/scammer-android-arm64.apk'));
+    await saveShot('shot-update-banner.png');
+
+    await page.click('#btn-dismiss-update');
+    assert.equal(await page.isVisible('#update-banner'), false);
+
+    mockReleaseTag = 'v1.2.0';
+    await page.click('#btn-check-update');
+    await page.waitForFunction(() => document.getElementById('update-check-label')?.textContent?.trim() === 'Sudah terbaru');
+    assert.equal(await page.isVisible('#update-banner'), false);
+    await page.unroute('https://api.github.com/repos/tamaraw01/scammer/releases/latest');
+    evidence.push('Update checker verified: v9.9.9 banner with APK download link, dismiss button, and v1.2.0 "Sudah terbaru" state.');
+
     // 1. Document semantics & copy check
     const docAudit = await page.evaluate(() => {
       const h1s = document.querySelectorAll('h1').length;

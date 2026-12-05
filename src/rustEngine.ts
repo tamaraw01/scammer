@@ -427,3 +427,10 @@ export async function saveExportFileNative(bytes: Uint8Array, filename: string):
     },
   });
 }
+
+export async function openExternalUrlNative(url: string): Promise<boolean> {
+  const tauri = getTauriInternals();
+  if (!tauri) return false;
+  await tauri.invoke('open_external_url_native', { url });
+  return true;
+}

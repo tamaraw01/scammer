@@ -25,8 +25,16 @@ import {
   exportPagesToPdfAccelerated,
   initRustEngine,
   isTauriRuntime,
+  openExternalUrlNative,
   saveExportFileNative,
 } from './rustEngine';
+import {
+  APP_VERSION,
+  checkForAppUpdate,
+  getDismissedUpdateVersion,
+  setDismissedUpdateVersion,
+  shouldAutoCheckUpdates,
+} from './updateChecker';
 import {
   buildScanPage,
   createSampleDocumentFile,
@@ -131,6 +139,10 @@ const exportDoneBanner = byId<HTMLDivElement>('export-done-banner');
 const exportDoneMessage = byId<HTMLSpanElement>('export-done-message');
 const btnExportGoHome = byId<HTMLButtonElement>('btn-export-go-home');
 const btnDismissExportDone = byId<HTMLButtonElement>('btn-dismiss-export-done');
+const updateBanner = byId<HTMLDivElement>('update-banner');
+const updateMessage = byId<HTMLSpanElement>('update-message');
+const btnDownloadUpdate = byId<HTMLAnchorElement>('btn-download-update');
+const btnDismissUpdate = byId<HTMLButtonElement>('btn-dismiss-update');
 
 const emptyState = byId<HTMLElement>('empty-state');
 const homeResumeBar = byId<HTMLDivElement>('home-resume-bar');
@@ -141,6 +153,9 @@ const btnNewSession = byId<HTMLButtonElement>('btn-new-session');
 const dropzone = byId<HTMLDivElement>('dropzone');
 const engineStatus = byId<HTMLDivElement>('engine-status');
 const engineStatusText = byId<HTMLSpanElement>('engine-status-text');
+const btnCheckUpdate = byId<HTMLButtonElement>('btn-check-update');
+const appVersionLabel = byId<HTMLSpanElement>('app-version-label');
+const updateCheckLabel = byId<HTMLSpanElement>('update-check-label');
 const btnEmptyUpload = byId<HTMLButtonElement>('btn-empty-upload');
 const btnEmptyCamera = byId<HTMLButtonElement>('btn-empty-camera');
 const btnEmptySample = byId<HTMLButtonElement>('btn-empty-sample');
@@ -1307,6 +1322,63 @@ manager.subscribe((snap) => {
 });
 
 syncAnnotControls();
+appVersionLabel.textContent = `v${APP_VERSION}`;
+
+let availableUpdateVersion = '';
+
+async function runUpdateCheck(manual: boolean): Promise<void> {
+  if (manual) {
+    btnCheckUpdate.disabled = true;
+    updateCheckLabel.textContent = 'Memeriksa...';
+  }
+  try {
+    const res = await checkForAppUpdate();
+    if (res.status === 'update-available') {
+      availableUpdateVersion = res.release.version;
+      updateCheckLabel.textContent = 'Ada update';
+      if (!manual && getDismissedUpdateVersion() === res.release.version) {
+        return;
+      }
+      updateMessage.textContent = `Versi baru ${res.release.tagName} tersedia (terpasang v${res.currentVersion}).`;
+      btnDownloadUpdate.href = res.release.apkUrl;
+      updateBanner.hidden = false;
+    } else if (res.status === 'up-to-date') {
+      if (manual) {
+        updateBanner.hidden = true;
+      }
+      updateCheckLabel.textContent = 'Sudah terbaru';
+    } else if (res.status === 'offline') {
+      if (manual) {
+        updateCheckLabel.textContent = 'Sedang offline';
+      }
+    } else if (manual) {
+      updateCheckLabel.textContent = 'Gagal cek';
+    }
+  } finally {
+    if (manual) {
+      btnCheckUpdate.disabled = false;
+    }
+  }
+}
+
+btnCheckUpdate.addEventListener('click', () => {
+  void runUpdateCheck(true);
+});
+
+btnDismissUpdate.addEventListener('click', () => {
+  if (availableUpdateVersion) {
+    setDismissedUpdateVersion(availableUpdateVersion);
+  }
+  updateBanner.hidden = true;
+});
+
+btnDownloadUpdate.addEventListener('click', (e) => {
+  if (!isTauriRuntime()) return;
+  e.preventDefault();
+  void openExternalUrlNative(btnDownloadUpdate.href).catch(() => {
+    manager.setError('Gagal membuka tautan pembaruan APK.');
+  });
+});
 
 void initRustEngine().then((kind) => {
   document.documentElement.dataset.engine = kind;
@@ -1337,3 +1409,9 @@ void loadSavedWorkspace().then((saved) => {
     if (saved.activePageId) manager.selectPage(saved.activePageId);
   }
 });
+
+if (shouldAutoCheckUpdates()) {
+  window.setTimeout(() => {
+    void runUpdateCheck(false);
+  }, 1200);
+}
