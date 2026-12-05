@@ -28,7 +28,7 @@ export async function getDecodedSource(page: ScanPage): Promise<DecodedSourceCac
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image();
     el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error(`Gagal memuat sumber halaman ${page.name}`));
+    el.onerror = () => reject(new Error(`Failed to load source for page ${page.name}`));
     el.src = page.sourceDataUrl;
   });
 
@@ -36,7 +36,7 @@ export async function getDecodedSource(page: ScanPage): Promise<DecodedSourceCac
   offscreen.width = page.sourceWidth;
   offscreen.height = page.sourceHeight;
   const ctx = offscreen.getContext('2d');
-  if (!ctx) throw new Error('Kanvas 2D tidak tersedia.');
+  if (!ctx) throw new Error('2D canvas is unavailable.');
   ctx.drawImage(img, 0, 0, page.sourceWidth, page.sourceHeight);
   const imageData = ctx.getImageData(0, 0, page.sourceWidth, page.sourceHeight);
   offscreen.width = 0;
@@ -347,7 +347,7 @@ export async function renderPagesToLongImageBlob(
   },
 ): Promise<Blob> {
   if (pages.length === 0) {
-    throw new Error('Tidak ada halaman untuk digabung.');
+    throw new Error('No pages to stitch.');
   }
 
   const perPageMaxDim = pages.length > 6 ? 1200 : 1600;
@@ -386,7 +386,7 @@ export async function renderPagesToLongImageBlob(
     sheet.height = outHeight;
     try {
       const ctx = sheet.getContext('2d');
-      if (!ctx) throw new Error('Kanvas 2D tidak tersedia.');
+      if (!ctx) throw new Error('2D canvas is unavailable.');
 
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, outWidth, outHeight);

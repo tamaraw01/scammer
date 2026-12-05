@@ -77,7 +77,7 @@ function slugifyFilename(title: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9-_]+/g, '-')
     .replace(/^-+|-+$/g, '');
-  return cleaned || 'dokumen-pindai';
+  return cleaned || 'scanned-document';
 }
 
 async function triggerDownload(blob: Blob, filename: string): Promise<void> {
@@ -86,11 +86,11 @@ async function triggerDownload(blob: Blob, filename: string): Promise<void> {
       const bytes = new Uint8Array(await blob.arrayBuffer());
       const savedPath = await saveExportFileNative(bytes, filename);
       if (savedPath) {
-        showExportDone(`Tersimpan di: ${savedPath}`);
+        showExportDone(`Saved to: ${savedPath}`);
         return;
       }
     } catch (err) {
-      manager.setError(err instanceof Error ? err.message : 'Gagal menyimpan file ke penyimpanan perangkat.');
+      manager.setError(err instanceof Error ? err.message : 'Could not save file to device storage.');
       return;
     }
   }
@@ -103,7 +103,7 @@ async function triggerDownload(blob: Blob, filename: string): Promise<void> {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  showExportDone(`Berhasil diunduh: ${filename}`);
+  showExportDone(`Downloaded: ${filename}`);
 }
 
 const initialTheme = loadThemePreference();
@@ -294,7 +294,7 @@ function returnToHome(): void {
 
 function formatHistoryTime(ts: number): string {
   try {
-    return new Intl.DateTimeFormat('id-ID', {
+    return new Intl.DateTimeFormat('en-US', {
       day: '2-digit',
       month: 'short',
       hour: '2-digit',
@@ -317,7 +317,7 @@ function renderHistoryList(): void {
     const openBtn = document.createElement('button');
     openBtn.type = 'button';
     openBtn.className = 'history-open-btn';
-    openBtn.setAttribute('aria-label', `Buka dokumen ${doc.title}`);
+    openBtn.setAttribute('aria-label', `Open document ${doc.title}`);
 
     const thumb = document.createElement('img');
     thumb.className = 'history-thumb';
@@ -337,7 +337,8 @@ function renderHistoryList(): void {
     const metaEl = document.createElement('span');
     metaEl.className = 'history-meta';
     const when = formatHistoryTime(doc.updatedAt);
-    metaEl.textContent = when ? `${doc.pages.length} hal. · ${when}` : `${doc.pages.length} hal.`;
+    const pageWord = doc.pages.length === 1 ? 'page' : 'pages';
+    metaEl.textContent = when ? `${doc.pages.length} ${pageWord} · ${when}` : `${doc.pages.length} ${pageWord}`;
 
     info.append(titleEl, metaEl);
     openBtn.append(thumb, info);
@@ -350,7 +351,7 @@ function renderHistoryList(): void {
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'btn btn-small btn-danger-outline history-del-btn';
-    delBtn.setAttribute('aria-label', `Hapus riwayat ${doc.title}`);
+    delBtn.setAttribute('aria-label', `Delete ${doc.title} from history`);
     delBtn.innerHTML =
       '<svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M5.5 5.5 14.5 14.5M14.5 5.5 5.5 14.5"/></svg>';
     delBtn.addEventListener('click', async () => {
@@ -471,7 +472,7 @@ async function ingestFiles(files: FileList | File[], mode: 'new' | 'append' = in
 
   hideExportDone();
   manager.setError(null);
-  manager.setLoading(`Memuat ${list.length} gambar secara lokal...`);
+  manager.setLoading(`Loading ${list.length} ${list.length === 1 ? 'image' : 'images'} locally...`);
 
   const created: ScanPage[] = [];
   const errors: string[] = [];
@@ -483,7 +484,7 @@ async function ingestFiles(files: FileList | File[], mode: 'new' | 'append' = in
       page.thumbnailDataUrl = await generatePageThumbnail(page);
       created.push(page);
     } catch (err) {
-      errors.push(err instanceof Error ? err.message : `Gagal memuat ${file.name}`);
+      errors.push(err instanceof Error ? err.message : `Failed to load ${file.name}`);
     }
   }
 
@@ -861,7 +862,7 @@ function updateTorchUi(supported: boolean, active: boolean): void {
   torchEnabled = active;
   btnCameraTorch.hidden = !supported;
   btnCameraTorch.setAttribute('aria-pressed', active ? 'true' : 'false');
-  btnCameraTorch.textContent = active ? 'Kilat On' : 'Kilat';
+  btnCameraTorch.textContent = active ? 'Flash On' : 'Flash';
 }
 
 function stopCameraStream(): void {
@@ -888,7 +889,7 @@ async function openCameraModal(trigger: HTMLElement, mode: 'new' | 'append' = 'n
   }
 
   if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
-    cameraError.textContent = 'Kamera browser tidak tersedia di perangkat ini. Gunakan tombol Galeri.';
+    cameraError.textContent = 'Browser camera is unavailable on this device. Use the Gallery button instead.';
     cameraError.hidden = false;
     return;
   }
@@ -916,7 +917,7 @@ async function openCameraModal(trigger: HTMLElement, mode: 'new' | 'append' = 'n
         : null;
     updateTorchUi(Boolean(caps?.torch), false);
   } catch {
-    cameraError.textContent = 'Izin kamera ditolak atau kamera tidak ditemukan. Anda tetap bisa memilih file gambar dari Galeri.';
+    cameraError.textContent = 'Camera permission was denied or no camera was found. You can still choose image files from Gallery.';
     cameraError.hidden = false;
   }
 }
@@ -970,7 +971,7 @@ btnCaptureFrame.addEventListener('click', async () => {
   const blob = await new Promise<Blob | null>((resolve) => c.toBlob(resolve, 'image/jpeg', 0.92));
   closeCameraUiOnly();
   if (blob) {
-    const file = new File([blob], `kamera-${Date.now()}.jpg`, { type: 'image/jpeg' });
+    const file = new File([blob], `camera-${Date.now()}.jpg`, { type: 'image/jpeg' });
     await ingestFiles([file], targetMode);
   } else {
     popHistoryLayer('camera');
@@ -999,17 +1000,17 @@ function syncExportDialog(snap: WorkspaceSnapshot, resetFilename = false): void 
 
   const label = getFormatLabel(selectedExportFormat);
   if (isPdf) {
-    exportSummary.textContent = `${pageCount} halaman siap diekspor ke PDF secara lokal`;
-    btnConfirmExport.textContent = 'Unduh PDF';
+    exportSummary.textContent = `${pageCount} ${pageCount === 1 ? 'page' : 'pages'} ready to export to PDF locally`;
+    btnConfirmExport.textContent = 'Download PDF';
   } else if (multiImage && selectedExportScope === 'zip') {
-    exportSummary.textContent = `${pageCount} halaman ke arsip ZIP (${label})`;
-    btnConfirmExport.textContent = 'Unduh ZIP';
+    exportSummary.textContent = `${pageCount} pages into a ZIP archive (${label})`;
+    btnConfirmExport.textContent = 'Download ZIP';
   } else if (multiImage && selectedExportScope === 'long') {
-    exportSummary.textContent = `${pageCount} halaman digabung jadi 1 gambar ${label}`;
-    btnConfirmExport.textContent = `Unduh ${label}`;
+    exportSummary.textContent = `${pageCount} pages stitched into 1 ${label} image`;
+    btnConfirmExport.textContent = `Download ${label}`;
   } else {
-    exportSummary.textContent = `Halaman ${activeIdx + 1} ke ${label} secara lokal`;
-    btnConfirmExport.textContent = `Unduh ${label}`;
+    exportSummary.textContent = `Page ${activeIdx + 1} as ${label} locally`;
+    btnConfirmExport.textContent = `Download ${label}`;
   }
 }
 
@@ -1092,7 +1093,7 @@ exportForm.addEventListener('submit', async (e) => {
 
   try {
     if (format === 'pdf') {
-      manager.setLoading(`Menyusun PDF (${snap.pages.length} halaman)...`);
+      manager.setLoading(`Building PDF (${snap.pages.length} ${snap.pages.length === 1 ? 'page' : 'pages'})...`);
       const options: PdfExportOptions = {
         ...DEFAULT_PDF_OPTIONS,
         filename,
@@ -1114,7 +1115,7 @@ exportForm.addEventListener('submit', async (e) => {
 
     const label = getFormatLabel(format);
     if (snap.pages.length > 1 && scope === 'zip') {
-      manager.setLoading(`Menyiapkan ZIP ${label} (${snap.pages.length} halaman)...`);
+      manager.setLoading(`Preparing ${label} ZIP (${snap.pages.length} pages)...`);
       const stem = stripExportExtension(filename);
       const entries = [];
       for (let i = 0; i < snap.pages.length; i++) {
@@ -1135,7 +1136,7 @@ exportForm.addEventListener('submit', async (e) => {
     }
 
     if (snap.pages.length > 1 && scope === 'long') {
-      manager.setLoading(`Menggabung ${snap.pages.length} halaman ke ${label}...`);
+      manager.setLoading(`Stitching ${snap.pages.length} pages into ${label}...`);
       const longBlob = await renderPagesToLongImageBlob(snap.pages, format, {
         quality,
         watermark,
@@ -1145,7 +1146,7 @@ exportForm.addEventListener('submit', async (e) => {
     }
 
     const active = snap.pages.find((p) => p.id === snap.activePageId) ?? snap.pages[0];
-    manager.setLoading(`Menyiapkan file ${label}...`);
+    manager.setLoading(`Preparing ${label} file...`);
     const single = await renderPageToImageBlob(active, format, {
       maxDim: 1800,
       quality,
@@ -1154,7 +1155,7 @@ exportForm.addEventListener('submit', async (e) => {
     const outBlob = single.blob.type ? single.blob : new Blob([single.blob], { type: getFormatMime(format) });
     await triggerDownload(outBlob, filename);
   } catch (err) {
-    manager.setError(err instanceof Error ? err.message : 'Gagal mengekspor dokumen.');
+    manager.setError(err instanceof Error ? err.message : 'Failed to export document.');
   } finally {
     manager.setLoading(null);
   }
@@ -1170,13 +1171,13 @@ function renderPageList(snap: WorkspaceSnapshot): void {
     const selectBtn = document.createElement('button');
     selectBtn.type = 'button';
     selectBtn.className = 'page-select-btn';
-    selectBtn.setAttribute('aria-label', `Pilih halaman ${index + 1}`);
+    selectBtn.setAttribute('aria-label', `Select page ${index + 1}`);
 
     const img = document.createElement('img');
     img.className = 'page-thumb';
     img.width = 140;
     img.height = 186;
-    img.alt = `Pratinjau halaman ${index + 1}`;
+    img.alt = `Page ${index + 1} preview`;
     img.src = page.thumbnailDataUrl || page.sourceDataUrl;
 
     const metaPill = document.createElement('span');
@@ -1198,8 +1199,8 @@ function renderPageList(snap: WorkspaceSnapshot): void {
     btnUp.innerHTML =
       '<svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M10 15V5M5.5 9.5 10 5l4.5 4.5"/></svg>';
     btnUp.disabled = index === 0;
-    btnUp.title = 'Naik';
-    btnUp.setAttribute('aria-label', `Pindah halaman ${index + 1} naik`);
+    btnUp.title = 'Move up';
+    btnUp.setAttribute('aria-label', `Move page ${index + 1} up`);
     btnUp.addEventListener('click', () => manager.movePage(page.id, -1));
 
     const btnDown = document.createElement('button');
@@ -1208,8 +1209,8 @@ function renderPageList(snap: WorkspaceSnapshot): void {
     btnDown.innerHTML =
       '<svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M10 5v10M5.5 10.5 10 15l4.5-4.5"/></svg>';
     btnDown.disabled = index === snap.pages.length - 1;
-    btnDown.title = 'Turun';
-    btnDown.setAttribute('aria-label', `Pindah halaman ${index + 1} turun`);
+    btnDown.title = 'Move down';
+    btnDown.setAttribute('aria-label', `Move page ${index + 1} down`);
     btnDown.addEventListener('click', () => manager.movePage(page.id, 1));
 
     const btnDup = document.createElement('button');
@@ -1217,8 +1218,8 @@ function renderPageList(snap: WorkspaceSnapshot): void {
     btnDup.className = 'btn btn-small btn-secondary';
     btnDup.innerHTML =
       '<svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><rect x="7" y="7" width="9" height="9"/><path d="M13 7V4H4v9h3"/></svg>';
-    btnDup.title = 'Duplikat';
-    btnDup.setAttribute('aria-label', `Duplikat halaman ${index + 1}`);
+    btnDup.title = 'Duplicate';
+    btnDup.setAttribute('aria-label', `Duplicate page ${index + 1}`);
     btnDup.addEventListener('click', () => manager.duplicatePage(page.id, () => makeId('page')));
 
     const btnDel = document.createElement('button');
@@ -1226,8 +1227,8 @@ function renderPageList(snap: WorkspaceSnapshot): void {
     btnDel.className = 'btn btn-small btn-danger-outline';
     btnDel.innerHTML =
       '<svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M5.5 5.5 14.5 14.5M14.5 5.5 5.5 14.5"/></svg>';
-    btnDel.title = 'Hapus';
-    btnDel.setAttribute('aria-label', `Hapus halaman ${index + 1}`);
+    btnDel.title = 'Delete';
+    btnDel.setAttribute('aria-label', `Delete page ${index + 1}`);
     btnDel.addEventListener('click', () => manager.deletePage(page.id));
 
     actions.append(btnUp, btnDown, btnDup, btnDel);
@@ -1247,12 +1248,12 @@ function renderAnnotationList(page: ScanPage): void {
     const firstLine = ann.kind === 'text' ? ann.text.trim().split('\n')[0] : '';
     const label =
       ann.kind === 'redact'
-        ? `Redaksi #${idx + 1}`
+        ? `Redaction #${idx + 1}`
         : ann.kind === 'ink'
-          ? `Tinta #${idx + 1}`
+          ? `Ink #${idx + 1}`
           : firstLine
             ? `"${firstLine}"`
-            : 'Teks baru';
+            : 'New text';
 
     if (ann.kind === 'text') {
       const jumpBtn = document.createElement('button');
@@ -1278,8 +1279,8 @@ function renderAnnotationList(page: ScanPage): void {
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'btn btn-small btn-danger-outline';
-    delBtn.textContent = 'Hapus';
-    delBtn.setAttribute('aria-label', `Hapus ${label}`);
+    delBtn.textContent = 'Delete';
+    delBtn.setAttribute('aria-label', `Delete ${label}`);
     delBtn.addEventListener('click', () => {
       manager.removeAnnotation(page.id, ann.id);
       void refreshThumbnail(page.id);
@@ -1370,7 +1371,7 @@ manager.subscribe((snap) => {
   }
   const isDark = snap.theme === 'dark';
   btnTheme.setAttribute('aria-pressed', isDark ? 'true' : 'false');
-  btnTheme.setAttribute('aria-label', isDark ? 'Aktifkan mode terang' : 'Aktifkan mode gelap');
+  btnTheme.setAttribute('aria-label', isDark ? 'Switch to light mode' : 'Switch to dark mode');
   themeIcon.innerHTML = isDark
     ? '<circle cx="10" cy="10" r="3.2"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"/>'
     : '<path d="M14.8 12.6A5.8 5.8 0 0 1 7.4 5.2a6 6 0 1 0 7.4 7.4z"/>';
@@ -1381,7 +1382,7 @@ manager.subscribe((snap) => {
   docTitleField.hidden = !inWorkspace;
   btnExport.hidden = !inWorkspace;
   btnExport.disabled = !inWorkspace;
-  btnPagesDrawer.textContent = `Hal. (${snap.pages.length})`;
+  btnPagesDrawer.textContent = `Pages (${snap.pages.length})`;
   btnPagesDrawer.hidden = !inWorkspace;
   pageCountBadge.textContent = String(snap.pages.length);
 
@@ -1429,7 +1430,7 @@ manager.subscribe((snap) => {
       cropStatus.dataset.detected = active.detectionConfidence === 'detected' ? 'true' : 'false';
       cropStatusText.textContent =
         active.detectionConfidence === 'detected'
-          ? `Tepi otomatis (${active.sourceWidth}x${active.sourceHeight})`
+          ? `Auto edges (${active.sourceWidth}x${active.sourceHeight})`
           : `Manual (${active.sourceWidth}x${active.sourceHeight})`;
 
       for (const [presetId, btn] of filterButtons.entries()) {
@@ -1487,7 +1488,7 @@ async function runSilentUpdateCheck(): Promise<void> {
   if (res.status !== 'update-available') return;
   availableUpdateVersion = res.release.version;
   if (getDismissedUpdateVersion() === res.release.version) return;
-  updateMessage.textContent = `Versi baru ${res.release.tagName} tersedia (terpasang v${res.currentVersion}).`;
+  updateMessage.textContent = `Update ${res.release.tagName} is available (installed v${res.currentVersion}).`;
   btnDownloadUpdate.href = res.release.apkUrl;
   updateBanner.hidden = false;
 }
@@ -1509,7 +1510,7 @@ btnDownloadUpdate.addEventListener('click', (e) => {
   if (!isTauriRuntime()) return;
   e.preventDefault();
   void openExternalUrlNative(btnDownloadUpdate.href).catch(() => {
-    manager.setError('Gagal membuka tautan pembaruan APK.');
+    manager.setError('Could not open the APK download link.');
   });
 });
 

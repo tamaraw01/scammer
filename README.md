@@ -3,18 +3,17 @@
 # Scammer
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-181A19.svg)](LICENSE)
-[![Release v1.3.0](https://img.shields.io/github/v/release/tamaraw01/scammer?color=B82218)](https://github.com/tamaraw01/scammer/releases/latest)
+[![Release v1.3.1](https://img.shields.io/github/v/release/tamaraw01/scammer?color=B82218)](https://github.com/tamaraw01/scammer/releases/latest)
 [![Web PWA](https://img.shields.io/badge/Web_PWA-tamaraw01.github.io-0D5E0A)](https://tamaraw01.github.io/scammer/)
 
 **Free, offline, open-source document scanner & CamScanner alternative without watermarks, accounts, or ads.**
-**Aplikasi scan dokumen ke PDF, JPEG, PNG, dan WebP gratis tanpa watermark dan tanpa upload server.**
 
 Scammer runs 100% locally on your device using a zero-dependency Rust core (`crates/scammer-core`). Use it directly in any desktop or mobile browser via WebAssembly (installable PWA) or install the native Android APK (**3.9 MB** ARM64 via Tauri v2). Every edge detection pass, perspective warp, shadow removal filter, canvas annotation, and PDF build runs offline on your hardware.
 
 ## Use & Install
 
 - **Web App & Offline PWA:** [https://tamaraw01.github.io/scammer/](https://tamaraw01.github.io/scammer/) (works offline once loaded and installs cleanly to your home screen)
-- **Android APK (`v1.3.0`, 3.9 MB ARM64):** [Download scammer-android-arm64.apk](https://github.com/tamaraw01/scammer/releases/download/v1.3.0/scammer-android-arm64.apk) or open [GitHub Releases](https://github.com/tamaraw01/scammer/releases/latest)
+- **Android APK (`v1.3.1`, 3.9 MB ARM64):** [Download scammer-android-arm64.apk](https://github.com/tamaraw01/scammer/releases/download/v1.3.1/scammer-android-arm64.apk) or open [GitHub Releases](https://github.com/tamaraw01/scammer/releases/latest)
 - **Auto-Updates on Android:** Track releases in [Obtainium](https://github.com/ImranR98/Obtainium) using `https://github.com/tamaraw01/scammer`; the app also checks GitHub Releases silently on startup and displays an update banner when a newer tag is available.
 
 ## Scammer vs Typical Cloud Scanners
@@ -30,10 +29,10 @@ Scammer runs 100% locally on your device using a zero-dependency Rust core (`cra
 ## Capabilities
 
 - **4-Corner Edge Detection & Perspective Warp:** Automatic Sobel gradient boundary detection (`scammer_core::geometry`) with draggable 44px touch targets, keyboard arrow-key nudging, magnifier loupe, 3x3 homography + bilinear resampling, and 2-page book spread splitting.
-- **9 Document Filters (`scammer_core::filters`):** `Asli`, `Smart HD`, `Magic Enhance`, `Cerahkan`, `Hapus Bayangan`, `Abu-Abu`, `Hitam & Putih`, `Hemat Tinta`, and `Tajamkan`, using per-channel separable morphological closing (`Dilate -> Erode` via `O(N)` monotonic deque) illumination normalization to remove sharp paper/hand shadows without halos, plus an in-place 2-row unsharp mask.
+- **9 Document Filters (`scammer_core::filters`):** `Original`, `Smart HD`, `Enhance`, `Brighten`, `Deshadow`, `Grayscale`, `B&W`, `Ink Save`, and `Sharpen`, using per-channel separable morphological closing (`Dilate -> Erode` via `O(N)` monotonic deque) illumination normalization to remove sharp paper/hand shadows without halos, plus an in-place 2-row unsharp mask.
 - **Full-Screen Scanner Viewfinder & Live Annotations:** Edge-to-edge camera viewfinder with framing guides and optional torch toggle, plus live-preview ink strokes, solid redaction blocks, and inline multi-line canvas text notes.
 - **Unified Multi-Format Export (`scammer_core::pdf` + Local Packagers):** Single export button supporting `%PDF-1.4` (`DCTDecode`, A4 / Letter / Auto-fit page sizing, margins), JPEG, PNG, and WebP, with single-page, multi-page ZIP archive, or stitched long-image output plus quality and custom text watermark controls.
-- **Multi-Document History & Android Ergonomics:** Indonesian UI, WCAG AA contrast Light and Dark themes, multi-document IndexedDB `Riwayat` persistence, Android hardware Back navigation (`popstate` layer stack), Android 15 safe-area insets, and silent background GitHub Releases APK update checks.
+- **Multi-Document History & Android Ergonomics:** Global English UI, WCAG AA contrast Light and Dark themes, multi-document IndexedDB `History` persistence, Android hardware Back navigation (`popstate` layer stack), Android 15 safe-area insets, and silent background GitHub Releases APK update checks.
 
 ## Architecture
 

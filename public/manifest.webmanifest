@@ -1,7 +1,7 @@
 {
   "name": "Scammer",
   "short_name": "Scammer",
-  "description": "Scan dokumen dari kamera ke PDF, JPG, PNG, atau WebP gratis, offline, tanpa watermark dan tanpa upload server.",
+  "description": "Free offline document scanner from camera to PDF, JPEG, PNG, or WebP with no watermarks and no server uploads.",
   "categories": ["utilities", "productivity"],
   "start_url": "./",
   "scope": "./",

@@ -23,15 +23,15 @@ export interface FilterMeta {
 }
 
 export const FILTER_META: readonly FilterMeta[] = [
-  { id: 'original', label: 'Asli', description: 'Warna asli' },
-  { id: 'smart_hd', label: 'Smart HD', description: 'Latar bersih & teks tegas' },
-  { id: 'enhance', label: 'Enhance', description: 'Kontras & warna hidup' },
-  { id: 'brighten', label: 'Cerahkan', description: 'Terangkan foto redup' },
-  { id: 'deshadow', label: 'Bayangan', description: 'Hilangkan bayangan' },
-  { id: 'grayscale', label: 'Abu-Abu', description: 'Monokrom halus' },
-  { id: 'bw', label: 'B&W', description: 'Hitam putih biner' },
-  { id: 'ink_save', label: 'Tinta', description: 'Hemat tinta cetak' },
-  { id: 'sharpen', label: 'Tajam', description: 'Perjelas tepi huruf' },
+  { id: 'original', label: 'Original', description: 'Original color' },
+  { id: 'smart_hd', label: 'Smart HD', description: 'Clean paper and crisp text' },
+  { id: 'enhance', label: 'Enhance', description: 'Vivid contrast and color' },
+  { id: 'brighten', label: 'Brighten', description: 'Lift dim photos' },
+  { id: 'deshadow', label: 'Deshadow', description: 'Remove paper shadows' },
+  { id: 'grayscale', label: 'Grayscale', description: 'Smooth monochrome' },
+  { id: 'bw', label: 'B&W', description: 'Binary black and white' },
+  { id: 'ink_save', label: 'Ink Save', description: 'Lighter print density' },
+  { id: 'sharpen', label: 'Sharpen', description: 'Crisp letter edges' },
 ];
 
 export interface Adjustments {
@@ -119,13 +119,13 @@ export interface PdfExportOptions extends WatermarkOptions {
 }
 
 export const DEFAULT_PDF_OPTIONS: PdfExportOptions = {
-  filename: 'dokumen-pindai.pdf',
+  filename: 'scanned-document.pdf',
   pageSize: 'a4',
   orientation: 'auto',
   marginPt: 18,
   jpegQuality: 0.88,
   watermarkEnabled: false,
-  watermarkText: 'SALINAN',
+  watermarkText: 'COPY',
   watermarkOpacity: 0.18,
   watermarkTiled: false,
 };

@@ -154,7 +154,7 @@ export function createAnnotOverlay(
 
     const displayEl = box.querySelector<HTMLDivElement>('.annot-text-display');
     const inputEl = box.querySelector<HTMLTextAreaElement>('.annot-text-input');
-    const lines = (currentText || 'Ketik teks...').replace(/\r\n/g, '\n').split('\n');
+    const lines = (currentText || 'Type text...').replace(/\r\n/g, '\n').split('\n');
 
     let maxLineW = 72;
     if (measureCtx) {
@@ -314,23 +314,23 @@ export function createAnnotOverlay(
     const handleBtn = document.createElement('button');
     handleBtn.type = 'button';
     handleBtn.className = 'annot-text-handle';
-    handleBtn.setAttribute('aria-label', 'Geser posisi teks');
-    handleBtn.title = 'Geser';
+    handleBtn.setAttribute('aria-label', 'Drag text position');
+    handleBtn.title = 'Move';
     handleBtn.innerHTML =
       '<svg class="annot-mini-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 2v12M2 8h12M6 4 8 2l2 2M6 12l2 2 2-2M4 6 2 8l2 2M12 6l2 2-2 2"/></svg>';
 
     const doneBtn = document.createElement('button');
     doneBtn.type = 'button';
     doneBtn.className = 'annot-text-done';
-    doneBtn.setAttribute('aria-label', 'Selesai edit teks');
-    doneBtn.title = 'Selesai';
+    doneBtn.setAttribute('aria-label', 'Finish editing text');
+    doneBtn.title = 'Done';
     doneBtn.textContent = '✓';
 
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'annot-text-del';
-    delBtn.setAttribute('aria-label', 'Hapus teks');
-    delBtn.title = 'Hapus';
+    delBtn.setAttribute('aria-label', 'Delete text');
+    delBtn.title = 'Delete';
     delBtn.textContent = '×';
 
     bar.append(handleBtn, doneBtn, delBtn);
@@ -339,13 +339,13 @@ export function createAnnotOverlay(
     display.className = 'annot-text-display';
     display.tabIndex = 0;
     display.setAttribute('role', 'button');
-    display.setAttribute('aria-label', 'Ketuk untuk edit atau seret teks');
+    display.setAttribute('aria-label', 'Tap to edit or drag text');
 
     const ta = document.createElement('textarea');
     ta.className = 'annot-text-input';
     ta.rows = 1;
-    ta.placeholder = 'Ketik teks...';
-    ta.setAttribute('aria-label', 'Isi teks anotasi');
+    ta.placeholder = 'Type text...';
+    ta.setAttribute('aria-label', 'Annotation text content');
 
     box.append(bar, display, ta);
 
@@ -582,7 +582,7 @@ export function createAnnotOverlay(
       const display = box.querySelector<HTMLDivElement>('.annot-text-display');
       const ta = box.querySelector<HTMLTextAreaElement>('.annot-text-input');
       if (display) {
-        display.textContent = item.text || 'Ketik teks...';
+        display.textContent = item.text || 'Type text...';
       }
       if (ta && (document.activeElement !== ta || ta.value !== item.text)) {
         ta.value = item.text;

@@ -145,6 +145,7 @@ async function run() {
     const seoAudit = await page.evaluate(() => {
       const desc = document.querySelector('meta[name="description"]')?.getAttribute('content') || '';
       const canonical = document.querySelector('link[rel="canonical"]')?.getAttribute('href') || '';
+      const ogLocale = document.querySelector('meta[property="og:locale"]')?.getAttribute('content') || '';
       const ogTitle = document.querySelector('meta[property="og:title"]')?.getAttribute('content') || '';
       const ogImg = document.querySelector('meta[property="og:image"]')?.getAttribute('content') || '';
       const twCard = document.querySelector('meta[name="twitter:card"]')?.getAttribute('content') || '';
@@ -161,10 +162,11 @@ async function run() {
         href: a.getAttribute('href') || '',
         rel: a.getAttribute('rel') || '',
       }));
-      return { desc, canonical, ogTitle, ogImg, twCard, ldJson, headings, skippedHeading, extLinks };
+      return { desc, canonical, ogLocale, ogTitle, ogImg, twCard, ldJson, headings, skippedHeading, extLinks };
     });
-    assert.ok(seoAudit.desc.includes('watermark'), 'meta description should mention no watermark');
+    assert.ok(seoAudit.desc.toLowerCase().includes('watermark'), 'meta description should mention no watermark');
     assert.equal(seoAudit.canonical, 'https://tamaraw01.github.io/scammer/');
+    assert.equal(seoAudit.ogLocale, 'en_US');
     assert.ok(seoAudit.ogTitle.includes('Scammer'));
     assert.equal(seoAudit.ogImg, 'https://tamaraw01.github.io/scammer/og-image.png');
     assert.equal(seoAudit.twCard, 'summary_large_image');
@@ -242,12 +244,17 @@ async function run() {
       const hasMain = Boolean(document.querySelector('main'));
       const hasHeader = Boolean(document.querySelector('header'));
       const hasEmDash = document.body.innerText.includes('—');
+      const indonesianUiMatch =
+        document.body.innerText.match(
+          /\b(Pemindai|Halaman|Unduh|Potong|Anotasi|Tutup|Bayangan|Riwayat|Kamera|Terapkan|Galeri|Kilat)\b/i
+        )?.[0] || null;
       const camCursor = getComputedStyle(document.getElementById('btn-empty-camera')).cursor;
       const disabledCursor = getComputedStyle(document.getElementById('btn-export')).cursor;
-      return { h1s, lang, title, viewport, hasMain, hasHeader, hasEmDash, camCursor, disabledCursor };
+      return { h1s, lang, title, viewport, hasMain, hasHeader, hasEmDash, indonesianUiMatch, camCursor, disabledCursor };
     });
 
-    assert.equal(docAudit.lang, 'id');
+    assert.equal(docAudit.lang, 'en');
+    assert.equal(docAudit.indonesianUiMatch, null, `Unexpected Indonesian UI token left in DOM: ${docAudit.indonesianUiMatch}`);
     assert.ok(docAudit.title.includes('Scammer'));
     assert.equal(docAudit.h1s, 1);
     assert.equal(docAudit.hasMain, true);
@@ -321,7 +328,7 @@ async function run() {
       ctx.fill();
       ctx.fillStyle = '#181A1B';
       ctx.font = 'bold 28px sans-serif';
-      ctx.fillText('NOTA PENGIRIMAN', -250, -340);
+      ctx.fillText('DELIVERY RECEIPT', -250, -340);
       ctx.fillRect(-250, -240, 220, 14);
       ctx.fillRect(40, -240, 200, 14);
       ctx.restore();
@@ -339,14 +346,14 @@ async function run() {
     assert.equal(await page.isVisible('#panel-crop'), true);
     assert.equal(await page.locator('#page-list li').count(), 1);
     const statusInitial = await page.textContent('#crop-status-text');
-    assert.ok(statusInitial?.includes('Tepi otomatis'));
+    assert.ok(statusInitial?.includes('Auto edges'));
     evidence.push(`Upload shaded document via #file-input auto-detects edges (${statusInitial?.trim()}).`);
 
     // 3. Crop controls, keyboard arrow nudge, book spread split
     await page.click('#btn-full-frame');
     assert.ok((await page.textContent('#crop-status-text'))?.includes('Manual'));
     await page.click('#btn-auto-detect');
-    assert.ok((await page.textContent('#crop-status-text'))?.includes('Tepi otomatis'));
+    assert.ok((await page.textContent('#crop-status-text'))?.includes('Auto edges'));
 
     const tlHandle = page.locator('[data-corner-index="0"]');
     const beforeVal = await tlHandle.getAttribute('aria-valuetext');
@@ -439,42 +446,42 @@ async function run() {
       window.__annotObs = obs;
     });
 
-    // 5a. Redaksi live drag preview + commit stamp FX
+    // 5a. Redact live drag preview + commit stamp FX
     await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.2);
     await page.mouse.down();
     await page.mouse.move(box.x + box.width * 0.62, box.y + box.height * 0.34, { steps: 4 });
     assert.equal(await page.getAttribute('#annot-layer', 'data-drawing'), 'true');
-    assert.ok((await countLiveCanvasPixels()) > 50, 'Redaksi drag should render live preview pixels on #annot-live-canvas');
+    assert.ok((await countLiveCanvasPixels()) > 50, 'Redact drag should render live preview pixels on #annot-live-canvas');
     await saveShot('shot-annot-live-redact.png');
     await page.mouse.up();
     assert.equal(await page.locator('#annot-list li').count(), 1);
 
-    // 5b. Tinta live drag stroke preview + commit stamp FX
+    // 5b. Ink live drag stroke preview + commit stamp FX
     await page.click('[data-annot-tool="ink"]');
     await page.mouse.move(box.x + box.width * 0.25, box.y + box.height * 0.44);
     await page.mouse.down();
     await page.mouse.move(box.x + box.width * 0.56, box.y + box.height * 0.5, { steps: 6 });
     assert.equal(await page.getAttribute('#annot-layer', 'data-drawing'), 'true');
-    assert.ok((await countLiveCanvasPixels()) > 20, 'Tinta drag should render live ink stroke on #annot-live-canvas');
+    assert.ok((await countLiveCanvasPixels()) > 20, 'Ink drag should render live ink stroke on #annot-live-canvas');
     await saveShot('shot-annot-live-ink.png');
     await page.mouse.up();
     assert.equal(await page.locator('#annot-list li').count(), 2);
 
-    // 5c. Teks inline multi-line editing on document, live color/size sync, drag move, re-edit, empty auto-discard & delete
+    // 5c. Inline multi-line text editing on document, live color/size sync, drag move, re-edit, empty auto-discard & delete
     assert.equal(await page.locator('#input-annot-text').count(), 0, 'Sidebar text input should not exist');
     await page.click('[data-annot-tool="text"]');
     await page.mouse.move(box.x + box.width * 0.34, box.y + box.height * 0.62);
     assert.equal(await page.getAttribute('#annot-layer', 'data-preview-active'), 'true');
-    assert.ok((await countLiveCanvasPixels()) > 10, 'Teks hover should render animated insertion caret on #annot-live-canvas');
+    assert.ok((await countLiveCanvasPixels()) > 10, 'Text hover should render animated insertion caret on #annot-live-canvas');
 
     await page.mouse.click(box.x + box.width * 0.34, box.y + box.height * 0.62);
     const activeTextarea = page.locator('.annot-text-input:not([hidden])');
     await activeTextarea.waitFor({ state: 'visible' });
     assert.equal(await activeTextarea.evaluate((el) => document.activeElement === el), true, 'New inline text box should receive immediate focus');
 
-    await page.keyboard.type('LUNAS');
+    await page.keyboard.type('PAID');
     await page.keyboard.press('Enter');
-    await page.keyboard.type('05 Des 2026');
+    await page.keyboard.type('Dec 05, 2026');
 
     await page.click('[data-annot-color="#B82218"]');
     await page.locator('#slider-annot-size').fill('28');
@@ -501,14 +508,14 @@ async function run() {
     await page.click('.annot-text-done');
     assert.equal(await page.locator('.annot-text-input:visible').count(), 0);
     assert.equal(await page.locator('#annot-list li').count(), 3);
-    assert.ok((await page.locator('.annot-text-display').first().textContent())?.includes('05 Des 2026'));
+    assert.ok((await page.locator('.annot-text-display').first().textContent())?.includes('Dec 05, 2026'));
 
     // Re-open by clicking text on canvas and edit via Escape
     await page.locator('.annot-text-display').first().click();
     await activeTextarea.waitFor({ state: 'visible' });
     await page.keyboard.type(' OK');
     await page.keyboard.press('Escape');
-    assert.ok((await page.locator('.annot-text-display').first().textContent())?.includes('05 Des 2026 OK'));
+    assert.ok((await page.locator('.annot-text-display').first().textContent())?.includes('Dec 05, 2026 OK'));
 
     // Clicking blank area then Escape without typing auto-discards empty draft
     await page.mouse.click(box.x + box.width * 0.18, box.y + box.height * 0.82);
@@ -534,19 +541,19 @@ async function run() {
     assert.equal(await page.locator('#annot-list li').count(), 1);
     await page.click('#btn-clear-annot');
     assert.equal(await page.locator('#annot-list li').count(), 0);
-    evidence.push('Annotate panel: inline multi-line text, drag handle reposition, re-edit, empty-draft auto-discard, on-canvas delete, and Redaksi/Tinta animations verified.');
+    evidence.push('Annotate panel: inline multi-line text, drag handle reposition, re-edit, empty-draft auto-discard, on-canvas delete, and Redact/Ink animations verified.');
 
     // 6. Rotate, page reorder/duplicate/delete
     await page.click('#btn-rotate-right');
     await page.click('#btn-rotate-left');
-    await page.locator('.page-card').first().getByRole('button', { name: /Duplikat/ }).click();
+    await page.locator('.page-card').first().getByRole('button', { name: /Duplicate/ }).click();
     assert.equal(await page.locator('#page-list li').count(), 3);
-    await page.locator('.page-card').first().getByRole('button', { name: /turun/i }).click();
-    await page.locator('.page-card').nth(1).getByRole('button', { name: /Hapus/ }).click();
+    await page.locator('.page-card').first().getByRole('button', { name: /down/i }).click();
+    await page.locator('.page-card').nth(1).getByRole('button', { name: /Delete/ }).click();
     assert.equal(await page.locator('#page-list li').count(), 2);
     evidence.push('Page stack controls: rotate left/right, duplicate, reorder down, and delete leaving 2 pages.');
 
-    // 7. Workspace + Kamera triggers fullscreen camera and closes cleanly via Escape
+    // 7. Workspace + Camera triggers fullscreen camera and closes cleanly via Escape
     await page.click('#btn-add-camera');
     assert.equal(await page.evaluate(() => document.getElementById('camera-dialog').open), true);
     await page.waitForSelector('#camera-error:not([hidden])');
@@ -558,7 +565,7 @@ async function run() {
     // 8. Unified multi-format Export modal (JPEG active, PNG, WebP, JPEG ZIP, JPEG long stitched, PDF A4 + watermark)
     await page.click('#btn-export');
     assert.equal(await page.evaluate(() => document.getElementById('export-dialog').open), true);
-    assert.ok((await page.textContent('#export-summary'))?.includes('2 halaman'));
+    assert.ok((await page.textContent('#export-summary'))?.includes('2 pages'));
     assert.equal(await page.isVisible('#export-pdf-options'), true);
     assert.equal(await page.isVisible('#export-scope-group'), false);
 
@@ -612,7 +619,7 @@ async function run() {
     await page.click('[data-export-format="jpeg"]');
     await page.selectOption('#export-scope', 'zip');
     assert.ok((await page.inputValue('#export-filename')).endsWith('.zip'));
-    assert.equal((await page.textContent('#btn-confirm-export'))?.trim(), 'Unduh ZIP');
+    assert.equal((await page.textContent('#btn-confirm-export'))?.trim(), 'Download ZIP');
     const zipPromise = page.waitForEvent('download');
     await page.click('#btn-confirm-export');
     const zipDownload = await zipPromise;
@@ -648,7 +655,7 @@ async function run() {
     assert.ok((await page.inputValue('#export-filename')).endsWith('.pdf'));
     await page.selectOption('#export-page-size', 'a4');
     await page.check('#export-watermark-enabled');
-    await page.fill('#export-watermark-text', 'ARSIP');
+    await page.fill('#export-watermark-text', 'ARCHIVE');
     const pdfDownloadPromise = page.waitForEvent('download');
     await page.click('#btn-confirm-export');
     const pdfDownload = await pdfDownloadPromise;
@@ -659,7 +666,7 @@ async function run() {
     assert.ok(pdfText.includes('/MediaBox [0 0 595 842]'));
     evidence.push('Unified #btn-export dialog verified: JPEG single, PNG, WebP, multi-page ZIP (-01.jpg/-02.jpg), stitched long JPEG, and 2-page A4 PDF with watermark.');
 
-    // 8g. Return-to-Home, multi-document Riwayat cards, hardware back stack, and delete
+    // 8g. Return-to-Home, multi-document History cards, hardware back stack, and delete
     await page.waitForSelector('#export-done-banner:not([hidden])');
     assert.ok((await page.textContent('#export-done-message'))?.includes('.pdf'));
     await page.click('#btn-export-go-home');
@@ -668,13 +675,13 @@ async function run() {
     await page.waitForSelector('#history-section:not([hidden])');
     assert.equal(await page.locator('#history-list li').count(), 1);
 
-    // Upload a second independent scan and ensure first stays preserved in Riwayat
+    // Upload a second independent scan and ensure first stays preserved in History
     const tmpDoc2 = path.join(os.tmpdir(), 'shaded-doc-2.png');
     await fs.writeFile(tmpDoc2, Buffer.from(shadedB64, 'base64'));
     await page.setInputFiles('#file-input', tmpDoc2);
     await page.waitForSelector('#workspace-shell:not([hidden])');
     await fs.unlink(tmpDoc2);
-    await page.fill('#doc-title-input', 'Kontrak Baru');
+    await page.fill('#doc-title-input', 'New Contract');
     await page.dispatchEvent('#doc-title-input', 'input');
     await page.waitForTimeout(350);
 
@@ -685,10 +692,10 @@ async function run() {
     assert.equal(await page.locator('#history-list li').count(), 2);
     await saveShot('shot-home-history.png');
 
-    // Open Kontrak Baru from Riwayat, open Export modal, press Back twice (Export -> Workspace -> Home)
+    // Open New Contract from History, open Export modal, press Back twice (Export -> Workspace -> Home)
     await page.locator('.history-open-btn').first().click();
     await page.waitForSelector('#workspace-shell:not([hidden])');
-    assert.equal(await page.inputValue('#doc-title-input'), 'Kontrak Baru');
+    assert.equal(await page.inputValue('#doc-title-input'), 'New Contract');
     await page.click('#btn-export');
     assert.equal(await page.evaluate(() => document.getElementById('export-dialog').open), true);
     await page.goBack();
@@ -703,14 +710,14 @@ async function run() {
     await page.locator('.history-open-btn').first().click();
     await page.waitForSelector('#workspace-shell:not([hidden])');
     await fs.unlink(tmpDoc1);
-    evidence.push('Multi-document Riwayat & hardware Back stack verified: 2 independent docs preserved, goBack cascades Export->Workspace->Home, delete updates IDB list.');
+    evidence.push('Multi-document History & hardware Back stack verified: 2 independent docs preserved, goBack cascades Export->Workspace->Home, delete updates IDB list.');
 
     // 9. Error state via invalid upload
     const tmpTxt = path.join(os.tmpdir(), 'invalid-upload.txt');
     await fs.writeFile(tmpTxt, 'not an image');
     await page.setInputFiles('#file-input', tmpTxt);
     await page.waitForSelector('#error-banner:not([hidden])');
-    assert.ok((await page.textContent('#error-message'))?.includes('tidak didukung'));
+    assert.ok((await page.textContent('#error-message'))?.includes('Unsupported file format'));
     await page.click('#btn-dismiss-error');
     assert.equal(await page.isVisible('#error-banner'), false);
     await fs.unlink(tmpTxt);

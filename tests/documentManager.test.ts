@@ -100,7 +100,7 @@ describe('DocumentManager', () => {
     expect(dm.getSnapshot().view).toBe('home');
     expect(dm.getSnapshot().pages.length).toBe(0);
     expect(dm.getSnapshot().activePageId).toBeNull();
-    expect(dm.getSnapshot().documentTitle).toBe('Dokumen Pindai');
+    expect(dm.getSnapshot().documentTitle).toBe('Scanned Document');
   });
 
   it('updates inline text annotations without affecting siblings', () => {
@@ -111,7 +111,7 @@ describe('DocumentManager', () => {
       kind: 'text',
       x: 0.2,
       y: 0.3,
-      text: 'Awal',
+      text: 'Initial',
       fontSize: 22,
       color: '#181A19',
     });
@@ -127,7 +127,7 @@ describe('DocumentManager', () => {
 
     dm.updateAnnotation('p1', 't1', (item) =>
       item.kind === 'text'
-        ? { ...item, x: 0.45, y: 0.55, text: 'Baris 1\nBaris 2', color: '#B82218', fontSize: 32 }
+        ? { ...item, x: 0.45, y: 0.55, text: 'Line 1\nLine 2', color: '#B82218', fontSize: 32 }
         : item,
     );
 
@@ -138,7 +138,7 @@ describe('DocumentManager', () => {
       kind: 'text',
       x: 0.45,
       y: 0.55,
-      text: 'Baris 1\nBaris 2',
+      text: 'Line 1\nLine 2',
       color: '#B82218',
       fontSize: 32,
     });
@@ -147,19 +147,19 @@ describe('DocumentManager', () => {
 
   it('starts fresh documents and opens saved documents with isolated pages and ids', () => {
     const dm = new DocumentManager();
-    dm.startNewDocument('doc-1', [makePage('p1')], 'Faktur Mei');
+    dm.startNewDocument('doc-1', [makePage('p1')], 'May Invoice');
     expect(dm.getSnapshot().documentId).toBe('doc-1');
-    expect(dm.getSnapshot().documentTitle).toBe('Faktur Mei');
+    expect(dm.getSnapshot().documentTitle).toBe('May Invoice');
     expect(dm.getSnapshot().view).toBe('workspace');
 
     dm.goHome();
-    dm.startNewDocument('doc-2', [makePage('p2'), makePage('p3')], 'Kontrak Sewa');
+    dm.startNewDocument('doc-2', [makePage('p2'), makePage('p3')], 'Lease Agreement');
     expect(dm.getSnapshot().documentId).toBe('doc-2');
     expect(dm.getSnapshot().pages.map((p) => p.id)).toEqual(['p2', 'p3']);
 
     dm.openDocument({
       id: 'doc-1',
-      title: 'Faktur Mei',
+      title: 'May Invoice',
       pages: [makePage('p1')],
       activePageId: 'p1',
     });

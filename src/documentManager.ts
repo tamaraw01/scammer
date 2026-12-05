@@ -38,7 +38,7 @@ export class DocumentManager {
 
     this.state = {
       documentId: initial?.documentId ?? null,
-      documentTitle: initial?.documentTitle || 'Dokumen Pindai',
+      documentTitle: initial?.documentTitle || 'Scanned Document',
       pages,
       activePageId,
       view: initial?.view ?? (pages.length > 0 ? 'workspace' : 'home'),
@@ -90,7 +90,7 @@ export class DocumentManager {
   }
 
   setDocumentTitle(title: string) {
-    this.state.documentTitle = title.trim() || 'Dokumen Pindai';
+    this.state.documentTitle = title.trim() || 'Scanned Document';
     this.emit();
   }
 
@@ -114,7 +114,7 @@ export class DocumentManager {
   startNewDocument(documentId: string, newPages: ScanPage[], title?: string) {
     const cloned = newPages.map((p) => this.clonePage(p));
     this.state.documentId = documentId;
-    this.state.documentTitle = title?.trim() || 'Dokumen Pindai';
+    this.state.documentTitle = title?.trim() || 'Scanned Document';
     this.state.pages = cloned;
     this.state.activePageId = cloned[cloned.length - 1]?.id ?? null;
     this.state.view = cloned.length > 0 ? 'workspace' : 'home';
@@ -137,7 +137,7 @@ export class DocumentManager {
         ? doc.activePageId
         : cloned[0].id;
     this.state.documentId = doc.id;
-    this.state.documentTitle = doc.title.trim() || 'Dokumen Pindai';
+    this.state.documentTitle = doc.title.trim() || 'Scanned Document';
     this.state.pages = cloned;
     this.state.activePageId = activePageId;
     this.state.view = 'workspace';
@@ -218,7 +218,7 @@ export class DocumentManager {
     const copy = this.clonePage({
       ...source,
       id: copyId,
-      name: `${source.name} (Salinan)`,
+      name: `${source.name} (Copy)`,
     });
     const nextPages = [...this.state.pages];
     nextPages.splice(idx + 1, 0, copy);
@@ -263,14 +263,14 @@ export class DocumentManager {
 
     const leftPage = this.clonePage({
       ...source,
-      name: `${source.name} (Kiri)`,
+      name: `${source.name} (Left)`,
       corners: leftQuad,
     });
     const rightId = createId();
     const rightPage = this.clonePage({
       ...source,
       id: rightId,
-      name: `${source.name} (Kanan)`,
+      name: `${source.name} (Right)`,
       corners: rightQuad,
       annotations: [],
     });
@@ -316,7 +316,7 @@ export class DocumentManager {
 
   resetWorkspace() {
     this.state.documentId = null;
-    this.state.documentTitle = 'Dokumen Pindai';
+    this.state.documentTitle = 'Scanned Document';
     this.state.pages = [];
     this.state.activePageId = null;
     this.state.view = 'home';

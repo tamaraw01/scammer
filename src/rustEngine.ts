@@ -374,7 +374,7 @@ export async function exportPagesToPdfAccelerated(
   options: PdfExportOptions,
 ): Promise<Uint8Array> {
   if (pages.length === 0) {
-    throw new Error('Tidak ada halaman untuk diekspor ke PDF');
+    throw new Error('No pages to export to PDF.');
   }
   await initRustEngine();
   const pack = packPdfPagesBinary(pages, options);

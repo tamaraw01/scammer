@@ -100,7 +100,7 @@ fn sanitize_filename(raw: &str) -> String {
     let base = raw
         .rsplit(['/', '\\'])
         .next()
-        .unwrap_or("dokumen-pindai.pdf");
+        .unwrap_or("scanned-document.pdf");
     let cleaned: String = base
         .chars()
         .map(|c| {
@@ -113,7 +113,7 @@ fn sanitize_filename(raw: &str) -> String {
         .collect();
     let trimmed = cleaned.trim_matches(|c| c == '.' || c == '-');
     if trimmed.is_empty() {
-        "dokumen-pindai.pdf".to_string()
+        "scanned-document.pdf".to_string()
     } else {
         trimmed.to_string()
     }
@@ -249,7 +249,7 @@ fn save_export_file_native(app: tauri::AppHandle, request: Request<'_>) -> Resul
             let name = val
                 .get("filename")
                 .and_then(|v| v.as_str())
-                .unwrap_or("dokumen-pindai.pdf")
+                .unwrap_or("scanned-document.pdf")
                 .to_string();
             (decode_base64(b64)?, name)
         }
@@ -265,7 +265,7 @@ fn save_export_file_native(app: tauri::AppHandle, request: Request<'_>) -> Resul
 
     let mut dest = target_dir.join(&safe_name);
     if dest.exists() {
-        let stem = dest.file_stem().and_then(|s| s.to_str()).unwrap_or("dokumen-pindai");
+        let stem = dest.file_stem().and_then(|s| s.to_str()).unwrap_or("scanned-document");
         let ext = dest.extension().and_then(|e| e.to_str()).unwrap_or("");
         for idx in 1..=999 {
             let candidate_name = if ext.is_empty() {
@@ -288,11 +288,11 @@ fn save_export_file_native(app: tauri::AppHandle, request: Request<'_>) -> Resul
 #[tauri::command]
 fn open_external_url_native(app: tauri::AppHandle, url: String) -> Result<(), String> {
     if !url.starts_with("https://github.com/tamaraw01/scammer/") {
-        return Err("URL tidak diizinkan".to_string());
+        return Err("URL is not allowed".to_string());
     }
     app.opener()
         .open_url(&url, None::<&str>)
-        .map_err(|e| format!("Gagal membuka tautan: {e}"))
+        .map_err(|e| format!("Failed to open link: {e}"))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
