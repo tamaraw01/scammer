@@ -10,9 +10,11 @@
     "preview": "vite preview --port 4173 --strictPort",
     "test": "vitest run",
     "test:rust": "cargo test --workspace",
-    "test:e2e": "node tests/e2e-verify.mjs"
+    "test:e2e": "node tests/e2e-verify.mjs",
+    "tauri": "tauri"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
     "playwright-core": "^1.52.0",
     "typescript": "^5.8.2",
     "vite": "^6.2.2",
