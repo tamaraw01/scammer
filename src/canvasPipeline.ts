@@ -142,7 +142,12 @@ export async function renderSourcePreview(page: ScanPage, canvas: HTMLCanvasElem
 export async function renderProcessedPage(
   page: ScanPage,
   canvas: HTMLCanvasElement,
-  options?: { maxDim?: number; compareOriginal?: boolean; watermark?: WatermarkOptions },
+  options?: {
+    maxDim?: number;
+    compareOriginal?: boolean;
+    skipAnnotations?: boolean;
+    watermark?: WatermarkOptions;
+  },
 ): Promise<{ width: number; height: number }> {
   const decoded = await getDecodedSource(page);
   const maxDim = options?.maxDim ?? 1400;
@@ -166,7 +171,9 @@ export async function renderProcessedPage(
 
   const outImageData = new ImageData(new Uint8ClampedArray(rotated.data), rotated.width, rotated.height);
   ctx.putImageData(outImageData, 0, 0);
-  drawAnnotationsOnContext(ctx, page.annotations, rotated.width, rotated.height);
+  if (!options?.skipAnnotations) {
+    drawAnnotationsOnContext(ctx, page.annotations, rotated.width, rotated.height);
+  }
 
   if (options?.watermark?.watermarkEnabled) {
     drawWatermarkOnContext(

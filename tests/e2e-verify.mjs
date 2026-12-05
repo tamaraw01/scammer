@@ -241,33 +241,96 @@ async function run() {
     await page.click('#btn-apply-all-filters');
     evidence.push('Filter panel: verified all 9 presets, brightness slider, compare toggle, reset, and apply-to-all.');
 
-    // 5. Annotate tools (keyboard + pointer + undo + clear)
+    // 5. Annotate tools (live animated overlay preview, drag FX, pointer commit + stamp animation, undo, clear)
     await page.click('#tab-annotate');
     assert.equal(await page.isVisible('#panel-annotate'), true);
     assert.equal(await page.isVisible('#panel-filter'), false);
-    await page.click('#btn-annot-center');
-    assert.equal(await page.locator('#annot-list li').count(), 1);
-
-    await page.click('[data-annot-tool="ink"]');
+    assert.equal(await page.locator('#annot-live-canvas').count(), 1);
     await page.locator('#annot-layer').scrollIntoViewIfNeeded();
     const box = await page.locator('#annot-layer').boundingBox();
     assert.ok(box);
-    await page.mouse.move(box.x + box.width * 0.25, box.y + box.height * 0.3);
+
+    const countLiveCanvasPixels = () =>
+      page.evaluate(() => {
+        const c = document.getElementById('annot-live-canvas');
+        if (!c || c.width === 0 || c.height === 0) return 0;
+        const ctx = c.getContext('2d');
+        if (!ctx) return 0;
+        const data = ctx.getImageData(0, 0, c.width, c.height).data;
+        let nonZero = 0;
+        for (let i = 3; i < data.length; i += 4) {
+          if (data[i] > 10) nonZero++;
+        }
+        return nonZero;
+      });
+
+    await page.evaluate(() => {
+      window.__annotFxSeen = [];
+      const layer = document.getElementById('annot-layer');
+      const obs = new MutationObserver((records) => {
+        for (const r of records) {
+          for (const n of r.addedNodes) {
+            if (n instanceof HTMLElement && n.classList.contains('annot-commit-fx')) {
+              window.__annotFxSeen.push(n.dataset.kind || '');
+            }
+          }
+        }
+      });
+      obs.observe(layer, { childList: true });
+      window.__annotObs = obs;
+    });
+
+    // 5a. Redaksi live drag preview + commit stamp FX
+    await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.2);
     await page.mouse.down();
-    await page.mouse.move(box.x + box.width * 0.55, box.y + box.height * 0.38);
+    await page.mouse.move(box.x + box.width * 0.62, box.y + box.height * 0.34, { steps: 4 });
+    assert.equal(await page.getAttribute('#annot-layer', 'data-drawing'), 'true');
+    assert.ok((await countLiveCanvasPixels()) > 50, 'Redaksi drag should render live preview pixels on #annot-live-canvas');
+    await saveShot('shot-annot-live-redact.png');
+    await page.mouse.up();
+    assert.equal(await page.locator('#annot-list li').count(), 1);
+
+    // 5b. Tinta live drag stroke preview + commit stamp FX
+    await page.click('[data-annot-tool="ink"]');
+    await page.mouse.move(box.x + box.width * 0.25, box.y + box.height * 0.44);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.56, box.y + box.height * 0.5, { steps: 6 });
+    assert.equal(await page.getAttribute('#annot-layer', 'data-drawing'), 'true');
+    assert.ok((await countLiveCanvasPixels()) > 20, 'Tinta drag should render live ink stroke on #annot-live-canvas');
+    await saveShot('shot-annot-live-ink.png');
     await page.mouse.up();
     assert.equal(await page.locator('#annot-list li').count(), 2);
 
+    // 5c. Teks live hover & drag preview + commit stamp FX
     await page.click('[data-annot-tool="text"]');
     await page.fill('#input-annot-text', 'LUNAS');
-    await page.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.65);
+    await page.mouse.move(box.x + box.width * 0.36, box.y + box.height * 0.64);
+    assert.equal(await page.getAttribute('#annot-layer', 'data-preview-active'), 'true');
+    assert.ok((await countLiveCanvasPixels()) > 20, 'Teks hover should render live floating text badge on #annot-live-canvas');
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.42, box.y + box.height * 0.68, { steps: 3 });
+    assert.equal(await page.getAttribute('#annot-layer', 'data-drawing'), 'true');
+    await page.mouse.up();
     assert.equal(await page.locator('#annot-list li').count(), 3);
 
+    // 5d. Center quick insert + commit stamp check + undo + clear
+    await page.click('[data-annot-tool="redact"]');
+    await page.click('#btn-annot-center');
+    assert.equal(await page.locator('#annot-list li').count(), 4);
+
+    const fxSeen = await page.evaluate(() => {
+      window.__annotObs?.disconnect();
+      return window.__annotFxSeen;
+    });
+    assert.ok(fxSeen.includes('redact'), 'Expected .annot-commit-fx stamp animation for redact');
+    assert.ok(fxSeen.includes('ink'), 'Expected .annot-commit-fx stamp animation for ink');
+    assert.ok(fxSeen.includes('text'), 'Expected .annot-commit-fx stamp animation for text');
+
     await page.click('#btn-undo-annot');
-    assert.equal(await page.locator('#annot-list li').count(), 2);
+    assert.equal(await page.locator('#annot-list li').count(), 3);
     await page.click('#btn-clear-annot');
     assert.equal(await page.locator('#annot-list li').count(), 0);
-    evidence.push('Annotate panel: redact block, ink stroke, text note ("LUNAS"), undo, and clear all.');
+    evidence.push('Annotate panel: live animated canvas preview during redact drag, ink stroke, and text placement + deterministic .annot-commit-fx stamp animation verified for all 3 tools, plus undo & clear.');
 
     // 6. Rotate, page reorder/duplicate/delete
     await page.click('#btn-rotate-right');
@@ -391,6 +454,38 @@ async function run() {
     assert.ok(pdfText.includes('/Count 2'));
     assert.ok(pdfText.includes('/MediaBox [0 0 595 842]'));
     evidence.push('Unified #btn-export dialog verified: JPEG single, PNG, WebP, multi-page ZIP (-01.jpg/-02.jpg), stitched long JPEG, and 2-page A4 PDF with watermark.');
+
+    // 8g. Return-to-Home flows: post-download banner, Logo click, Topbar Beranda click, Resume & New Session
+    await page.waitForSelector('#export-done-banner:not([hidden])');
+    assert.ok((await page.textContent('#export-done-message'))?.includes('.pdf'));
+    await page.click('#btn-export-go-home');
+    assert.equal(await page.isVisible('#empty-state'), true);
+    assert.equal(await page.isVisible('#workspace-shell'), false);
+    assert.equal(await page.isVisible('#home-resume-bar'), true);
+    assert.ok((await page.textContent('#resume-page-count'))?.includes('2 halaman tersimpan'));
+    await saveShot('shot-home-resume.png');
+
+    await page.click('#btn-resume-workspace');
+    assert.equal(await page.isVisible('#workspace-shell'), true);
+    assert.equal(await page.locator('#page-list li').count(), 2);
+
+    await page.click('#btn-brand-home');
+    assert.equal(await page.isVisible('#empty-state'), true);
+    assert.equal(await page.isVisible('#workspace-shell'), false);
+
+    await page.click('#btn-resume-workspace');
+    assert.equal(await page.isVisible('#btn-home'), true);
+    await page.click('#btn-home');
+    assert.equal(await page.isVisible('#empty-state'), true);
+    assert.equal(await page.isVisible('#home-resume-bar'), true);
+
+    await page.click('#btn-new-session');
+    assert.equal(await page.isVisible('#home-resume-bar'), false);
+    assert.equal(await page.isDisabled('#btn-export'), true);
+
+    await page.click('#btn-empty-sample');
+    await page.waitForSelector('#workspace-shell:not([hidden])');
+    evidence.push('Return-to-Home flows verified: post-download #btn-export-go-home, logo #btn-brand-home, #btn-home, #btn-resume-workspace, and #btn-new-session.');
 
     // 9. Error state via invalid upload
     const tmpTxt = path.join(os.tmpdir(), 'invalid-upload.txt');

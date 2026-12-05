@@ -80,4 +80,26 @@ describe('DocumentManager', () => {
     dm.clearAnnotations('p1');
     expect(dm.getActivePage()?.annotations.length).toBe(0);
   });
+
+  it('tracks non-destructive home navigation, resume, and full session reset', () => {
+    const dm = new DocumentManager();
+    expect(dm.getSnapshot().view).toBe('home');
+
+    dm.addPages([makePage('p1'), makePage('p2')]);
+    expect(dm.getSnapshot().view).toBe('workspace');
+    expect(dm.getSnapshot().pages.length).toBe(2);
+
+    dm.goHome();
+    expect(dm.getSnapshot().view).toBe('home');
+    expect(dm.getSnapshot().pages.length).toBe(2);
+
+    dm.openWorkspace();
+    expect(dm.getSnapshot().view).toBe('workspace');
+
+    dm.resetWorkspace();
+    expect(dm.getSnapshot().view).toBe('home');
+    expect(dm.getSnapshot().pages.length).toBe(0);
+    expect(dm.getSnapshot().activePageId).toBeNull();
+    expect(dm.getSnapshot().documentTitle).toBe('Dokumen Pindai');
+  });
 });

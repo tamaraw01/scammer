@@ -14,9 +14,20 @@
     <a class="skip-link" href="#main-stage">Lompat ke kanvas</a>
 
     <header class="topbar">
-      <div class="brand">
-        <img src="./logo.png" alt="" width="36" height="36" class="brand-logo" />
-        <h1 class="brand-title">Scammer</h1>
+      <div class="brand-group">
+        <h1 class="brand-heading">
+          <button type="button" id="btn-brand-home" class="brand-btn" aria-label="Scammer, kembali ke beranda">
+            <img src="./logo.png" alt="" width="36" height="36" class="brand-logo" />
+            <span class="brand-title">Scammer</span>
+          </button>
+        </h1>
+        <button type="button" id="btn-home" class="btn btn-small btn-secondary" aria-label="Kembali ke beranda" hidden>
+          <svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true">
+            <path d="M3 9.5 10 3.5l7 6" />
+            <path d="M5 8.5V16.5h4V12h2v4.5h4V8.5" />
+          </svg>
+          <span>Beranda</span>
+        </button>
       </div>
 
       <div id="doc-title-field" class="doc-title-field" hidden>
@@ -99,7 +110,32 @@
         <span id="loading-message">Memproses...</span>
       </div>
 
+      <div id="export-done-banner" class="status-banner status-success" role="status" aria-live="polite" hidden>
+        <div class="status-text">
+          <span class="state-dot state-dot-success" aria-hidden="true"></span>
+          <span id="export-done-message">File berhasil diunduh.</span>
+        </div>
+        <div class="status-actions">
+          <button type="button" id="btn-export-go-home" class="btn btn-small btn-primary">Ke Beranda</button>
+          <button type="button" id="btn-dismiss-export-done" class="btn btn-small btn-secondary">Tutup</button>
+        </div>
+      </div>
+
       <section id="empty-state" class="empty-stage" aria-labelledby="empty-heading">
+        <div id="home-resume-bar" class="resume-bar" hidden>
+          <div class="resume-info">
+            <span class="state-dot state-dot-success" aria-hidden="true"></span>
+            <div class="resume-copy">
+              <strong id="resume-doc-title">Dokumen Pindai</strong>
+              <span id="resume-page-count" class="resume-meta">0 halaman tersimpan</span>
+            </div>
+          </div>
+          <div class="resume-actions">
+            <button type="button" id="btn-resume-workspace" class="btn btn-small btn-primary">Lanjutkan</button>
+            <button type="button" id="btn-new-session" class="btn btn-small btn-secondary">Sesi Baru</button>
+          </div>
+        </div>
+
         <div id="dropzone" class="dropzone poster-frame">
           <span class="corner-mark tl" aria-hidden="true"></span>
           <span class="corner-mark tr" aria-hidden="true"></span>
