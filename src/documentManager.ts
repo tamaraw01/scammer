@@ -14,6 +14,7 @@ export interface WorkspaceSnapshot {
   documentTitle: string;
   pages: ScanPage[];
   activePageId: string | null;
+  view: 'home' | 'workspace';
   mode: WorkspaceMode;
   compareOriginal: boolean;
   loadingLabel: string | null;
@@ -38,6 +39,7 @@ export class DocumentManager {
       documentTitle: initial?.documentTitle || 'Dokumen Pindai',
       pages,
       activePageId,
+      view: initial?.view ?? (pages.length > 0 ? 'workspace' : 'home'),
       mode: initial?.mode ?? 'crop',
       compareOriginal: initial?.compareOriginal ?? false,
       loadingLabel: initial?.loadingLabel ?? null,
@@ -95,6 +97,18 @@ export class DocumentManager {
     this.emit();
   }
 
+  goHome() {
+    this.state.view = 'home';
+    this.state.compareOriginal = false;
+    this.emit();
+  }
+
+  openWorkspace() {
+    if (this.state.pages.length === 0) return;
+    this.state.view = 'workspace';
+    this.emit();
+  }
+
   setMode(mode: WorkspaceMode) {
     this.state.mode = mode;
     if (mode === 'crop') {
@@ -130,6 +144,7 @@ export class DocumentManager {
     const cloned = newPages.map((p) => this.clonePage(p));
     this.state.pages = [...this.state.pages, ...cloned];
     this.state.activePageId = cloned[cloned.length - 1].id;
+    this.state.view = 'workspace';
     this.state.errorMessage = null;
     this.emit();
   }
@@ -150,6 +165,9 @@ export class DocumentManager {
     if (this.state.activePageId === pageId) {
       const next = this.state.pages[idx] ?? this.state.pages[idx - 1] ?? null;
       this.state.activePageId = next ? next.id : null;
+    }
+    if (this.state.pages.length === 0) {
+      this.state.view = 'home';
     }
     this.emit();
   }
@@ -249,8 +267,10 @@ export class DocumentManager {
   }
 
   resetWorkspace() {
+    this.state.documentTitle = 'Dokumen Pindai';
     this.state.pages = [];
     this.state.activePageId = null;
+    this.state.view = 'home';
     this.state.mode = 'crop';
     this.state.compareOriginal = false;
     this.state.errorMessage = null;

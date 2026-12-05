@@ -1,4 +1,6 @@
+import { createAnnotOverlay } from './annotOverlay';
 import {
+  drawAnnotationsOnContext,
   generateFilterPreviews,
   generatePageThumbnail,
   renderPageForPdfExport,
@@ -17,7 +19,7 @@ import {
   stripExportExtension,
   swapExportExtension,
 } from './exportFormats';
-import { clamp01, createInsetQuad } from './geometry';
+import { createInsetQuad } from './geometry';
 import {
   detectDocumentCornersAccelerated,
   exportPagesToPdfAccelerated,
@@ -44,7 +46,6 @@ import {
   type FilterPreset,
   type ImageExportScope,
   type PdfExportOptions,
-  type Point,
   type ScanPage,
   type WatermarkOptions,
   type WorkspaceMode,
@@ -77,12 +78,7 @@ async function triggerDownload(blob: Blob, filename: string): Promise<void> {
       const bytes = new Uint8Array(await blob.arrayBuffer());
       const savedPath = await saveExportFileNative(bytes, filename);
       if (savedPath) {
-        manager.setLoading(`Tersimpan di: ${savedPath}`);
-        setTimeout(() => {
-          if (manager.getSnapshot().loadingLabel?.startsWith('Tersimpan di:')) {
-            manager.setLoading(null);
-          }
-        }, 2500);
+        showExportDone(`Tersimpan di: ${savedPath}`);
         return;
       }
     } catch (err) {
@@ -99,6 +95,7 @@ async function triggerDownload(blob: Blob, filename: string): Promise<void> {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showExportDone(`Berhasil diunduh: ${filename}`);
 }
 
 const initialTheme = loadThemePreference();
@@ -106,6 +103,8 @@ document.documentElement.dataset.theme = initialTheme;
 
 const manager = new DocumentManager({ theme: initialTheme });
 
+const btnBrandHome = byId<HTMLButtonElement>('btn-brand-home');
+const btnHome = byId<HTMLButtonElement>('btn-home');
 const docTitleField = byId<HTMLDivElement>('doc-title-field');
 const docTitleInput = byId<HTMLInputElement>('doc-title-input');
 const fileInput = byId<HTMLInputElement>('file-input');
@@ -127,8 +126,17 @@ const errorMessage = byId<HTMLSpanElement>('error-message');
 const btnDismissError = byId<HTMLButtonElement>('btn-dismiss-error');
 const loadingBanner = byId<HTMLDivElement>('loading-banner');
 const loadingMessage = byId<HTMLSpanElement>('loading-message');
+const exportDoneBanner = byId<HTMLDivElement>('export-done-banner');
+const exportDoneMessage = byId<HTMLSpanElement>('export-done-message');
+const btnExportGoHome = byId<HTMLButtonElement>('btn-export-go-home');
+const btnDismissExportDone = byId<HTMLButtonElement>('btn-dismiss-export-done');
 
 const emptyState = byId<HTMLElement>('empty-state');
+const homeResumeBar = byId<HTMLDivElement>('home-resume-bar');
+const resumeDocTitle = byId<HTMLElement>('resume-doc-title');
+const resumePageCount = byId<HTMLSpanElement>('resume-page-count');
+const btnResumeWorkspace = byId<HTMLButtonElement>('btn-resume-workspace');
+const btnNewSession = byId<HTMLButtonElement>('btn-new-session');
 const dropzone = byId<HTMLDivElement>('dropzone');
 const engineStatus = byId<HTMLDivElement>('engine-status');
 const engineStatusText = byId<HTMLSpanElement>('engine-status-text');
@@ -219,8 +227,25 @@ let lastDialogTrigger: HTMLElement | null = null;
 let renderSeq = 0;
 let previewSeq = 0;
 let lastStageKey = '';
+let lastBaseStageKey = '';
 let lastPreviewKey = '';
 let persistTimer: number | null = null;
+const baseStageCanvas = document.createElement('canvas');
+
+function showExportDone(message: string): void {
+  exportDoneMessage.textContent = message;
+  exportDoneBanner.hidden = false;
+}
+
+function hideExportDone(): void {
+  exportDoneBanner.hidden = true;
+}
+
+function returnToHome(): void {
+  setDrawerOpen(false);
+  hideExportDone();
+  manager.goHome();
+}
 
 const filterButtons = new Map<FilterPreset, HTMLButtonElement>();
 const filterThumbs = new Map<FilterPreset, HTMLImageElement>();
@@ -304,6 +329,7 @@ async function ingestFiles(files: FileList | File[]): Promise<void> {
   const list = Array.from(files);
   if (list.length === 0) return;
 
+  hideExportDone();
   manager.setError(null);
   manager.setLoading(`Memuat ${list.length} gambar secara lokal...`);
 
@@ -426,6 +452,19 @@ tabCrop.addEventListener('click', () => switchMode('crop'));
 tabFilter.addEventListener('click', () => switchMode('filter'));
 tabAnnotate.addEventListener('click', () => switchMode('annotate'));
 
+btnBrandHome.addEventListener('click', returnToHome);
+btnHome.addEventListener('click', returnToHome);
+btnExportGoHome.addEventListener('click', returnToHome);
+btnDismissExportDone.addEventListener('click', hideExportDone);
+btnResumeWorkspace.addEventListener('click', () => {
+  hideExportDone();
+  manager.openWorkspace();
+});
+btnNewSession.addEventListener('click', () => {
+  hideExportDone();
+  manager.resetWorkspace();
+});
+
 btnRotateLeft.addEventListener('click', () => {
   const active = manager.getActivePage();
   if (!active) return;
@@ -541,6 +580,26 @@ btnApplyAllFilters.addEventListener('click', () => {
   });
 });
 
+const annotOverlay = createAnnotOverlay(annotLayer, {
+  getToolState: () => {
+    const snap = manager.getSnapshot();
+    return {
+      tool: currentAnnotTool,
+      color: currentAnnotColor,
+      size: Number(sliderAnnotSize.value),
+      text: inputAnnotText.value,
+      active: snap.view === 'workspace' && snap.mode === 'annotate' && Boolean(snap.activePageId),
+    };
+  },
+  onCommit: (item) => {
+    const active = manager.getActivePage();
+    if (!active) return;
+    manager.addAnnotation(active.id, item);
+    void refreshThumbnail(active.id);
+  },
+  createId: () => makeId('ann'),
+});
+
 const toolButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-annot-tool]'));
 const swatchButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-annot-color]'));
 
@@ -552,6 +611,7 @@ function syncAnnotControls(): void {
     btn.setAttribute('aria-pressed', btn.dataset.annotColor === currentAnnotColor ? 'true' : 'false');
   }
   annotTextControls.hidden = currentAnnotTool !== 'text';
+  annotOverlay.syncTool();
 }
 
 toolButtons.forEach((btn) => {
@@ -574,6 +634,11 @@ swatchButtons.forEach((btn) => {
 
 sliderAnnotSize.addEventListener('input', () => {
   valAnnotSize.textContent = sliderAnnotSize.value;
+  annotOverlay.syncTool();
+});
+
+inputAnnotText.addEventListener('input', () => {
+  annotOverlay.syncTool();
 });
 
 btnAnnotCenter.addEventListener('click', () => {
@@ -617,6 +682,7 @@ btnAnnotCenter.addEventListener('click', () => {
     };
   }
   manager.addAnnotation(active.id, item);
+  annotOverlay.flashCommit(item);
   void refreshThumbnail(active.id);
 });
 
@@ -633,93 +699,6 @@ btnClearAnnot.addEventListener('click', () => {
   manager.clearAnnotations(active.id);
   void refreshThumbnail(active.id);
 });
-
-let dragStartPt: Point | null = null;
-let liveInkPoints: Point[] = [];
-
-function toNormalizedPoint(e: PointerEvent): Point {
-  const rect = annotLayer.getBoundingClientRect();
-  return {
-    x: clamp01((e.clientX - rect.left) / Math.max(1, rect.width)),
-    y: clamp01((e.clientY - rect.top) / Math.max(1, rect.height)),
-  };
-}
-
-annotLayer.addEventListener('pointerdown', (e) => {
-  const snap = manager.getSnapshot();
-  if (snap.mode !== 'annotate' || !snap.activePageId) return;
-  e.preventDefault();
-  const pt = toNormalizedPoint(e);
-  if (currentAnnotTool === 'text') {
-    const size = Number(sliderAnnotSize.value);
-    const text = inputAnnotText.value.trim() || 'CATATAN';
-    manager.addAnnotation(snap.activePageId, {
-      id: makeId('ann'),
-      kind: 'text',
-      x: pt.x,
-      y: pt.y,
-      text,
-      fontSize: Math.max(16, size * 1.4),
-      color: currentAnnotColor,
-    });
-    void refreshThumbnail(snap.activePageId);
-    return;
-  }
-
-  dragStartPt = pt;
-  liveInkPoints = [pt];
-  annotLayer.setPointerCapture(e.pointerId);
-});
-
-annotLayer.addEventListener('pointermove', (e) => {
-  if (!dragStartPt) return;
-  const pt = toNormalizedPoint(e);
-  if (currentAnnotTool === 'ink') {
-    liveInkPoints.push(pt);
-  }
-});
-
-const finishAnnotPointer = (e: PointerEvent) => {
-  if (!dragStartPt) return;
-  const endPt = toNormalizedPoint(e);
-  const start = dragStartPt;
-  dragStartPt = null;
-  const active = manager.getActivePage();
-  if (!active) return;
-
-  if (currentAnnotTool === 'redact') {
-    const x = Math.min(start.x, endPt.x);
-    const y = Math.min(start.y, endPt.y);
-    const w = Math.abs(endPt.x - start.x);
-    const h = Math.abs(endPt.y - start.y);
-    if (w >= 0.015 && h >= 0.015) {
-      manager.addAnnotation(active.id, {
-        id: makeId('ann'),
-        kind: 'redact',
-        x,
-        y,
-        width: w,
-        height: h,
-        color: currentAnnotColor,
-      });
-      void refreshThumbnail(active.id);
-    }
-  } else if (currentAnnotTool === 'ink') {
-    const pts = liveInkPoints.length > 1 ? liveInkPoints : [start, { x: clamp01(start.x + 0.02), y: start.y }];
-    manager.addAnnotation(active.id, {
-      id: makeId('ann'),
-      kind: 'ink',
-      points: pts,
-      strokeWidth: Math.max(3, Math.round(Number(sliderAnnotSize.value) * 0.45)),
-      color: currentAnnotColor,
-    });
-    void refreshThumbnail(active.id);
-  }
-  liveInkPoints = [];
-};
-
-annotLayer.addEventListener('pointerup', finishAnnotPointer);
-annotLayer.addEventListener('pointercancel', finishAnnotPointer);
 
 function stopCameraStream(): void {
   if (cameraStream) {
@@ -1081,14 +1060,18 @@ function renderAnnotationList(page: ScanPage): void {
 
 async function renderActiveStage(snap: WorkspaceSnapshot): Promise<void> {
   const active = snap.pages.find((p) => p.id === snap.activePageId) ?? null;
-  if (!active) {
+  if (!active || snap.view === 'home') {
     lastStageKey = '';
+    lastBaseStageKey = '';
+    baseStageCanvas.width = 0;
+    baseStageCanvas.height = 0;
     cropOverlay.update(createInsetQuad(), stageCanvas, false);
-    annotLayer.hidden = true;
+    annotOverlay.setVisible(false);
     return;
   }
 
   const stageKey = JSON.stringify({
+    view: snap.view,
     id: active.id,
     mode: snap.mode,
     cmp: snap.compareOriginal,
@@ -1101,21 +1084,46 @@ async function renderActiveStage(snap: WorkspaceSnapshot): Promise<void> {
   if (stageKey === lastStageKey) return;
   lastStageKey = stageKey;
 
-  annotLayer.hidden = snap.mode !== 'annotate';
   if (snap.mode !== 'crop') {
     cropOverlay.update(active.corners, stageCanvas, false);
   }
 
   const seq = ++renderSeq;
   if (snap.mode === 'crop') {
+    annotOverlay.setVisible(false);
+    lastBaseStageKey = '';
+    baseStageCanvas.width = 0;
+    baseStageCanvas.height = 0;
     await renderSourcePreview(active, stageCanvas);
     if (seq !== renderSeq) return;
     cropOverlay.update(active.corners, stageCanvas, true);
   } else {
-    await renderProcessedPage(active, stageCanvas, {
-      maxDim: 1200,
-      compareOriginal: snap.compareOriginal,
+    const baseKey = JSON.stringify({
+      id: active.id,
+      cmp: snap.compareOriginal,
+      rot: active.rotation,
+      pre: active.preset,
+      adj: active.adjustments,
+      crn: active.corners,
     });
+    if (baseKey !== lastBaseStageKey || baseStageCanvas.width === 0) {
+      await renderProcessedPage(active, baseStageCanvas, {
+        maxDim: 1200,
+        compareOriginal: snap.compareOriginal,
+        skipAnnotations: true,
+      });
+      if (seq !== renderSeq) return;
+      lastBaseStageKey = baseKey;
+    }
+
+    stageCanvas.width = baseStageCanvas.width;
+    stageCanvas.height = baseStageCanvas.height;
+    const ctx = stageCanvas.getContext('2d');
+    if (ctx && baseStageCanvas.width > 0 && baseStageCanvas.height > 0) {
+      ctx.drawImage(baseStageCanvas, 0, 0);
+      drawAnnotationsOnContext(ctx, active.annotations, stageCanvas.width, stageCanvas.height);
+    }
+    annotOverlay.setVisible(snap.mode === 'annotate');
   }
 }
 
@@ -1131,10 +1139,12 @@ manager.subscribe((snap) => {
     : '<path d="M14.8 12.6A5.8 5.8 0 0 1 7.4 5.2a6 6 0 1 0 7.4 7.4z"/>';
 
   const hasPages = snap.pages.length > 0;
-  docTitleField.hidden = !hasPages;
+  const inWorkspace = hasPages && snap.view === 'workspace';
+  docTitleField.hidden = !inWorkspace;
+  btnHome.hidden = !inWorkspace;
   btnExport.disabled = !hasPages;
   btnPagesDrawer.textContent = `Hal. (${snap.pages.length})`;
-  btnPagesDrawer.hidden = !hasPages;
+  btnPagesDrawer.hidden = !inWorkspace;
   pageCountBadge.textContent = String(snap.pages.length);
 
   if (snap.errorMessage) {
@@ -1151,12 +1161,17 @@ manager.subscribe((snap) => {
     loadingBanner.hidden = true;
   }
 
-  emptyState.hidden = hasPages;
-  workspaceShell.hidden = !hasPages;
+  emptyState.hidden = inWorkspace;
+  workspaceShell.hidden = !inWorkspace;
+  homeResumeBar.hidden = inWorkspace || !hasPages;
+  if (!inWorkspace && hasPages) {
+    resumeDocTitle.textContent = snap.documentTitle;
+    resumePageCount.textContent = `${snap.pages.length} halaman tersimpan`;
+  }
 
-  if (!hasPages) {
+  if (!inWorkspace) {
     setDrawerOpen(false);
-    cropOverlay.update(createInsetQuad(), stageCanvas, false);
+    void renderActiveStage(snap);
   } else {
     renderPageList(snap);
 
