@@ -31,6 +31,7 @@ import {
 import {
   checkForAppUpdate,
   getDismissedUpdateVersion,
+  isIosDevice,
   setDismissedUpdateVersion,
   shouldAutoCheckUpdates,
 } from './updateChecker';
@@ -227,8 +228,25 @@ const exportWatermarkTiled = byId<HTMLInputElement>('export-watermark-tiled');
 const btnCancelExport = byId<HTMLButtonElement>('btn-cancel-export');
 const btnExportBack = byId<HTMLButtonElement>('btn-export-back');
 const btnConfirmExport = byId<HTMLButtonElement>('btn-confirm-export');
+const btnGetApp = byId<HTMLButtonElement>('btn-get-app');
+const installDialog = byId<HTMLDialogElement>('install-dialog');
+const btnCloseInstall = byId<HTMLButtonElement>('btn-close-install');
+const installPwaCard = byId<HTMLDivElement>('install-pwa-card');
+const btnInstallPwa = byId<HTMLButtonElement>('btn-install-pwa');
+const btnAddPageMobile = byId<HTMLButtonElement>('btn-add-page-mobile');
+const addPageDialog = byId<HTMLDialogElement>('add-page-dialog');
+const btnCloseAddPage = byId<HTMLButtonElement>('btn-close-add-page');
+const btnAddPageCamera = byId<HTMLButtonElement>('btn-add-page-camera');
+const btnAddPagePhotos = byId<HTMLButtonElement>('btn-add-page-photos');
 
-type HistoryLayer = 'home' | 'workspace' | 'drawer' | 'export' | 'camera';
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+type HistoryLayer = 'home' | 'workspace' | 'drawer' | 'export' | 'camera' | 'install' | 'add-page';
+
+let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
 
 let selectedExportFormat: ExportFormat = 'pdf';
 let selectedExportScope: ImageExportScope = 'active';
@@ -313,13 +331,14 @@ function renderHistoryList(): void {
   historySection.hidden = savedDocs.length === 0;
 
   savedDocs.forEach((doc) => {
+    const displayTitle = doc.title.trim() || 'Scanned Document';
     const li = document.createElement('li');
     li.className = 'history-card';
 
     const openBtn = document.createElement('button');
     openBtn.type = 'button';
     openBtn.className = 'history-open-btn';
-    openBtn.setAttribute('aria-label', `Open document ${doc.title}`);
+    openBtn.setAttribute('aria-label', `Open document ${displayTitle}`);
 
     const thumb = document.createElement('img');
     thumb.className = 'history-thumb';
@@ -334,7 +353,7 @@ function renderHistoryList(): void {
 
     const titleEl = document.createElement('span');
     titleEl.className = 'history-title';
-    titleEl.textContent = doc.title;
+    titleEl.textContent = displayTitle;
 
     const metaEl = document.createElement('span');
     metaEl.className = 'history-meta';
@@ -353,7 +372,7 @@ function renderHistoryList(): void {
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'btn btn-small btn-danger-outline history-del-btn';
-    delBtn.setAttribute('aria-label', `Delete ${doc.title} from history`);
+    delBtn.setAttribute('aria-label', `Delete ${displayTitle} from history`);
     delBtn.innerHTML =
       '<svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M5.5 5.5 14.5 14.5M14.5 5.5 5.5 14.5"/></svg>';
     delBtn.addEventListener('click', async () => {
@@ -380,7 +399,7 @@ async function persistSnapshotNow(snap: WorkspaceSnapshot): Promise<void> {
   }
   const record: SavedDocumentRecord = {
     id: snap.documentId,
-    title: snap.documentTitle,
+    title: snap.documentTitle.trim() || 'Scanned Document',
     pages: snap.pages,
     activePageId: snap.activePageId,
     updatedAt: Date.now(),
@@ -995,10 +1014,23 @@ function syncExportDialog(snap: WorkspaceSnapshot, resetFilename = false): void 
   exportPdfOptions.hidden = !isPdf;
   exportQualityGroup.hidden = selectedExportFormat === 'png';
 
-  const stemSource = resetFilename
-    ? slugifyFilename(snap.documentTitle)
-    : exportFilenameInput.value || slugifyFilename(snap.documentTitle);
-  exportFilenameInput.value = swapExportExtension(stemSource, selectedExportFormat, selectedExportScope, pageCount);
+  const defaultFilename = swapExportExtension(
+    slugifyFilename(snap.documentTitle),
+    selectedExportFormat,
+    selectedExportScope,
+    pageCount,
+  );
+  exportFilenameInput.placeholder = defaultFilename;
+  if (resetFilename) {
+    exportFilenameInput.value = snap.documentTitle.trim() ? defaultFilename : '';
+  } else if (exportFilenameInput.value.trim()) {
+    exportFilenameInput.value = swapExportExtension(
+      exportFilenameInput.value,
+      selectedExportFormat,
+      selectedExportScope,
+      pageCount,
+    );
+  }
 
   const label = getFormatLabel(selectedExportFormat);
   if (isPdf) {
@@ -1034,6 +1066,90 @@ function closeExportModal(): void {
   closeExportUiOnly();
   popHistoryLayer('export');
 }
+
+function openInstallModal(): void {
+  lastDialogTrigger = btnGetApp;
+  installDialog.showModal();
+  pushHistoryLayer('install');
+}
+
+function closeInstallUiOnly(): void {
+  if (installDialog.open) installDialog.close();
+  lastDialogTrigger?.focus();
+}
+
+function closeInstallModal(): void {
+  closeInstallUiOnly();
+  popHistoryLayer('install');
+}
+
+btnGetApp.addEventListener('click', openInstallModal);
+btnCloseInstall.addEventListener('click', closeInstallModal);
+installDialog.addEventListener('cancel', (e) => {
+  e.preventDefault();
+  closeInstallModal();
+});
+installDialog.addEventListener('click', (e) => {
+  if (e.target === installDialog) closeInstallModal();
+});
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e as BeforeInstallPromptEvent;
+  installPwaCard.hidden = false;
+});
+
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  installPwaCard.hidden = true;
+});
+
+btnInstallPwa.addEventListener('click', async () => {
+  if (!deferredInstallPrompt) return;
+  await deferredInstallPrompt.prompt();
+  await deferredInstallPrompt.userChoice;
+  deferredInstallPrompt = null;
+  installPwaCard.hidden = true;
+});
+
+function openAddPageModal(): void {
+  lastDialogTrigger = btnAddPageMobile;
+  addPageDialog.showModal();
+  pushHistoryLayer('add-page');
+}
+
+function closeAddPageUiOnly(): void {
+  if (addPageDialog.open) addPageDialog.close();
+  lastDialogTrigger?.focus();
+}
+
+function closeAddPageModal(): void {
+  closeAddPageUiOnly();
+  popHistoryLayer('add-page');
+}
+
+btnAddPageMobile.addEventListener('click', openAddPageModal);
+btnCloseAddPage.addEventListener('click', closeAddPageModal);
+addPageDialog.addEventListener('cancel', (e) => {
+  e.preventDefault();
+  closeAddPageModal();
+});
+addPageDialog.addEventListener('click', (e) => {
+  if (e.target === addPageDialog) closeAddPageModal();
+});
+
+btnAddPageCamera.addEventListener('click', () => {
+  if (addPageDialog.open) addPageDialog.close();
+  if (currentHistoryLayer() === 'add-page') {
+    history.replaceState({ scammerLayer: 'workspace' satisfies HistoryLayer }, '');
+  }
+  void openCameraModal(btnAddPageMobile, 'append');
+});
+
+btnAddPagePhotos.addEventListener('click', () => {
+  closeAddPageModal();
+  openFilePicker('append');
+});
 
 btnExport.addEventListener('click', openExportModal);
 btnCancelExport.addEventListener('click', closeExportModal);
@@ -1078,7 +1194,7 @@ exportForm.addEventListener('submit', async (e) => {
   const format = selectedExportFormat;
   const scope = selectedExportScope;
   const filename = swapExportExtension(
-    exportFilenameInput.value || slugifyFilename(snap.documentTitle),
+    exportFilenameInput.value.trim() || slugifyFilename(snap.documentTitle),
     format,
     scope,
     snap.pages.length,
@@ -1368,7 +1484,7 @@ async function renderActiveStage(snap: WorkspaceSnapshot): Promise<void> {
 }
 
 manager.subscribe((snap) => {
-  if (docTitleInput.value !== snap.documentTitle) {
+  if (document.activeElement !== docTitleInput && docTitleInput.value !== snap.documentTitle) {
     docTitleInput.value = snap.documentTitle;
   }
   const isDark = snap.theme === 'dark';
@@ -1382,6 +1498,7 @@ manager.subscribe((snap) => {
   const inWorkspace = hasPages && snap.view === 'workspace';
   document.body.dataset.view = inWorkspace ? 'workspace' : 'home';
   docTitleField.hidden = !inWorkspace;
+  btnGetApp.hidden = inWorkspace;
   btnExport.hidden = !inWorkspace;
   btnExport.disabled = !inWorkspace;
   btnPagesDrawer.textContent = `Pages (${snap.pages.length})`;
@@ -1468,6 +1585,14 @@ window.addEventListener('popstate', () => {
     closeCameraUiOnly();
     return;
   }
+  if (addPageDialog.open) {
+    closeAddPageUiOnly();
+    return;
+  }
+  if (installDialog.open) {
+    closeInstallUiOnly();
+    return;
+  }
   if (exportDialog.open) {
     closeExportUiOnly();
     return;
@@ -1490,8 +1615,10 @@ async function runSilentUpdateCheck(): Promise<void> {
   if (res.status !== 'update-available') return;
   availableUpdateVersion = res.release.version;
   if (getDismissedUpdateVersion() === res.release.version) return;
+  const ios = isIosDevice();
   updateMessage.textContent = `Update ${res.release.tagName} is available (installed v${res.currentVersion}).`;
-  btnDownloadUpdate.href = res.release.apkUrl;
+  btnDownloadUpdate.href = ios ? res.release.ipaUrl : res.release.apkUrl;
+  btnDownloadUpdate.textContent = ios ? 'Get IPA' : 'Get APK';
   updateBanner.hidden = false;
 }
 

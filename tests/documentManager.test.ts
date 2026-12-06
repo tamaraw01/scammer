@@ -167,4 +167,14 @@ describe('DocumentManager', () => {
     expect(dm.getSnapshot().pages.map((p) => p.id)).toEqual(['p1']);
     expect(dm.getSnapshot().mode).toBe('crop');
   });
+
+  it('preserves empty and intermediate whitespace strings while editing document title', () => {
+    const dm = new DocumentManager();
+    dm.startNewDocument('doc-1', [makePage('p1')], 'Original');
+    dm.setDocumentTitle('');
+    expect(dm.getSnapshot().documentTitle).toBe('');
+
+    dm.setDocumentTitle('Tax 2026 ');
+    expect(dm.getSnapshot().documentTitle).toBe('Tax 2026 ');
+  });
 });

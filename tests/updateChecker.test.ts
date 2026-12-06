@@ -36,6 +36,11 @@ describe('updateChecker', () => {
           browser_download_url:
             'https://github.com/tamaraw01/scammer/releases/download/v1.3.0/scammer-android-arm64.apk',
         },
+        {
+          name: 'scammer-ios-unsigned.ipa',
+          browser_download_url:
+            'https://github.com/tamaraw01/scammer/releases/download/v1.3.0/scammer-ios-unsigned.ipa',
+        },
       ],
     });
     expect(info).toEqual({
@@ -44,6 +49,8 @@ describe('updateChecker', () => {
       releaseUrl: 'https://github.com/tamaraw01/scammer/releases/tag/v1.3.0',
       apkUrl:
         'https://github.com/tamaraw01/scammer/releases/download/v1.3.0/scammer-android-arm64.apk',
+      ipaUrl:
+        'https://github.com/tamaraw01/scammer/releases/download/v1.3.0/scammer-ios-unsigned.ipa',
     });
 
     const fallbackUntrusted = extractReleaseInfo({
@@ -58,6 +65,7 @@ describe('updateChecker', () => {
     });
     expect(fallbackUntrusted?.releaseUrl).toBe(GITHUB_RELEASES_FALLBACK_URL);
     expect(fallbackUntrusted?.apkUrl).toBe(GITHUB_RELEASES_FALLBACK_URL);
+    expect(fallbackUntrusted?.ipaUrl).toBe(GITHUB_RELEASES_FALLBACK_URL);
 
     expect(extractReleaseInfo({ tag_name: 'v2.0.0', draft: true })).toBeNull();
     expect(extractReleaseInfo({ tag_name: 'v2.0.0', prerelease: true })).toBeNull();

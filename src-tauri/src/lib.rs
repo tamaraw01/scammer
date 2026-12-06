@@ -256,6 +256,13 @@ fn save_export_file_native(app: tauri::AppHandle, request: Request<'_>) -> Resul
     };
 
     let safe_name = sanitize_filename(&raw_name);
+    #[cfg(target_os = "ios")]
+    let target_dir = app
+        .path()
+        .document_dir()
+        .or_else(|_| app.path().app_data_dir())
+        .map_err(|e| format!("Failed to resolve output directory: {e}"))?;
+    #[cfg(not(target_os = "ios"))]
     let target_dir = app
         .path()
         .download_dir()

@@ -179,7 +179,17 @@ async function run() {
 
     assert.equal(await page.isVisible('#about-section'), true);
     assert.equal(await page.isVisible('#site-footer'), true);
+    assert.equal(await page.isVisible('#btn-get-app'), true);
     assert.equal(await page.getAttribute('#about-disclosure', 'open'), null, '#about-disclosure should start collapsed');
+
+    await page.click('#btn-get-app');
+    assert.equal(await page.evaluate(() => document.getElementById('install-dialog').open), true);
+    assert.ok((await page.getAttribute('#btn-install-android', 'href'))?.includes('.apk'));
+    assert.ok((await page.getAttribute('#btn-install-ios-ipa', 'href'))?.includes('.ipa'));
+    assert.ok((await page.textContent('#install-dialog'))?.includes('Add to Home Screen'));
+    await saveShot('shot-install-dialog.png');
+    await page.goBack();
+    await page.waitForFunction(() => !document.getElementById('install-dialog').open);
 
     const collapsedHeight = await page.evaluate(() => document.documentElement.scrollHeight);
     assert.ok(collapsedHeight <= 820, `Collapsed desktop Home should fit on one screen, got height ${collapsedHeight}`);
@@ -196,7 +206,7 @@ async function run() {
       const scrollW = document.documentElement.scrollWidth;
       const innerW = window.innerWidth;
       const bad = [];
-      for (const el of document.querySelectorAll('#about-toggle, #site-footer a')) {
+      for (const el of document.querySelectorAll('#btn-get-app, #about-toggle, #site-footer a')) {
         const r = el.getBoundingClientRect();
         if (r.height < 44 || r.width < 44) {
           bad.push(`${el.id || el.textContent?.trim()}: ${Math.round(r.width)}x${Math.round(r.height)}`);
@@ -278,6 +288,7 @@ async function run() {
       '#home-resume-bar',
       '#btn-annot-center',
       '#btn-download-png',
+      '#btn-about-apk',
     ]) {
       assert.equal(await page.locator(removedId).count(), 0, `${removedId} should have been removed`);
     }
@@ -289,6 +300,7 @@ async function run() {
       const lang = document.documentElement.lang;
       const title = document.title;
       const viewport = document.querySelector('meta[name="viewport"]')?.getAttribute('content') || '';
+      const appleWebApp = document.querySelector('meta[name="apple-mobile-web-app-capable"]')?.getAttribute('content') || '';
       const hasMain = Boolean(document.querySelector('main'));
       const hasHeader = Boolean(document.querySelector('header'));
       const hasEmDash = document.body.innerText.includes('—');
@@ -298,10 +310,23 @@ async function run() {
         )?.[0] || null;
       const camCursor = getComputedStyle(document.getElementById('btn-empty-camera')).cursor;
       const disabledCursor = getComputedStyle(document.getElementById('btn-export')).cursor;
-      return { h1s, lang, title, viewport, hasMain, hasHeader, hasEmDash, indonesianUiMatch, camCursor, disabledCursor };
+      return {
+        h1s,
+        lang,
+        title,
+        viewport,
+        appleWebApp,
+        hasMain,
+        hasHeader,
+        hasEmDash,
+        indonesianUiMatch,
+        camCursor,
+        disabledCursor,
+      };
     });
 
     assert.equal(docAudit.lang, 'en');
+    assert.equal(docAudit.appleWebApp, 'yes');
     assert.equal(docAudit.indonesianUiMatch, null, `Unexpected Indonesian UI token left in DOM: ${docAudit.indonesianUiMatch}`);
     assert.ok(docAudit.title.includes('Scammer'));
     assert.equal(docAudit.h1s, 1);
@@ -723,12 +748,32 @@ async function run() {
     await page.waitForSelector('#history-section:not([hidden])');
     assert.equal(await page.locator('#history-list li').count(), 1);
 
-    // Upload a second independent scan and ensure first stays preserved in History
+    // Upload a second independent scan, verify empty/manual title editing + fallback filename
     const tmpDoc2 = path.join(os.tmpdir(), 'shaded-doc-2.png');
     await fs.writeFile(tmpDoc2, Buffer.from(shadedB64, 'base64'));
     await page.setInputFiles('#file-input', tmpDoc2);
     await page.waitForSelector('#workspace-shell:not([hidden])');
+    assert.equal(await page.isVisible('#btn-get-app'), false, '#btn-get-app must hide inside Workspace');
     await fs.unlink(tmpDoc2);
+
+    await page.click('#doc-title-input');
+    await page.fill('#doc-title-input', '');
+    await page.waitForTimeout(60);
+    assert.equal(await page.inputValue('#doc-title-input'), '', 'Cleared document title must stay empty while editing');
+    await page.keyboard.type('Tax Receipt 2026');
+    assert.equal(await page.inputValue('#doc-title-input'), 'Tax Receipt 2026');
+
+    await page.click('#btn-export');
+    await page.fill('#export-filename', '');
+    await page.click('[data-export-format="jpeg"]');
+    assert.equal(await page.inputValue('#export-filename'), '', 'Cleared export filename must stay empty when switching format');
+    assert.equal(await page.getAttribute('#export-filename', 'placeholder'), 'tax-receipt-2026.jpg');
+    const emptyNameDownloadPromise = page.waitForEvent('download');
+    await page.click('#btn-confirm-export');
+    const emptyNameDownload = await emptyNameDownloadPromise;
+    assert.equal(emptyNameDownload.suggestedFilename(), 'tax-receipt-2026.jpg');
+    await page.click('#btn-dismiss-export-done');
+
     await page.fill('#doc-title-input', 'New Contract');
     await page.dispatchEvent('#doc-title-input', 'input');
     await page.waitForTimeout(350);
@@ -826,6 +871,10 @@ async function run() {
     });
     assert.equal(await page.isVisible('#workspace-shell'), true);
 
+    assert.equal(await page.isVisible('#btn-add-page-mobile'), true, '#btn-add-page-mobile must be visible on mobile');
+    const mobileRailFooterHidden = await page.evaluate(() => getComputedStyle(document.querySelector('.rail-footer')).display === 'none');
+    assert.equal(mobileRailFooterHidden, true, '.rail-footer should be hidden on mobile to prevent duplicate buttons');
+
     await page.locator('#btn-reset-filter').scrollIntoViewIfNeeded();
     const bottomCheck = await page.evaluate(() => {
       const resetRect = document.getElementById('btn-reset-filter').getBoundingClientRect();
@@ -835,6 +884,24 @@ async function run() {
     assert.ok(bottomCheck.resetBottom <= bottomCheck.barTop + 1, 'Fixed mobile bottom bar must not cover inspector actions');
     await page.evaluate(() => window.scrollTo(0, 0));
     await saveShot('shot-mobile-375.png');
+
+    await page.click('#btn-add-page-mobile');
+    assert.equal(await page.evaluate(() => document.getElementById('add-page-dialog').open), true);
+    const addPageAudit = await page.evaluate(() => {
+      const bad = [];
+      for (const b of document.querySelectorAll('#add-page-dialog button')) {
+        const r = b.getBoundingClientRect();
+        if (r.width < 44 || r.height < 44) bad.push(`${b.id}: ${Math.round(r.width)}x${Math.round(r.height)}`);
+      }
+      return bad;
+    });
+    assert.deepEqual(addPageAudit, [], `Mobile Add Page modal buttons <44px: ${addPageAudit.join(', ')}`);
+    await saveShot('shot-mobile-add-page.png');
+    await page.click('#btn-add-page-camera');
+    assert.equal(await page.evaluate(() => document.getElementById('add-page-dialog').open), false);
+    assert.equal(await page.evaluate(() => document.getElementById('camera-dialog').open), true);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.getElementById('camera-dialog').open);
 
     await page.click('#btn-export');
     const mobileModalCheck = await page.evaluate(() => {

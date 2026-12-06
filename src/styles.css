@@ -1261,6 +1261,7 @@ html[data-runtime='tauri'] .empty-stage {
   background: var(--bg-surface);
   border: 2px solid var(--border-ink);
   box-shadow: 4px 4px 0 var(--border-ink);
+  -webkit-touch-callout: none;
 }
 
 .stage-canvas {
@@ -1308,6 +1309,7 @@ html[data-runtime='tauri'] .empty-stage {
   align-items: center;
   justify-content: center;
   touch-action: none;
+  -webkit-touch-callout: none;
 }
 
 .crop-handle-dot {
@@ -1767,6 +1769,44 @@ html[data-runtime='tauri'] .empty-stage {
   padding: 12px 0 0;
 }
 
+.modal-dialog-compact {
+  width: min(380px, calc(100vw - 24px));
+}
+
+.install-options {
+  gap: 12px;
+}
+
+.install-card {
+  padding: 14px;
+  background: var(--bg-canvas);
+  border: 1.5px solid var(--border-ink);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.install-card h3 {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.install-card p {
+  margin: 0;
+  font-size: 0.84375rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.add-page-actions {
+  display: grid;
+  gap: 10px;
+}
+
 .field-group {
   display: flex;
   flex-direction: column;
@@ -2083,6 +2123,16 @@ html[data-runtime='tauri'] .empty-stage {
     height: 140px;
   }
 
+  .topbar {
+    padding: calc(8px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) 8px calc(14px + env(safe-area-inset-left));
+    gap: 8px 10px;
+  }
+
+  .doc-title-input,
+  .text-input {
+    font-size: 1rem;
+  }
+
   .about-section {
     padding: 0 14px 28px;
   }
@@ -2168,6 +2218,10 @@ html[data-runtime='tauri'] .empty-stage {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
+  .rail-footer {
+    display: none;
+  }
+
   .mode-tabs {
     position: fixed;
     left: 0;
@@ -2189,7 +2243,7 @@ html[data-runtime='tauri'] .empty-stage {
   }
 
   .stage-toolbar {
-    justify-content: flex-end;
+    justify-content: space-between;
     padding: 8px 12px;
   }
 

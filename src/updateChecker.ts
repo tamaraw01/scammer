@@ -2,7 +2,7 @@ import { isTauriRuntime } from './rustEngine';
 
 declare const __APP_VERSION__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '1.3.1';
+export const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '1.4.0';
 export const GITHUB_LATEST_RELEASE_API =
   'https://api.github.com/repos/tamaraw01/scammer/releases/latest';
 export const GITHUB_RELEASES_FALLBACK_URL =
@@ -15,6 +15,15 @@ export interface ReleaseUpdateInfo {
   version: string;
   releaseUrl: string;
   apkUrl: string;
+  ipaUrl: string;
+}
+
+export function isIosDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return (
+    /iPad|iPhone|iPod/i.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
 }
 
 export type UpdateCheckResult =
@@ -60,14 +69,17 @@ export function extractReleaseInfo(payload: unknown): ReleaseUpdateInfo | null {
     : GITHUB_RELEASES_FALLBACK_URL;
 
   let apkUrl = releaseUrl;
+  let ipaUrl = releaseUrl;
   if (Array.isArray(record.assets)) {
     for (const entry of record.assets) {
       if (!entry || typeof entry !== 'object') continue;
       const asset = entry as Record<string, unknown>;
       const name = typeof asset.name === 'string' ? asset.name : '';
-      if (/\.apk$/i.test(name) && isSafeRepoUrl(asset.browser_download_url)) {
+      if (!isSafeRepoUrl(asset.browser_download_url)) continue;
+      if (/\.apk$/i.test(name)) {
         apkUrl = asset.browser_download_url;
-        break;
+      } else if (/\.ipa$/i.test(name)) {
+        ipaUrl = asset.browser_download_url;
       }
     }
   }
@@ -77,6 +89,7 @@ export function extractReleaseInfo(payload: unknown): ReleaseUpdateInfo | null {
     version,
     releaseUrl,
     apkUrl,
+    ipaUrl,
   };
 }
 

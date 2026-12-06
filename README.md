@@ -3,18 +3,19 @@
 # Scammer
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-181A19.svg)](LICENSE)
-[![Release v1.3.1](https://img.shields.io/github/v/release/tamaraw01/scammer?color=B82218)](https://github.com/tamaraw01/scammer/releases/latest)
+[![Release v1.4.0](https://img.shields.io/github/v/release/tamaraw01/scammer?color=B82218)](https://github.com/tamaraw01/scammer/releases/latest)
 [![Web PWA](https://img.shields.io/badge/Web_PWA-tamaraw01.github.io-0D5E0A)](https://tamaraw01.github.io/scammer/)
 
 **Free, offline, open-source document scanner & CamScanner alternative without watermarks, accounts, or ads.**
 
-Scammer runs 100% locally on your device using a zero-dependency Rust core (`crates/scammer-core`). Use it directly in any desktop or mobile browser via WebAssembly (installable PWA) or install the native Android APK (**3.9 MB** ARM64 via Tauri v2). Every edge detection pass, perspective warp, shadow removal filter, canvas annotation, and PDF build runs offline on your hardware.
+Scammer runs 100% locally on your device using a zero-dependency Rust core (`crates/scammer-core`). Use it directly in any desktop, Android, or iOS browser via WebAssembly (installable PWA), install the native Android APK (**3.9 MB** ARM64 via Tauri v2), or sideload the unsigned iOS IPA. Every edge detection pass, perspective warp, shadow removal filter, canvas annotation, and PDF build runs offline on your hardware.
 
 ## Use & Install
 
-- **Web App & Offline PWA:** [https://tamaraw01.github.io/scammer/](https://tamaraw01.github.io/scammer/) (works offline once loaded and installs cleanly to your home screen)
-- **Android APK (`v1.3.1`, 3.9 MB ARM64):** [Download scammer-android-arm64.apk](https://github.com/tamaraw01/scammer/releases/download/v1.3.1/scammer-android-arm64.apk) or open [GitHub Releases](https://github.com/tamaraw01/scammer/releases/latest)
-- **Auto-Updates on Android:** Track releases in [Obtainium](https://github.com/ImranR98/Obtainium) using `https://github.com/tamaraw01/scammer`; the app also checks GitHub Releases silently on startup and displays an update banner when a newer tag is available.
+- **Web App & Offline PWA (Desktop, Android, iPhone/iPad):** Open [https://tamaraw01.github.io/scammer/](https://tamaraw01.github.io/scammer/). On iOS Safari, tap **Share -> Add to Home Screen** to install the offline PWA.
+- **Android APK (`v1.4.0`, 3.9 MB ARM64):** [Download scammer-android-arm64.apk](https://github.com/tamaraw01/scammer/releases/download/v1.4.0/scammer-android-arm64.apk) or open [GitHub Releases](https://github.com/tamaraw01/scammer/releases/latest)
+- **iOS IPA (`v1.4.0`, unsigned ARM64):** [Download scammer-ios-unsigned.ipa](https://github.com/tamaraw01/scammer/releases/download/v1.4.0/scammer-ios-unsigned.ipa) for sideloading via AltStore, SideStore, or Sideloadly.
+- **Auto-Updates:** Track releases in [Obtainium](https://github.com/ImranR98/Obtainium) using `https://github.com/tamaraw01/scammer`; the native app also checks GitHub Releases silently on startup and displays an update banner when a newer tag is available.
 
 ## Scammer vs Typical Cloud Scanners
 
@@ -41,7 +42,7 @@ Scammer runs 100% locally on your device using a zero-dependency Rust core (`cra
 | Rust Core | `crates/scammer-core` | Pure-Rust geometry, perspective warp, 9 filters, and PDF 1.4 binary writer |
 | WebAssembly Bridge | `crates/scammer-wasm` | Compact `cdylib` (`wasm32-unknown-unknown`) compiled to `public/wasm/scammer_wasm.wasm` |
 | Web UI & Engine Switcher | `src/` | TypeScript + HTML5 Canvas frontend selecting `rust-native`, `rust-wasm`, or `ts-fallback` |
-| Android & Desktop Shell | `src-tauri/` | Tauri v2 wrapper exposing `scammer-core` natively over IPC (`rust-native`) |
+| Mobile & Desktop Shell | `src-tauri/` | Tauri v2 wrapper exposing `scammer-core` natively over IPC (`rust-native`) for Android APK & iOS IPA |
 | Offline Web Manifest & SW | `public/manifest.webmanifest`, `public/sw.js` | Installable PWA and local asset cache |
 
 ## Build & Run Locally
