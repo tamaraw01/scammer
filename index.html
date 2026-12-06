@@ -52,7 +52,7 @@
             "name": "Scammer",
             "applicationCategory": "UtilitiesApplication",
             "operatingSystem": "Web, Android, iOS",
-            "softwareVersion": "1.5.0",
+            "softwareVersion": "1.5.1",
             "fileSize": "4.0 MB (Android), 2.5 MB (iOS)",
             "isAccessibleForFree": true,
             "offers": {
@@ -206,17 +206,6 @@
       <div id="loading-banner" class="status-banner status-loading" role="status" aria-live="polite" hidden>
         <span class="spinner" aria-hidden="true"></span>
         <span id="loading-message">Processing...</span>
-      </div>
-
-      <div id="export-done-banner" class="status-banner status-success" role="status" aria-live="polite" hidden>
-        <div class="status-text">
-          <span class="state-dot state-dot-success" aria-hidden="true"></span>
-          <span id="export-done-message">File downloaded.</span>
-        </div>
-        <div class="status-actions">
-          <button type="button" id="btn-export-go-home" class="btn btn-small btn-primary">Home</button>
-          <button type="button" id="btn-dismiss-export-done" class="btn btn-small btn-secondary">Close</button>
-        </div>
       </div>
 
       <div id="update-banner" class="status-banner status-update" role="status" aria-live="polite" hidden>
@@ -812,6 +801,34 @@
               <span>Install</span>
             </span>
           </button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog
+      id="export-done-dialog"
+      class="modal-dialog modal-dialog-compact export-done-dialog"
+      aria-labelledby="export-done-title"
+      aria-describedby="export-done-message"
+    >
+      <div class="modal-header">
+        <div class="export-done-heading">
+          <span class="done-badge-icon" aria-hidden="true">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter">
+              <path d="M4.5 10.5 8.5 14.5 15.5 6" />
+            </svg>
+          </span>
+          <h2 id="export-done-title" class="panel-heading">File Saved</h2>
+        </div>
+        <button type="button" id="btn-close-export-done" class="btn btn-small btn-secondary" aria-label="Close download confirmation">
+          Close
+        </button>
+      </div>
+      <div class="modal-body export-done-body">
+        <p id="export-done-message" class="export-done-path" role="status" aria-live="polite">File downloaded.</p>
+        <div class="export-done-actions">
+          <button type="button" id="btn-dismiss-export-done" class="btn btn-secondary">Stay Here</button>
+          <button type="button" id="btn-export-go-home" class="btn btn-primary">Back to Home</button>
         </div>
       </div>
     </dialog>

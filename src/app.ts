@@ -265,8 +265,9 @@ const errorMessage = byId<HTMLSpanElement>('error-message');
 const btnDismissError = byId<HTMLButtonElement>('btn-dismiss-error');
 const loadingBanner = byId<HTMLDivElement>('loading-banner');
 const loadingMessage = byId<HTMLSpanElement>('loading-message');
-const exportDoneBanner = byId<HTMLDivElement>('export-done-banner');
-const exportDoneMessage = byId<HTMLSpanElement>('export-done-message');
+const exportDoneDialog = byId<HTMLDialogElement>('export-done-dialog');
+const exportDoneMessage = byId<HTMLParagraphElement>('export-done-message');
+const btnCloseExportDone = byId<HTMLButtonElement>('btn-close-export-done');
 const btnExportGoHome = byId<HTMLButtonElement>('btn-export-go-home');
 const btnDismissExportDone = byId<HTMLButtonElement>('btn-dismiss-export-done');
 const updateBanner = byId<HTMLDivElement>('update-banner');
@@ -376,7 +377,15 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
-type HistoryLayer = 'home' | 'workspace' | 'drawer' | 'export' | 'camera' | 'install' | 'add-page';
+type HistoryLayer =
+  | 'home'
+  | 'workspace'
+  | 'drawer'
+  | 'export'
+  | 'export-done'
+  | 'camera'
+  | 'install'
+  | 'add-page';
 
 let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
 
@@ -422,17 +431,31 @@ function popHistoryLayer(expected: HistoryLayer): void {
 
 function showExportDone(message: string): void {
   exportDoneMessage.textContent = message;
-  exportDoneBanner.hidden = false;
+  lastDialogTrigger = btnExport;
+  if (!exportDoneDialog.open) {
+    exportDoneDialog.showModal();
+  }
+  pushHistoryLayer('export-done');
+}
+
+function closeExportDoneUiOnly(): void {
+  if (exportDoneDialog.open) {
+    exportDoneDialog.close();
+  }
+  if (manager.getSnapshot().view === 'workspace') {
+    lastDialogTrigger?.focus();
+  }
 }
 
 function hideExportDone(): void {
-  exportDoneBanner.hidden = true;
+  closeExportDoneUiOnly();
+  popHistoryLayer('export-done');
 }
 
 function returnToHomeUiOnly(): void {
   annotOverlay.clearSelection();
   setDrawerOpenUi(false);
-  hideExportDone();
+  closeExportDoneUiOnly();
   manager.goHome();
 }
 
@@ -766,8 +789,24 @@ tabFilter.addEventListener('click', () => switchMode('filter'));
 tabAnnotate.addEventListener('click', () => switchMode('annotate'));
 
 btnBrandHome.addEventListener('click', returnToHome);
-btnExportGoHome.addEventListener('click', returnToHome);
+btnExportGoHome.addEventListener('click', () => {
+  if (exportDoneDialog.open) {
+    exportDoneDialog.close();
+  }
+  if (currentHistoryLayer() === 'export-done') {
+    history.replaceState({ scammerLayer: 'workspace' satisfies HistoryLayer }, '');
+  }
+  returnToHome();
+});
 btnDismissExportDone.addEventListener('click', hideExportDone);
+btnCloseExportDone.addEventListener('click', hideExportDone);
+exportDoneDialog.addEventListener('cancel', (e) => {
+  e.preventDefault();
+  hideExportDone();
+});
+exportDoneDialog.addEventListener('click', (e) => {
+  if (e.target === exportDoneDialog) hideExportDone();
+});
 
 btnRotateLeft.addEventListener('click', () => {
   const active = manager.getActivePage();
@@ -1875,6 +1914,10 @@ window.addEventListener('popstate', () => {
   }
   if (installDialog.open) {
     closeInstallUiOnly();
+    return;
+  }
+  if (exportDoneDialog.open) {
+    closeExportDoneUiOnly();
     return;
   }
   if (exportDialog.open) {
