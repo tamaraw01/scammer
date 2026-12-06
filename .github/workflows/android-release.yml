@@ -156,42 +156,17 @@ jobs:
       - name: Patch iOS Info.plist permissions and Files support
         run: node scripts/patch-ios-project.mjs
 
-      - name: Archive unsigned release iOS IPA
+      - name: Build unsigned release iOS IPA
         run: |
-          APPLE_DIR="src-tauri/gen/apple"
-          PROJ=$(find "$APPLE_DIR" -maxdepth 2 -name "*.xcodeproj" | head -n 1 || true)
-          if [ -z "$PROJ" ]; then
-            echo "No .xcodeproj generated under $APPLE_DIR" >&2
+          npm run tauri -- ios build --ci --no-sign
+          mkdir -p release-artifacts
+          BUILT_IPA=$(find src-tauri/gen/apple/build -type f -name "*.ipa" | head -n 1)
+          if [ -z "$BUILT_IPA" ]; then
+            echo "No IPA produced under src-tauri/gen/apple/build" >&2
+            find src-tauri/gen/apple/build -maxdepth 4 || true
             exit 1
           fi
-
-          INFO=$(xcodebuild -list -project "$PROJ" 2>/dev/null)
-          SCHEME=$(printf '%s\n' "$INFO" | awk '/Schemes:/{flag=1;next} flag && NF {gsub(/^[ \t]+/,""); if (!found) found=$0; if ($0 ~ /_iOS$/) {found=$0; exit}} END{if (found) print found}')
-          CONFIG=$(printf '%s\n' "$INFO" | awk '/Build Configurations:/{flag=1;next} /If no build configuration/{flag=0} flag && NF {gsub(/^[ \t]+/,""); if (tolower($0)=="release") {print; exit}}')
-          CONFIG="${CONFIG:-release}"
-          echo "Archiving scheme: $SCHEME (config: $CONFIG)"
-
-          xcodebuild archive \
-            -project "$PROJ" \
-            -scheme "$SCHEME" \
-            -configuration "$CONFIG" \
-            -sdk iphoneos \
-            -destination "generic/platform=iOS" \
-            -archivePath "$APPLE_DIR/build/Scammer.xcarchive" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
-
-          APP_BUNDLE=$(find "$APPLE_DIR/build/Scammer.xcarchive/Products/Applications" -maxdepth 1 -name "*.app" | head -n 1)
-          if [ -z "$APP_BUNDLE" ]; then
-            echo "No .app found inside xcarchive" >&2
-            exit 1
-          fi
-
-          mkdir -p release-artifacts/Payload
-          cp -R "$APP_BUNDLE" release-artifacts/Payload/
-          (cd release-artifacts && zip -r -y scammer-ios-unsigned.ipa Payload)
-          rm -rf release-artifacts/Payload
+          cp "$BUILT_IPA" release-artifacts/scammer-ios-unsigned.ipa
           ls -lh release-artifacts/scammer-ios-unsigned.ipa
 
       - name: Upload iOS IPA artifact
