@@ -2,7 +2,7 @@
 
 # Scammer
 
-[![Release v1.4.0](https://img.shields.io/github/v/release/tamaraw01/scammer?color=B82218)](https://github.com/tamaraw01/scammer/releases/latest)
+[![Release v1.5.0](https://img.shields.io/github/v/release/tamaraw01/scammer?color=B82218)](https://github.com/tamaraw01/scammer/releases/latest)
 [![Web App](https://img.shields.io/badge/Web_App-tamaraw01.github.io-0D5E0A)](https://tamaraw01.github.io/scammer/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-181A19.svg)](LICENSE)
 
@@ -32,7 +32,7 @@ Scammer turns photos of receipts, IDs, contracts, or book pages into clean PDF o
 - **Auto Crop & Book Split:** Finds page corners automatically, straightens tilted shots with draggable handles and a zoom loupe, and splits open two-page books into separate pages.
 - **9 Clean Scan Filters:** Switch between `Original`, `Smart HD`, `Enhance`, `Brighten`, `Deshadow`, `Grayscale`, `B&W`, `Ink Save`, and `Sharpen` to clear hand shadows and keep text sharp.
 - **Built-In Camera & Markup:** Capture pages in a full-screen camera view with framing guides and flash toggle, then hide private info, draw signatures, or place text notes directly on the page.
-- **Flexible Export:** Save multi-page PDFs (A4, Letter, or original size) or export as JPEG, PNG, WebP, ZIP archive, or one stitched long image, with optional quality and custom watermark controls.
+- **Flexible Export:** Save multi-page PDFs (A4, Letter, or original size) or export as JPEG, PNG, WebP, ZIP archive, or one stitched long image, with folder selection on Android, iOS, Desktop, and supported browsers.
 - **Offline History & Light/Dark Themes:** Keeps your saved scans in local history across desktop, Android, and iOS, with high-contrast Light and Dark modes and automatic update notices.
 
 ## Architecture
