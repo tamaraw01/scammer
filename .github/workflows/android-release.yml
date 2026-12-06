@@ -159,11 +159,6 @@ jobs:
       - name: Archive unsigned release iOS IPA
         run: |
           APPLE_DIR="src-tauri/gen/apple"
-          if [ -f "$APPLE_DIR/Podfile" ] && command -v pod >/dev/null 2>&1; then
-            (cd "$APPLE_DIR" && pod install)
-          fi
-
-          WS=$(find "$APPLE_DIR" -maxdepth 2 -name "*.xcworkspace" | head -n 1 || true)
           PROJ=$(find "$APPLE_DIR" -maxdepth 2 -name "*.xcodeproj" | head -n 1 || true)
           if [ -z "$PROJ" ]; then
             echo "No .xcodeproj generated under $APPLE_DIR" >&2
@@ -171,20 +166,13 @@ jobs:
           fi
 
           INFO=$(xcodebuild -list -project "$PROJ" 2>/dev/null)
-          SCHEME=$(printf '%s\n' "$INFO" | awk '/Schemes:/{flag=1;next} flag && NF {gsub(/^[ \t]+/,""); if (first=="") first=$0; if ($0 ~ /_iOS$/) {print; exit}} END{if (first!="" && $0 !~ /_iOS$/) print first}' | head -n 1)
+          SCHEME=$(printf '%s\n' "$INFO" | awk '/Schemes:/{flag=1;next} flag && NF {gsub(/^[ \t]+/,""); if (!found) found=$0; if ($0 ~ /_iOS$/) {found=$0; exit}} END{if (found) print found}')
           CONFIG=$(printf '%s\n' "$INFO" | awk '/Build Configurations:/{flag=1;next} /If no build configuration/{flag=0} flag && NF {gsub(/^[ \t]+/,""); if (tolower($0)=="release") {print; exit}}')
           CONFIG="${CONFIG:-release}"
           echo "Archiving scheme: $SCHEME (config: $CONFIG)"
 
-          BUILD_TARGET_FLAG="-project"
-          BUILD_TARGET_PATH="$PROJ"
-          if [ -n "$WS" ]; then
-            BUILD_TARGET_FLAG="-workspace"
-            BUILD_TARGET_PATH="$WS"
-          fi
-
           xcodebuild archive \
-            "$BUILD_TARGET_FLAG" "$BUILD_TARGET_PATH" \
+            -project "$PROJ" \
             -scheme "$SCHEME" \
             -configuration "$CONFIG" \
             -sdk iphoneos \
