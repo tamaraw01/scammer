@@ -428,14 +428,29 @@ body[data-view='workspace'] .brand-back-icon {
   padding: clamp(28px, 6vh, 64px) 20px 18px;
 }
 
-html[data-runtime='tauri'] .web-seo-about {
+html[data-runtime='tauri'] .web-seo-about,
+html[data-runtime='standalone'] .web-seo-about {
   display: none !important;
 }
 
-html[data-runtime='tauri'] .empty-stage {
+html[data-runtime='tauri'] .empty-stage,
+html[data-runtime='standalone'] .empty-stage {
   flex: 1;
   justify-content: center;
   padding: 24px 20px calc(24px + env(safe-area-inset-bottom));
+}
+
+@media (display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui), (display-mode: window-controls-overlay) {
+  .web-seo-about,
+  #btn-get-app {
+    display: none !important;
+  }
+
+  .empty-stage {
+    flex: 1;
+    justify-content: center;
+    padding: 24px 20px calc(24px + env(safe-area-inset-bottom));
+  }
 }
 
 .about-section {
@@ -1870,6 +1885,13 @@ html[data-runtime='tauri'] .empty-stage {
   gap: 4px;
   font-size: 0.8125rem;
   font-weight: 700;
+}
+
+.export-location-hint {
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-secondary);
 }
 
 .form-grid-2 {

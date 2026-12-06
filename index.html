@@ -52,7 +52,7 @@
             "name": "Scammer",
             "applicationCategory": "UtilitiesApplication",
             "operatingSystem": "Web, Android, iOS",
-            "softwareVersion": "1.4.0",
+            "softwareVersion": "1.5.0",
             "fileSize": "3.9 MB (Android), 2.3 MB (iOS)",
             "isAccessibleForFree": true,
             "offers": {
@@ -674,6 +674,15 @@
           <label for="export-filename">File name</label>
           <input id="export-filename" type="text" class="text-input" value="scanned-document.pdf" placeholder="scanned-document.pdf" />
         </div>
+
+        <div id="export-save-mode-group" class="field-group" hidden>
+          <label for="export-save-mode">Save location</label>
+          <select id="export-save-mode" class="text-input">
+            <option value="quick">Downloads folder</option>
+            <option value="pick">Choose folder</option>
+          </select>
+        </div>
+        <p id="export-location-hint" class="export-location-hint" hidden></p>
 
         <div id="export-pdf-options" class="control-stack">
           <div class="form-grid-2">

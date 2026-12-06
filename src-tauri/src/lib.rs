@@ -1,6 +1,9 @@
+use std::path::{Path, PathBuf};
+
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::Manager;
+use tauri_plugin_dialog::{DialogExt, FilePath};
 use tauri_plugin_opener::OpenerExt;
 
 use scammer_core::geometry::detect_document_corners;
@@ -17,6 +20,12 @@ struct PointDto {
 struct DetectCornersDto {
     corners: [PointDto; 4],
     confidence: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+struct SaveExportResult {
+    status: &'static str,
+    location: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -116,6 +125,128 @@ fn sanitize_filename(raw: &str) -> String {
         "scanned-document.pdf".to_string()
     } else {
         trimmed.to_string()
+    }
+}
+
+fn unique_path_in_dir(target_dir: &Path, safe_name: &str) -> PathBuf {
+    let mut dest = target_dir.join(safe_name);
+    if dest.exists() {
+        let stem = dest
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("scanned-document")
+            .to_string();
+        let ext = dest
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_string();
+        for idx in 1..=999 {
+            let candidate_name = if ext.is_empty() {
+                format!("{stem}-{idx}")
+            } else {
+                format!("{stem}-{idx}.{ext}")
+            };
+            let candidate = target_dir.join(candidate_name);
+            if !candidate.exists() {
+                dest = candidate;
+                break;
+            }
+        }
+    }
+    dest
+}
+
+#[allow(dead_code)]
+fn file_filter_for_name(name: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    let ext = Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())?
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "pdf" => Some(("PDF Document", "pdf", "application/pdf")),
+        "jpg" | "jpeg" => Some(("JPEG Image", "jpg", "image/jpeg")),
+        "png" => Some(("PNG Image", "png", "image/png")),
+        "webp" => Some(("WebP Image", "webp", "image/webp")),
+        "zip" => Some(("ZIP Archive", "zip", "application/zip")),
+        _ => None,
+    }
+}
+
+#[allow(dead_code)]
+fn is_same_file_path(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
+    }
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn percent_decode_lossy(input: &str) -> String {
+    let raw = input.as_bytes();
+    let mut out = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == b'%' && i + 2 < raw.len() {
+            if let (Some(hi), Some(lo)) = (hex_nibble(raw[i + 1]), hex_nibble(raw[i + 2])) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(raw[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn format_content_uri_location(uri: &str, fallback_name: &str) -> String {
+    let decoded = percent_decode_lossy(uri);
+    if let Some((_, rel)) = decoded.rsplit_once("primary:") {
+        let trimmed = rel.trim_start_matches('/');
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    if let Some((_, tail)) = decoded.rsplit_once("/document/") {
+        if let Some((_, rel)) = tail.split_once(':') {
+            let trimmed = rel.trim_start_matches('/');
+            if trimmed.contains('/') && !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+    }
+    fallback_name.to_string()
+}
+
+fn format_saved_location(file_path: &FilePath, fallback_name: &str) -> String {
+    match file_path {
+        FilePath::Path(p) => p.display().to_string(),
+        FilePath::Url(url) => {
+            if url.scheme() == "file" {
+                if let Ok(path) = url.to_file_path() {
+                    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                        return name.to_string();
+                    }
+                    return path.display().to_string();
+                }
+            }
+            if url.scheme() == "content" {
+                return format_content_uri_location(url.as_str(), fallback_name);
+            }
+            fallback_name.to_string()
+        }
     }
 }
 
@@ -234,12 +365,170 @@ fn export_pdf_native(request: Request<'_>) -> Result<Response, String> {
     Ok(Response::new(pdf_bytes))
 }
 
+fn save_export_blocking(
+    app: &tauri::AppHandle,
+    bytes: Vec<u8>,
+    raw_name: &str,
+    mode: &str,
+) -> Result<SaveExportResult, String> {
+    let safe_name = sanitize_filename(raw_name);
+
+    if mode == "quick" {
+        #[cfg(target_os = "ios")]
+        {
+            let target_dir = app
+                .path()
+                .document_dir()
+                .or_else(|_| app.path().app_data_dir())
+                .map_err(|e| format!("Failed to resolve output directory: {e}"))?;
+            std::fs::create_dir_all(&target_dir)
+                .map_err(|e| format!("Failed to create output directory: {e}"))?;
+            let dest = unique_path_in_dir(&target_dir, &safe_name);
+            std::fs::write(&dest, bytes).map_err(|e| format!("Failed to write file: {e}"))?;
+            let final_name = dest
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(&safe_name);
+            return Ok(SaveExportResult {
+                status: "saved",
+                location: format!("Files > On My iPhone > Scammer/{final_name}"),
+            });
+        }
+
+        #[cfg(not(target_os = "ios"))]
+        {
+            let target_dir = app
+                .path()
+                .download_dir()
+                .or_else(|_| app.path().app_data_dir())
+                .map_err(|e| format!("Failed to resolve output directory: {e}"))?;
+            std::fs::create_dir_all(&target_dir)
+                .map_err(|e| format!("Failed to create output directory: {e}"))?;
+            let dest = unique_path_in_dir(&target_dir, &safe_name);
+            std::fs::write(&dest, bytes).map_err(|e| format!("Failed to write file: {e}"))?;
+            return Ok(SaveExportResult {
+                status: "saved",
+                location: dest.display().to_string(),
+            });
+        }
+    }
+
+    #[cfg(target_os = "ios")]
+    {
+        let doc_dir = app
+            .path()
+            .document_dir()
+            .or_else(|_| app.path().app_data_dir())
+            .map_err(|e| format!("Failed to resolve staging directory: {e}"))?;
+        std::fs::create_dir_all(&doc_dir)
+            .map_err(|e| format!("Failed to create staging directory: {e}"))?;
+        let stage_path = unique_path_in_dir(&doc_dir, &safe_name);
+        let stage_name = stage_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&safe_name)
+            .to_string();
+        std::fs::write(&stage_path, &bytes)
+            .map_err(|e| format!("Failed to prepare file for export: {e}"))?;
+
+        let picked = app
+            .dialog()
+            .file()
+            .set_file_name(&stage_name)
+            .blocking_save_file();
+
+        match picked {
+            None => {
+                let _ = std::fs::remove_file(&stage_path);
+                Ok(SaveExportResult {
+                    status: "cancelled",
+                    location: String::new(),
+                })
+            }
+            Some(fp) => {
+                let same_as_stage = match &fp {
+                    FilePath::Path(p) => is_same_file_path(p, &stage_path),
+                    FilePath::Url(u) => u
+                        .to_file_path()
+                        .map(|p| is_same_file_path(&p, &stage_path))
+                        .unwrap_or(false),
+                };
+                if !same_as_stage {
+                    let _ = std::fs::remove_file(&stage_path);
+                }
+                Ok(SaveExportResult {
+                    status: "saved",
+                    location: format_saved_location(&fp, &safe_name),
+                })
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    {
+        use std::io::Write;
+        use tauri_plugin_fs::FsExt;
+
+        let mut builder = app.dialog().file().set_file_name(&safe_name);
+        if let Some((label, _ext, _mime)) = file_filter_for_name(&safe_name) {
+            #[cfg(target_os = "android")]
+            {
+                builder = builder.add_filter(label, &[_mime]);
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                builder = builder.add_filter(label, &[_ext]);
+            }
+        }
+
+        let Some(fp) = builder.blocking_save_file() else {
+            return Ok(SaveExportResult {
+                status: "cancelled",
+                location: String::new(),
+            });
+        };
+
+        let mut opts = tauri_plugin_fs::OpenOptions::new();
+        opts.read(false).write(true).create(true).truncate(true);
+        let mut file = match app.fs().open(fp.clone(), opts) {
+            Ok(f) => f,
+            Err(first_err) => {
+                let mut fallback = tauri_plugin_fs::OpenOptions::new();
+                fallback.read(false).write(true).create(true);
+                app.fs()
+                    .open(fp.clone(), fallback)
+                    .map_err(|_| format!("Failed to open chosen location: {first_err}"))?
+            }
+        };
+
+        file.write_all(&bytes)
+            .map_err(|e| format!("Failed to write file: {e}"))?;
+        file.flush()
+            .map_err(|e| format!("Failed to flush file: {e}"))?;
+        let _ = file.sync_all();
+
+        Ok(SaveExportResult {
+            status: "saved",
+            location: format_saved_location(&fp, &safe_name),
+        })
+    }
+}
+
 #[tauri::command]
-fn save_export_file_native(app: tauri::AppHandle, request: Request<'_>) -> Result<String, String> {
-    let (bytes, raw_name): (Vec<u8>, String) = match request.body() {
+async fn save_export_file_native(
+    app: tauri::AppHandle,
+    request: Request<'_>,
+) -> Result<SaveExportResult, String> {
+    let (bytes, raw_name, mode): (Vec<u8>, String, String) = match request.body() {
         InvokeBody::Raw(raw) => {
             let name = header_str(&request, "x-filename")?.to_string();
-            (raw.clone(), name)
+            let mode = request
+                .headers()
+                .get("x-save-mode")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("pick")
+                .to_string();
+            (raw.clone(), name, mode)
         }
         InvokeBody::Json(val) => {
             let b64 = val
@@ -251,45 +540,18 @@ fn save_export_file_native(app: tauri::AppHandle, request: Request<'_>) -> Resul
                 .and_then(|v| v.as_str())
                 .unwrap_or("scanned-document.pdf")
                 .to_string();
-            (decode_base64(b64)?, name)
+            let mode = val
+                .get("mode")
+                .and_then(|v| v.as_str())
+                .unwrap_or("pick")
+                .to_string();
+            (decode_base64(b64)?, name, mode)
         }
     };
 
-    let safe_name = sanitize_filename(&raw_name);
-    #[cfg(target_os = "ios")]
-    let target_dir = app
-        .path()
-        .document_dir()
-        .or_else(|_| app.path().app_data_dir())
-        .map_err(|e| format!("Failed to resolve output directory: {e}"))?;
-    #[cfg(not(target_os = "ios"))]
-    let target_dir = app
-        .path()
-        .download_dir()
-        .or_else(|_| app.path().app_data_dir())
-        .map_err(|e| format!("Failed to resolve output directory: {e}"))?;
-    std::fs::create_dir_all(&target_dir).map_err(|e| format!("Failed to create output directory: {e}"))?;
-
-    let mut dest = target_dir.join(&safe_name);
-    if dest.exists() {
-        let stem = dest.file_stem().and_then(|s| s.to_str()).unwrap_or("scanned-document");
-        let ext = dest.extension().and_then(|e| e.to_str()).unwrap_or("");
-        for idx in 1..=999 {
-            let candidate_name = if ext.is_empty() {
-                format!("{stem}-{idx}")
-            } else {
-                format!("{stem}-{idx}.{ext}")
-            };
-            let candidate = target_dir.join(candidate_name);
-            if !candidate.exists() {
-                dest = candidate;
-                break;
-            }
-        }
-    }
-
-    std::fs::write(&dest, bytes).map_err(|e| format!("Failed to write file: {e}"))?;
-    Ok(dest.display().to_string())
+    tauri::async_runtime::spawn_blocking(move || save_export_blocking(&app, bytes, &raw_name, &mode))
+        .await
+        .map_err(|e| format!("Save task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -306,6 +568,8 @@ fn open_external_url_native(app: tauri::AppHandle, url: String) -> Result<(), St
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
         .invoke_handler(tauri::generate_handler![
             detect_corners_native,
             process_page_native,
@@ -315,4 +579,51 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Scammer Tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitizes_filenames_and_rejects_traversal() {
+        assert_eq!(sanitize_filename("../my scan 01.pdf"), "my-scan-01.pdf");
+        assert_eq!(sanitize_filename("   "), "scanned-document.pdf");
+        assert_eq!(sanitize_filename("folder/receipt_2026.jpg"), "receipt_2026.jpg");
+    }
+
+    #[test]
+    fn resolves_filters_for_supported_extensions() {
+        assert_eq!(
+            file_filter_for_name("doc.PDF"),
+            Some(("PDF Document", "pdf", "application/pdf"))
+        );
+        assert_eq!(
+            file_filter_for_name("img.webp"),
+            Some(("WebP Image", "webp", "image/webp"))
+        );
+        assert_eq!(
+            file_filter_for_name("pages.zip"),
+            Some(("ZIP Archive", "zip", "application/zip"))
+        );
+        assert_eq!(file_filter_for_name("unknown.bin"), None);
+    }
+
+    #[test]
+    fn formats_android_saf_content_uris_for_display() {
+        assert_eq!(
+            format_content_uri_location(
+                "content://com.android.externalstorage.documents/document/primary%3ADownload%2Ftax-receipt.pdf",
+                "tax-receipt.pdf"
+            ),
+            "Download/tax-receipt.pdf"
+        );
+        assert_eq!(
+            format_content_uri_location(
+                "content://com.android.providers.downloads.documents/document/msf%3A1042",
+                "tax-receipt.pdf"
+            ),
+            "tax-receipt.pdf"
+        );
+    }
 }

@@ -997,6 +997,121 @@ async function run() {
 
     evidence.push('Responsive & mobile drawer: zero overflow at 1280/820/375px, all visible buttons >=44px (including #export-dialog format tiles), fixed bottom bar clears inspector content, mobile drawer opens & closes via Escape.');
 
+    // 12. Web Save location picker flow (showSaveFilePicker mock: cancel + save + label updates)
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.evaluate(() => {
+      window.__pickedChunks = [];
+      window.__pickerMode = 'cancel';
+      window.showSaveFilePicker = async (opts) => {
+        window.__lastPickerOpts = opts;
+        if (window.__pickerMode === 'cancel') {
+          throw new DOMException('User cancelled', 'AbortError');
+        }
+        return {
+          name: `picked-${opts?.suggestedName || 'doc.pdf'}`,
+          async createWritable() {
+            return {
+              async write(blob) {
+                const buf = new Uint8Array(await blob.arrayBuffer());
+                window.__pickedChunks.push(Array.from(buf.slice(0, 16)));
+              },
+              async close() {},
+            };
+          },
+        };
+      };
+    });
+
+    await page.click('#btn-export');
+    await page.click('[data-export-format="pdf"]');
+    await page.waitForSelector('#export-save-mode-group:not([hidden])');
+    assert.equal(await page.locator('#export-save-mode option').count(), 2);
+    await page.selectOption('#export-save-mode', 'pick');
+    assert.equal((await page.textContent('#btn-confirm-export'))?.trim(), 'Save PDF');
+    await saveShot('shot-export-save-location.png');
+
+    await page.click('#btn-confirm-export');
+    await page.waitForFunction(() => !document.getElementById('export-dialog').open);
+    assert.equal(await page.isVisible('#error-banner'), false, 'Cancelling save picker must not show an error');
+    assert.equal(await page.isVisible('#export-done-banner'), false, 'Cancelling save picker must not show saved banner');
+
+    await page.evaluate(() => {
+      window.__pickerMode = 'save';
+    });
+    await page.click('#btn-export');
+    await page.click('#btn-confirm-export');
+    await page.waitForSelector('#export-done-banner:not([hidden])');
+    const pickedSummary = await page.evaluate(() => ({
+      doneText: document.getElementById('export-done-message')?.textContent || '',
+      prefix: String.fromCharCode(...(window.__pickedChunks?.[0]?.slice(0, 8) || [])),
+    }));
+    assert.ok(pickedSummary.doneText.includes('Saved: picked-'), `Expected Saved banner, got ${pickedSummary.doneText}`);
+    assert.ok(pickedSummary.prefix.startsWith('%PDF-1.4'), `Picked handle should receive PDF bytes, got ${pickedSummary.prefix}`);
+    evidence.push('Save location picker (Choose folder): cancel + PDF write + Saved banner verified.');
+
+    // 13. Installed app detection hides Get App & Web About/Footer in both standalone PWA and native Tauri
+    const pwaContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const pwaPage = await pwaContext.newPage();
+    pwaPage.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    pwaPage.on('pageerror', (err) => pageErrors.push(err.message));
+    await pwaPage.addInitScript(() => {
+      const origMatchMedia = window.matchMedia.bind(window);
+      window.matchMedia = (q) => {
+        if (q.includes('display-mode: standalone')) {
+          return {
+            matches: true,
+            media: q,
+            onchange: null,
+            addListener() {},
+            removeListener() {},
+            addEventListener() {},
+            removeEventListener() {},
+            dispatchEvent() {
+              return false;
+            },
+          };
+        }
+        return origMatchMedia(q);
+      };
+    });
+    await pwaPage.goto(PREVIEW_URL, { waitUntil: 'networkidle' });
+    await pwaPage.waitForFunction(() => document.documentElement.dataset.engine === 'rust-wasm');
+    assert.equal(await pwaPage.evaluate(() => document.documentElement.dataset.runtime), 'standalone');
+    assert.equal(await pwaPage.isVisible('#btn-get-app'), false, 'Standalone PWA must hide #btn-get-app');
+    assert.equal(await pwaPage.isVisible('#about-section'), false, 'Standalone PWA must hide #about-section');
+    assert.equal(await pwaPage.isVisible('#site-footer'), false, 'Standalone PWA must hide #site-footer');
+    if (SHOTS_DIR) {
+      await pwaPage.screenshot({ path: path.join(SHOTS_DIR, 'shot-installed-app-home.png'), fullPage: false });
+    }
+    await pwaContext.close();
+
+    const tauriContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const tauriPage = await tauriContext.newPage();
+    tauriPage.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    tauriPage.on('pageerror', (err) => pageErrors.push(err.message));
+    await tauriPage.addInitScript(() => {
+      window.__TAURI_INTERNALS__ = {
+        invoke: async (cmd) => {
+          if (cmd === 'save_export_file_native') {
+            return { status: 'saved', location: 'Download/scanned-document.pdf' };
+          }
+          return null;
+        },
+      };
+    });
+    await tauriPage.goto(PREVIEW_URL, { waitUntil: 'networkidle' });
+    await tauriPage.waitForFunction(() => document.documentElement.dataset.engine === 'rust-native');
+    assert.equal(await tauriPage.evaluate(() => document.documentElement.dataset.runtime), 'tauri');
+    assert.equal(await tauriPage.isVisible('#btn-get-app'), false, 'Native Tauri app must hide #btn-get-app');
+    assert.equal(await tauriPage.isVisible('#about-section'), false, 'Native Tauri app must hide #about-section');
+    assert.equal(await tauriPage.isVisible('#site-footer'), false, 'Native Tauri app must hide #site-footer');
+    await tauriContext.close();
+    evidence.push('Installed-app Home: standalone PWA and native Tauri both hide Get App, About, and Footer cleanly.');
+
     assert.deepEqual(consoleErrors, [], `Console errors observed: ${consoleErrors.join('; ')}`);
     assert.deepEqual(pageErrors, [], `Page errors observed: ${pageErrors.join('; ')}`);
     evidence.push('Console/page error check: 0 console errors, 0 uncaught page errors.');

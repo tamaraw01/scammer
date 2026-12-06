@@ -64,6 +64,13 @@ let activeKind: RustEngineKind = 'ts-fallback';
 let wasmExports: WasmExports | null = null;
 let initPromise: Promise<RustEngineKind> | null = null;
 
+export type NativeSaveMode = 'pick' | 'quick';
+
+export interface NativeSaveResult {
+  status: 'saved' | 'cancelled';
+  location: string;
+}
+
 function getTauriInternals(): TauriInternals | null {
   if (typeof window === 'undefined') return null;
   const internals = (window as unknown as { __TAURI_INTERNALS__?: TauriInternals }).__TAURI_INTERNALS__;
@@ -71,11 +78,35 @@ function getTauriInternals(): TauriInternals | null {
 }
 
 export function isTauriRuntime(): boolean {
-  return getTauriInternals() !== null;
+  if (getTauriInternals() !== null) return true;
+  if (typeof window === 'undefined') return false;
+  if ((window as unknown as { __TAURI__?: unknown }).__TAURI__) return true;
+  const proto = window.location?.protocol || '';
+  const host = window.location?.hostname || '';
+  return proto === 'tauri:' || host === 'tauri.localhost' || host.endsWith('.tauri.localhost');
+}
+
+export function isAndroidDevice(): boolean {
+  return typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+}
+
+export function isStandalonePwa(): boolean {
+  if (typeof window === 'undefined') return false;
+  if ((navigator as Navigator & { standalone?: boolean }).standalone === true) return true;
+  if (typeof document !== 'undefined' && document.referrer.startsWith('android-app://')) return true;
+  if (typeof window.matchMedia !== 'function') return false;
+  for (const mode of ['standalone', 'fullscreen', 'minimal-ui', 'window-controls-overlay']) {
+    if (window.matchMedia(`(display-mode: ${mode})`).matches) return true;
+  }
+  return false;
+}
+
+export function isInstalledApp(): boolean {
+  return isTauriRuntime() || isStandalonePwa();
 }
 
 function isAndroidUserAgent(): boolean {
-  return typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+  return isAndroidDevice();
 }
 
 function uint8ToBase64(bytes: Uint8Array): string {
@@ -412,20 +443,42 @@ export async function exportPagesToPdfAccelerated(
   return exportPagesToPdf(pages, options);
 }
 
-export async function saveExportFileNative(bytes: Uint8Array, filename: string): Promise<string | null> {
+function normalizeNativeSaveResult(raw: unknown): NativeSaveResult | null {
+  if (typeof raw === 'string') {
+    return { status: 'saved', location: raw };
+  }
+  if (raw && typeof raw === 'object') {
+    const rec = raw as { status?: unknown; location?: unknown };
+    if (rec.status === 'cancelled') {
+      return { status: 'cancelled', location: '' };
+    }
+    if (typeof rec.location === 'string') {
+      return { status: 'saved', location: rec.location };
+    }
+  }
+  return null;
+}
+
+export async function saveExportFileNative(
+  bytes: Uint8Array,
+  filename: string,
+  mode: NativeSaveMode = 'pick',
+): Promise<NativeSaveResult | null> {
   const tauri = getTauriInternals();
   if (!tauri) return null;
-  if (isAndroidUserAgent()) {
-    return tauri.invoke<string>('save_export_file_native', {
-      payloadB64: uint8ToBase64(bytes),
-      filename,
-    });
-  }
-  return tauri.invoke<string>('save_export_file_native', bytes, {
-    headers: {
-      'x-filename': filename,
-    },
-  });
+  const raw = await (isAndroidUserAgent()
+    ? tauri.invoke<unknown>('save_export_file_native', {
+        payloadB64: uint8ToBase64(bytes),
+        filename,
+        mode,
+      })
+    : tauri.invoke<unknown>('save_export_file_native', bytes, {
+        headers: {
+          'x-filename': filename,
+          'x-save-mode': mode,
+        },
+      }));
+  return normalizeNativeSaveResult(raw);
 }
 
 export async function openExternalUrlNative(url: string): Promise<boolean> {

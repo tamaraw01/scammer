@@ -24,9 +24,13 @@ import {
   detectDocumentCornersAccelerated,
   exportPagesToPdfAccelerated,
   initRustEngine,
+  isAndroidDevice,
+  isInstalledApp,
+  isStandalonePwa,
   isTauriRuntime,
   openExternalUrlNative,
   saveExportFileNative,
+  type NativeSaveMode,
 } from './rustEngine';
 import {
   checkForAppUpdate,
@@ -81,18 +85,145 @@ function slugifyFilename(title: string): string {
   return cleaned || 'scanned-document';
 }
 
-async function triggerDownload(blob: Blob, filename: string): Promise<void> {
+type SaveModeChoice = 'quick' | 'pick' | 'share';
+
+interface SaveFileWritableLike {
+  write(data: Blob | Uint8Array): Promise<void>;
+  close(): Promise<void>;
+}
+
+interface SaveFileHandleLike {
+  name?: string;
+  createWritable(): Promise<SaveFileWritableLike>;
+}
+
+interface SavePickerType {
+  description: string;
+  accept: Record<string, string[]>;
+}
+
+interface WindowWithSavePicker extends Window {
+  showSaveFilePicker?: (options?: {
+    suggestedName?: string;
+    types?: SavePickerType[];
+  }) => Promise<SaveFileHandleLike>;
+}
+
+const SAVE_MODE_STORAGE_KEY = 'scammer-save-mode-v1';
+
+function supportsSaveFilePicker(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof (window as WindowWithSavePicker).showSaveFilePicker === 'function'
+  );
+}
+
+function supportsFileShare(): boolean {
+  return (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.share === 'function' &&
+    typeof navigator.canShare === 'function'
+  );
+}
+
+function isAbortError(err: unknown): boolean {
+  return (
+    (err instanceof DOMException && err.name === 'AbortError') ||
+    (typeof err === 'object' &&
+      err !== null &&
+      'name' in err &&
+      (err as { name?: string }).name === 'AbortError')
+  );
+}
+
+function buildPickerTypes(filename: string, mime: string): SavePickerType[] {
+  const dotIdx = filename.lastIndexOf('.');
+  const ext = dotIdx >= 0 ? filename.slice(dotIdx).toLowerCase() : '.pdf';
+  const cleanMime = mime || 'application/octet-stream';
+  return [
+    {
+      description: `${ext.slice(1).toUpperCase()} file`,
+      accept: { [cleanMime]: [ext] },
+    },
+  ];
+}
+
+function loadSavedSaveMode(): SaveModeChoice | null {
+  try {
+    const raw = window.localStorage.getItem(SAVE_MODE_STORAGE_KEY);
+    if (raw === 'quick' || raw === 'pick' || raw === 'share') return raw;
+  } catch {
+    // Ignore storage read failures.
+  }
+  return null;
+}
+
+function persistSaveMode(mode: SaveModeChoice): void {
+  try {
+    window.localStorage.setItem(SAVE_MODE_STORAGE_KEY, mode);
+  } catch {
+    // Ignore storage write failures.
+  }
+}
+
+function syncRuntimeMode(): void {
+  if (isTauriRuntime()) {
+    document.documentElement.dataset.runtime = 'tauri';
+    return;
+  }
+  if (isStandalonePwa()) {
+    document.documentElement.dataset.runtime = 'standalone';
+    return;
+  }
+  document.documentElement.dataset.runtime = 'web';
+}
+
+async function triggerDownload(
+  blob: Blob,
+  filename: string,
+  saveMode: SaveModeChoice = 'quick',
+  prePickedHandle: SaveFileHandleLike | null = null,
+): Promise<void> {
+  if (prePickedHandle) {
+    try {
+      const writable = await prePickedHandle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      showExportDone(`Saved: ${prePickedHandle.name || filename}`);
+    } catch (err) {
+      if (isAbortError(err)) return;
+      manager.setError(err instanceof Error ? err.message : 'Could not save file to chosen folder.');
+    }
+    return;
+  }
+
   if (isTauriRuntime()) {
     try {
       const bytes = new Uint8Array(await blob.arrayBuffer());
-      const savedPath = await saveExportFileNative(bytes, filename);
-      if (savedPath) {
-        showExportDone(`Saved to: ${savedPath}`);
+      const nativeMode: NativeSaveMode = saveMode === 'quick' ? 'quick' : 'pick';
+      const result = await saveExportFileNative(bytes, filename, nativeMode);
+      if (result) {
+        if (result.status === 'cancelled') return;
+        showExportDone(`Saved: ${result.location}`);
         return;
       }
     } catch (err) {
       manager.setError(err instanceof Error ? err.message : 'Could not save file to device storage.');
       return;
+    }
+  }
+
+  if (saveMode === 'share' && supportsFileShare()) {
+    try {
+      const file = new File([blob], filename, { type: blob.type || 'application/octet-stream' });
+      if (navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: filename });
+        showExportDone(`Saved / Shared: ${filename}`);
+        return;
+      }
+    } catch (err) {
+      if (isAbortError(err)) return;
+      // Fall through cleanly to direct browser download when share cannot complete.
     }
   }
 
@@ -109,9 +240,7 @@ async function triggerDownload(blob: Blob, filename: string): Promise<void> {
 
 const initialTheme = loadThemePreference();
 document.documentElement.dataset.theme = initialTheme;
-if (isTauriRuntime()) {
-  document.documentElement.dataset.runtime = 'tauri';
-}
+syncRuntimeMode();
 
 const manager = new DocumentManager({ theme: initialTheme });
 
@@ -212,6 +341,9 @@ const exportFormatButtons = Array.from(document.querySelectorAll<HTMLButtonEleme
 const exportScopeGroup = byId<HTMLDivElement>('export-scope-group');
 const exportScopeSelect = byId<HTMLSelectElement>('export-scope');
 const exportFilenameInput = byId<HTMLInputElement>('export-filename');
+const exportSaveModeGroup = byId<HTMLDivElement>('export-save-mode-group');
+const exportSaveModeSelect = byId<HTMLSelectElement>('export-save-mode');
+const exportLocationHint = byId<HTMLParagraphElement>('export-location-hint');
 const exportPdfOptions = byId<HTMLDivElement>('export-pdf-options');
 const exportPageSizeSelect = byId<HTMLSelectElement>('export-page-size');
 const exportOrientationSelect = byId<HTMLSelectElement>('export-orientation');
@@ -999,6 +1131,118 @@ btnCaptureFrame.addEventListener('click', async () => {
   }
 });
 
+function resolveActiveSaveMode(): SaveModeChoice {
+  const tauri = isTauriRuntime();
+  if (tauri && isAndroidDevice()) {
+    return 'pick';
+  }
+  const saved = loadSavedSaveMode();
+  if (tauri) {
+    return saved === 'quick' ? 'quick' : 'pick';
+  }
+  if (supportsSaveFilePicker()) {
+    return saved === 'pick' ? 'pick' : 'quick';
+  }
+  if (supportsFileShare()) {
+    return saved === 'share' ? 'share' : 'quick';
+  }
+  return 'quick';
+}
+
+function setSaveModeOptions(options: Array<{ value: SaveModeChoice; label: string }>, selected: SaveModeChoice): void {
+  exportSaveModeSelect.innerHTML = '';
+  for (const item of options) {
+    const opt = document.createElement('option');
+    opt.value = item.value;
+    opt.textContent = item.label;
+    exportSaveModeSelect.append(opt);
+  }
+  exportSaveModeSelect.value = selected;
+}
+
+function syncExportSaveLocationUi(): SaveModeChoice {
+  const tauri = isTauriRuntime();
+  const mode = resolveActiveSaveMode();
+
+  if (tauri && isAndroidDevice()) {
+    exportSaveModeGroup.hidden = true;
+    exportLocationHint.textContent = 'Choose any folder on your phone when saving.';
+    exportLocationHint.hidden = false;
+    return 'pick';
+  }
+
+  exportLocationHint.hidden = true;
+
+  if (tauri && isIosDevice()) {
+    exportSaveModeGroup.hidden = false;
+    setSaveModeOptions(
+      [
+        { value: 'pick', label: 'Choose folder (Files / iCloud)' },
+        { value: 'quick', label: 'On My iPhone > Scammer' },
+      ],
+      mode,
+    );
+    return mode;
+  }
+
+  if (tauri) {
+    exportSaveModeGroup.hidden = false;
+    setSaveModeOptions(
+      [
+        { value: 'pick', label: 'Choose folder' },
+        { value: 'quick', label: 'Downloads folder' },
+      ],
+      mode,
+    );
+    return mode;
+  }
+
+  if (supportsSaveFilePicker()) {
+    exportSaveModeGroup.hidden = false;
+    setSaveModeOptions(
+      [
+        { value: 'quick', label: 'Downloads folder' },
+        { value: 'pick', label: 'Choose folder' },
+      ],
+      mode,
+    );
+    return mode;
+  }
+
+  if (supportsFileShare()) {
+    exportSaveModeGroup.hidden = false;
+    setSaveModeOptions(
+      [
+        { value: 'quick', label: 'Downloads folder' },
+        { value: 'share', label: 'Share / Save to Files' },
+      ],
+      mode,
+    );
+    return mode;
+  }
+
+  exportSaveModeGroup.hidden = true;
+  return 'quick';
+}
+
+function syncConfirmExportLabel(
+  isPdf: boolean,
+  multiImage: boolean,
+  label: string,
+  saveMode: SaveModeChoice,
+): void {
+  const target = isPdf ? 'PDF' : multiImage && selectedExportScope === 'zip' ? 'ZIP' : label;
+  if (saveMode === 'pick') {
+    btnConfirmExport.textContent = `Save ${target}`;
+    return;
+  }
+  if (saveMode === 'share') {
+    btnConfirmExport.textContent = `Save / Share ${target}`;
+    return;
+  }
+  btnConfirmExport.textContent = `Download ${target}`;
+}
+
 function syncExportDialog(snap: WorkspaceSnapshot, resetFilename = false): void {
   for (const btn of exportFormatButtons) {
     btn.setAttribute('aria-pressed', btn.dataset.exportFormat === selectedExportFormat ? 'true' : 'false');
@@ -1035,17 +1279,16 @@ function syncExportDialog(snap: WorkspaceSnapshot, resetFilename = false): void 
   const label = getFormatLabel(selectedExportFormat);
   if (isPdf) {
     exportSummary.textContent = `${pageCount} ${pageCount === 1 ? 'page' : 'pages'} ready to export to PDF locally`;
-    btnConfirmExport.textContent = 'Download PDF';
   } else if (multiImage && selectedExportScope === 'zip') {
     exportSummary.textContent = `${pageCount} pages into a ZIP archive (${label})`;
-    btnConfirmExport.textContent = 'Download ZIP';
   } else if (multiImage && selectedExportScope === 'long') {
     exportSummary.textContent = `${pageCount} pages stitched into 1 ${label} image`;
-    btnConfirmExport.textContent = `Download ${label}`;
   } else {
     exportSummary.textContent = `Page ${activeIdx + 1} as ${label} locally`;
-    btnConfirmExport.textContent = `Download ${label}`;
   }
+
+  const saveMode = syncExportSaveLocationUi();
+  syncConfirmExportLabel(isPdf, multiImage, label, saveMode);
 }
 
 function openExportModal(): void {
@@ -1068,6 +1311,7 @@ function closeExportModal(): void {
 }
 
 function openInstallModal(): void {
+  if (isInstalledApp()) return;
   lastDialogTrigger = btnGetApp;
   installDialog.showModal();
   pushHistoryLayer('install');
@@ -1102,6 +1346,10 @@ window.addEventListener('beforeinstallprompt', (e) => {
 window.addEventListener('appinstalled', () => {
   deferredInstallPrompt = null;
   installPwaCard.hidden = true;
+  syncRuntimeMode();
+  btnGetApp.hidden = true;
+  aboutSection.hidden = true;
+  siteFooter.hidden = true;
 });
 
 btnInstallPwa.addEventListener('click', async () => {
@@ -1176,6 +1424,14 @@ exportScopeSelect.addEventListener('change', () => {
   syncExportDialog(manager.getSnapshot(), false);
 });
 
+exportSaveModeSelect.addEventListener('change', () => {
+  const val = exportSaveModeSelect.value;
+  if (val === 'quick' || val === 'pick' || val === 'share') {
+    persistSaveMode(val);
+    syncExportDialog(manager.getSnapshot(), false);
+  }
+});
+
 exportQualitySlider.addEventListener('input', () => {
   exportQualityVal.textContent = `${exportQualitySlider.value}%`;
 });
@@ -1193,6 +1449,7 @@ exportForm.addEventListener('submit', async (e) => {
 
   const format = selectedExportFormat;
   const scope = selectedExportScope;
+  const saveMode = resolveActiveSaveMode();
   const filename = swapExportExtension(
     exportFilenameInput.value.trim() || slugifyFilename(snap.documentTitle),
     format,
@@ -1206,6 +1463,31 @@ exportForm.addEventListener('submit', async (e) => {
     watermarkOpacity: Number(exportWatermarkOpacity.value) / 100,
     watermarkTiled: exportWatermarkTiled.checked,
   };
+
+  let prePickedHandle: SaveFileHandleLike | null = null;
+  if (!isTauriRuntime() && saveMode === 'pick' && supportsSaveFilePicker()) {
+    const picker = (window as WindowWithSavePicker).showSaveFilePicker;
+    if (picker) {
+      const targetMime =
+        format === 'pdf'
+          ? 'application/pdf'
+          : snap.pages.length > 1 && scope === 'zip'
+            ? 'application/zip'
+            : getFormatMime(format);
+      try {
+        prePickedHandle = await picker({
+          suggestedName: filename,
+          types: buildPickerTypes(filename, targetMime),
+        });
+      } catch (err) {
+        if (isAbortError(err)) {
+          closeExportModal();
+          return;
+        }
+        prePickedHandle = null;
+      }
+    }
+  }
 
   closeExportModal();
 
@@ -1227,7 +1509,7 @@ exportForm.addEventListener('submit', async (e) => {
       }
       const pdfBytes = await exportPagesToPdfAccelerated(rendered, options);
       const pdfBlob = new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' });
-      await triggerDownload(pdfBlob, options.filename);
+      await triggerDownload(pdfBlob, options.filename, saveMode, prePickedHandle);
       return;
     }
 
@@ -1249,7 +1531,7 @@ exportForm.addEventListener('submit', async (e) => {
       }
       const zipBytes = buildStoreZip(entries);
       const zipBlob = new Blob([new Uint8Array(zipBytes)], { type: 'application/zip' });
-      await triggerDownload(zipBlob, filename);
+      await triggerDownload(zipBlob, filename, saveMode, prePickedHandle);
       return;
     }
 
@@ -1259,7 +1541,7 @@ exportForm.addEventListener('submit', async (e) => {
         quality,
         watermark,
       });
-      await triggerDownload(longBlob, filename);
+      await triggerDownload(longBlob, filename, saveMode, prePickedHandle);
       return;
     }
 
@@ -1271,7 +1553,7 @@ exportForm.addEventListener('submit', async (e) => {
       watermark,
     });
     const outBlob = single.blob.type ? single.blob : new Blob([single.blob], { type: getFormatMime(format) });
-    await triggerDownload(outBlob, filename);
+    await triggerDownload(outBlob, filename, saveMode, prePickedHandle);
   } catch (err) {
     manager.setError(err instanceof Error ? err.message : 'Failed to export document.');
   } finally {
@@ -1496,9 +1778,11 @@ manager.subscribe((snap) => {
 
   const hasPages = snap.pages.length > 0;
   const inWorkspace = hasPages && snap.view === 'workspace';
+  const installedApp = isInstalledApp();
+  syncRuntimeMode();
   document.body.dataset.view = inWorkspace ? 'workspace' : 'home';
   docTitleField.hidden = !inWorkspace;
-  btnGetApp.hidden = inWorkspace;
+  btnGetApp.hidden = inWorkspace || installedApp;
   btnExport.hidden = !inWorkspace;
   btnExport.disabled = !inWorkspace;
   btnPagesDrawer.textContent = `Pages (${snap.pages.length})`;
@@ -1520,8 +1804,8 @@ manager.subscribe((snap) => {
   }
 
   emptyState.hidden = inWorkspace;
-  aboutSection.hidden = inWorkspace;
-  siteFooter.hidden = inWorkspace;
+  aboutSection.hidden = inWorkspace || installedApp;
+  siteFooter.hidden = inWorkspace || installedApp;
   workspaceShell.hidden = !inWorkspace;
 
   if (!inWorkspace) {
@@ -1652,7 +1936,27 @@ btnDownloadUpdate.addEventListener('click', (e) => {
 
 void initRustEngine().then((kind) => {
   document.documentElement.dataset.engine = kind;
+  syncRuntimeMode();
+  const installed = isInstalledApp();
+  const inWorkspace = document.body.dataset.view === 'workspace';
+  btnGetApp.hidden = inWorkspace || installed;
+  aboutSection.hidden = inWorkspace || installed;
+  siteFooter.hidden = inWorkspace || installed;
 });
+
+if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+  const mql = window.matchMedia('(display-mode: standalone)');
+  if (typeof mql.addEventListener === 'function') {
+    mql.addEventListener('change', () => {
+      syncRuntimeMode();
+      const installed = isInstalledApp();
+      const inWorkspace = document.body.dataset.view === 'workspace';
+      btnGetApp.hidden = inWorkspace || installed;
+      aboutSection.hidden = inWorkspace || installed;
+      siteFooter.hidden = inWorkspace || installed;
+    });
+  }
+}
 
 if (
   typeof window !== 'undefined' &&
