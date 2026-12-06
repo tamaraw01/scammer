@@ -4,10 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#B82218" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Scammer" />
     <title>Scammer: Free Offline Document Scanner to PDF, No Watermark</title>
     <meta
       name="description"
-      content="Scan documents to PDF, JPEG, PNG, or WebP offline with no watermark and no uploads. Free MIT open-source web app and 3.9 MB Android APK written in Rust."
+      content="Scan documents to PDF, JPEG, PNG, or WebP offline with no watermark and no uploads. Free MIT open-source scanner for Web, Android, and iOS in Rust."
     />
     <meta name="robots" content="index, follow, max-image-preview:large" />
     <link rel="canonical" href="https://tamaraw01.github.io/scammer/" />
@@ -19,7 +23,7 @@
     <meta property="og:title" content="Scammer: Free Offline Document Scanner to PDF, No Watermark" />
     <meta
       property="og:description"
-      content="Scan documents to PDF, JPEG, PNG, or WebP on your device with no watermark and no server uploads. Runs offline via Rust and WebAssembly."
+      content="Scan documents to PDF, JPEG, PNG, or WebP offline with no watermark and no server uploads. Runs locally on Web, Android, and iOS."
     />
     <meta property="og:image" content="https://tamaraw01.github.io/scammer/og-image.png" />
     <meta property="og:image:width" content="1200" />
@@ -30,7 +34,7 @@
     <meta name="twitter:title" content="Scammer: Free Offline Document Scanner to PDF, No Watermark" />
     <meta
       name="twitter:description"
-      content="Scan paper documents to PDF, JPEG, PNG, or WebP offline. No watermark, no account, MIT open source, 3.9 MB Android APK."
+      content="Scan paper documents to PDF, JPEG, PNG, or WebP offline on Web, Android, and iOS. No watermark, no account, MIT open source."
     />
     <meta name="twitter:image" content="https://tamaraw01.github.io/scammer/og-image.png" />
 
@@ -47,8 +51,8 @@
             "@type": "SoftwareApplication",
             "name": "Scammer",
             "applicationCategory": "UtilitiesApplication",
-            "operatingSystem": "Web, Android",
-            "softwareVersion": "1.3.1",
+            "operatingSystem": "Web, Android, iOS",
+            "softwareVersion": "1.4.0",
             "fileSize": "3.9MB",
             "isAccessibleForFree": true,
             "offers": {
@@ -57,10 +61,10 @@
               "priceCurrency": "USD"
             },
             "url": "https://tamaraw01.github.io/scammer/",
-            "downloadUrl": "https://github.com/tamaraw01/scammer/releases/latest/download/scammer-android-arm64.apk",
+            "downloadUrl": "https://github.com/tamaraw01/scammer/releases/latest",
             "image": "https://tamaraw01.github.io/scammer/og-image.png",
             "license": "https://opensource.org/licenses/MIT",
-            "description": "Open-source web and Android document scanner that converts camera photos into PDF, JPEG, PNG, or WebP files locally on your device without watermarks or cloud uploads.",
+            "description": "Open-source web, Android, and iOS document scanner that converts camera photos into PDF, JPEG, PNG, or WebP files locally on your device without watermarks or cloud uploads.",
             "featureList": [
               "Automatic 4-corner paper edge detection and perspective correction",
               "Automatic 2-page split for open books",
@@ -90,10 +94,10 @@
               },
               {
                 "@type": "Question",
-                "name": "How do I install and update on Android?",
+                "name": "How do I install Scammer on Android and iOS?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Install the web app as a PWA or download the 3.9 MB APK from GitHub Releases. The app checks for updates in the background and works with Obtainium."
+                  "text": "On Android, download the signed 3.9 MB APK from GitHub Releases or install the offline PWA. On iPhone and iPad, tap Share then Add to Home Screen in Safari for an offline app, or sideload the unsigned iOS IPA with AltStore or SideStore."
                 }
               },
               {
@@ -133,7 +137,7 @@
           type="text"
           class="doc-title-input"
           value="Scanned Document"
-          placeholder="Document title"
+          placeholder="Scanned Document"
           maxlength="80"
         />
       </div>
@@ -146,6 +150,17 @@
           multiple
           hidden
         />
+        <button
+          type="button"
+          id="btn-get-app"
+          class="btn btn-secondary web-seo-about"
+          aria-label="Download Scammer app for Android and iOS"
+        >
+          <svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true">
+            <path d="M10 3.5v9M6.5 9.5 10 13l3.5-3.5M3.5 14v2.5h13V14" />
+          </svg>
+          <span>Get App</span>
+        </button>
         <button
           type="button"
           id="btn-pages-drawer"
@@ -217,7 +232,7 @@
             target="_blank"
             rel="noopener noreferrer"
           >
-            Get APK
+            Get Update
           </a>
           <button type="button" id="btn-dismiss-update" class="btn btn-small btn-secondary">Later</button>
         </div>
@@ -275,8 +290,8 @@
         <details id="about-disclosure" class="about-disclosure">
           <summary id="about-toggle" class="about-toggle">
             <span class="about-toggle-main">
-              <span class="about-toggle-label">About &amp; Android APK</span>
-              <span class="about-toggle-meta">Offline · No watermark · 3.9 MB</span>
+              <span class="about-toggle-label">About Scammer</span>
+              <span class="about-toggle-meta">Offline · Android, iOS &amp; Web · MIT</span>
             </span>
             <span class="about-toggle-action" aria-hidden="true">
               <span class="about-toggle-open-label">Show +</span>
@@ -294,14 +309,6 @@
                 <button type="button" id="btn-about-start" class="btn btn-primary btn-small">
                   Start Scanning
                 </button>
-                <a
-                  id="btn-about-apk"
-                  class="btn btn-secondary btn-small"
-                  href="https://github.com/tamaraw01/scammer/releases/latest/download/scammer-android-arm64.apk"
-                  rel="noopener noreferrer"
-                >
-                  Android APK (3.9 MB)
-                </a>
               </div>
             </div>
 
@@ -311,8 +318,8 @@
                 <dd>Rust + WASM (62 KB)</dd>
               </div>
               <div class="spec-cell">
-                <dt>Android</dt>
-                <dd>3.9 MB ARM64</dd>
+                <dt>Mobile</dt>
+                <dd>Android APK &amp; iOS</dd>
               </div>
               <div class="spec-cell">
                 <dt>Formats</dt>
@@ -389,9 +396,9 @@
                   </div>
                 </details>
                 <details class="faq-item">
-                  <summary class="faq-summary">How do I install and update on Android?</summary>
+                  <summary class="faq-summary">How do I install Scammer on Android and iOS?</summary>
                   <div class="faq-answer">
-                    <p>Install the web app as a PWA or download the 3.9 MB APK from GitHub Releases. The app checks for updates in the background and works with Obtainium.</p>
+                    <p>On Android, download the signed 3.9 MB APK from GitHub Releases or install the offline PWA. On iPhone and iPad, tap Share then Add to Home Screen in Safari for an offline app, or sideload the unsigned iOS IPA with AltStore or SideStore.</p>
                   </div>
                 </details>
                 <details class="faq-item">
@@ -450,6 +457,18 @@
                 <span>Annotate</span>
               </button>
             </div>
+
+            <button
+              type="button"
+              id="btn-add-page-mobile"
+              class="btn btn-small btn-secondary mobile-only-btn"
+              aria-label="Add page"
+            >
+              <svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" aria-hidden="true">
+                <path d="M10 4v12M4 10h12" />
+              </svg>
+              <span>Add Page</span>
+            </button>
 
             <div class="stage-quick-actions">
               <button type="button" id="btn-rotate-left" class="btn btn-icon-only" aria-label="Rotate left 90 degrees" title="Rotate left">
@@ -653,7 +672,7 @@
 
         <div class="field-group">
           <label for="export-filename">File name</label>
-          <input id="export-filename" type="text" class="text-input" value="scanned-document.pdf" required />
+          <input id="export-filename" type="text" class="text-input" value="scanned-document.pdf" placeholder="scanned-document.pdf" />
         </div>
 
         <div id="export-pdf-options" class="control-stack">
@@ -725,19 +744,81 @@
       </form>
     </dialog>
 
+    <dialog id="install-dialog" class="modal-dialog" aria-labelledby="install-dialog-title">
+      <div class="modal-header">
+        <h2 id="install-dialog-title" class="panel-heading">Download Scammer</h2>
+        <button type="button" id="btn-close-install" class="btn btn-small btn-secondary" aria-label="Close download dialog">
+          Close
+        </button>
+      </div>
+      <div class="modal-body install-options">
+        <div class="install-card">
+          <h3>Android (APK)</h3>
+          <p>3.9 MB signed ARM64 APK. Works offline with background update checks and Obtainium.</p>
+          <a
+            id="btn-install-android"
+            class="btn btn-primary btn-small"
+            href="https://github.com/tamaraw01/scammer/releases/latest/download/scammer-android-arm64.apk"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Download APK (3.9 MB)
+          </a>
+        </div>
+
+        <div class="install-card">
+          <h3>iPhone &amp; iPad (iOS)</h3>
+          <p>
+            For instant offline install, open this page in Safari, tap Share, then Add to Home Screen. For AltStore or SideStore sideloading, download the unsigned IPA:
+          </p>
+          <a
+            id="btn-install-ios-ipa"
+            class="btn btn-secondary btn-small"
+            href="https://github.com/tamaraw01/scammer/releases/latest/download/scammer-ios-unsigned.ipa"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Download iOS IPA
+          </a>
+        </div>
+
+        <div id="install-pwa-card" class="install-card" hidden>
+          <h3>Install Web App</h3>
+          <p>Add Scammer directly to your home screen or desktop as an offline app.</p>
+          <button type="button" id="btn-install-pwa" class="btn btn-secondary btn-small">Install Now</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="add-page-dialog" class="modal-dialog modal-dialog-compact" aria-labelledby="add-page-dialog-title">
+      <div class="modal-header">
+        <h2 id="add-page-dialog-title" class="panel-heading">Add Page</h2>
+        <button type="button" id="btn-close-add-page" class="btn btn-small btn-secondary" aria-label="Close add page dialog">
+          Close
+        </button>
+      </div>
+      <div class="modal-body add-page-actions">
+        <button type="button" id="btn-add-page-camera" class="btn btn-primary btn-large">
+          <svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true">
+            <path d="M3 6.5h3l1.4-2h5.2l1.4 2h3v9.5H3z" />
+            <circle cx="10" cy="11" r="2.6" />
+          </svg>
+          <span>Take Photo</span>
+        </button>
+        <button type="button" id="btn-add-page-photos" class="btn btn-secondary btn-large">
+          <svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true">
+            <path d="M10 13V4M6.5 7.5 10 4l3.5 3.5M3.5 13.5v2.5h13v-2.5" />
+          </svg>
+          <span>Choose Photos</span>
+        </button>
+      </div>
+    </dialog>
+
     <footer id="site-footer" class="site-footer web-seo-about">
       <div class="site-footer-inner">
         <p class="footer-note">Scammer · MIT Open Source</p>
         <nav class="footer-links" aria-label="Project links">
           <a id="footer-about-link" href="#about-disclosure" class="footer-link">About</a>
-          <a
-            href="https://github.com/tamaraw01/scammer/releases/latest"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="footer-link"
-          >
-            Android APK
-          </a>
           <a
             href="https://github.com/tamaraw01/scammer"
             target="_blank"

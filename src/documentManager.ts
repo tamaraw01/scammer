@@ -90,7 +90,7 @@ export class DocumentManager {
   }
 
   setDocumentTitle(title: string) {
-    this.state.documentTitle = title.trim() || 'Scanned Document';
+    this.state.documentTitle = title;
     this.emit();
   }
 
