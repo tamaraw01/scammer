@@ -184,9 +184,35 @@ async function run() {
 
     await page.click('#btn-get-app');
     assert.equal(await page.evaluate(() => document.getElementById('install-dialog').open), true);
-    assert.ok((await page.getAttribute('#btn-install-android', 'href'))?.includes('.apk'));
-    assert.ok((await page.getAttribute('#btn-install-ios-ipa', 'href'))?.includes('.ipa'));
-    assert.ok((await page.textContent('#install-dialog'))?.includes('Add to Home Screen'));
+    const installAudit = await page.evaluate(() => {
+      const dialog = document.getElementById('install-dialog');
+      const androidBtn = document.getElementById('btn-install-android');
+      const iosBtn = document.getElementById('btn-install-ios-ipa');
+      const aRect = androidBtn.getBoundingClientRect();
+      const iRect = iosBtn.getBoundingClientRect();
+      const aCta = androidBtn.querySelector('.install-tile-cta');
+      const iCta = iosBtn.querySelector('.install-tile-cta');
+      return {
+        pCount: dialog.querySelectorAll('p').length,
+        androidHref: androidBtn.getAttribute('href') || '',
+        iosHref: iosBtn.getAttribute('href') || '',
+        androidText: androidBtn.textContent?.replace(/\s+/g, ' ').trim() || '',
+        iosText: iosBtn.textContent?.replace(/\s+/g, ' ').trim() || '',
+        sameClass: androidBtn.className === iosBtn.className,
+        sameHeight: Math.abs(aRect.height - iRect.height) <= 1,
+        sameCtaBg: getComputedStyle(aCta).backgroundColor === getComputedStyle(iCta).backgroundColor,
+        minTapOk: aRect.height >= 44 && iRect.height >= 44,
+      };
+    });
+    assert.equal(installAudit.pCount, 0, '#install-dialog must have no explanatory description paragraphs');
+    assert.ok(installAudit.androidHref.includes('.apk'));
+    assert.ok(installAudit.iosHref.includes('.ipa'));
+    assert.ok(installAudit.androidText.includes('3.9 MB'));
+    assert.ok(installAudit.iosText.includes('2.3 MB'));
+    assert.equal(installAudit.sameClass, true, 'Android and iOS install buttons must use identical classes');
+    assert.equal(installAudit.sameHeight, true, 'Android and iOS install tiles must have identical height');
+    assert.equal(installAudit.sameCtaBg, true, 'Android and iOS Download CTAs must have identical styling');
+    assert.equal(installAudit.minTapOk, true, 'Android and iOS install tiles must be >= 44px tall');
     await saveShot('shot-install-dialog.png');
     await page.goBack();
     await page.waitForFunction(() => !document.getElementById('install-dialog').open);
@@ -616,15 +642,55 @@ async function run() {
     assert.equal(await page.locator('#annot-list li').count(), 0);
     evidence.push('Annotate panel: inline multi-line text, drag handle reposition, re-edit, empty-draft auto-discard, on-canvas delete, and Redact/Ink animations verified.');
 
-    // 6. Rotate, page reorder/duplicate/delete
+    // 6. Rotate, page reorder/duplicate/delete + Desktop #page-rail independent scroll check
     await page.click('#btn-rotate-right');
     await page.click('#btn-rotate-left');
-    await page.locator('.page-card').first().getByRole('button', { name: /Duplicate/ }).click();
+    for (let i = 0; i < 4; i++) {
+      await page.locator('.page-card').first().getByRole('button', { name: /Duplicate/ }).click();
+    }
+    assert.equal(await page.locator('#page-list li').count(), 6);
+    const railScrollAudit = await page.evaluate(() => {
+      const list = document.getElementById('page-list');
+      const stageBefore = document.getElementById('stage-canvas').getBoundingClientRect().top;
+      const docScrollBefore = document.documentElement.scrollHeight;
+      const winH = window.innerHeight;
+      list.scrollTop = 260;
+      const scrolledTop = list.scrollTop;
+      const stageAfter = document.getElementById('stage-canvas').getBoundingClientRect().top;
+      const footerRect = document.querySelector('.rail-footer').getBoundingClientRect();
+      return {
+        listScrollHeight: list.scrollHeight,
+        listClientHeight: list.clientHeight,
+        scrolledTop,
+        docScrollBefore,
+        winH,
+        stageShift: Math.abs(stageAfter - stageBefore),
+        footerInsideViewport: footerRect.bottom <= winH + 1,
+      };
+    });
+    assert.ok(
+      railScrollAudit.listScrollHeight > railScrollAudit.listClientHeight,
+      `Desktop #page-list should scroll internally with 6 pages (${railScrollAudit.listScrollHeight} <= ${railScrollAudit.listClientHeight})`
+    );
+    assert.ok(railScrollAudit.scrolledTop > 100, `Desktop #page-list should scroll independently, got scrollTop=${railScrollAudit.scrolledTop}`);
+    assert.ok(
+      railScrollAudit.docScrollBefore <= railScrollAudit.winH + 2,
+      `Desktop workspace body must not grow past viewport height (${railScrollAudit.docScrollBefore} > ${railScrollAudit.winH})`
+    );
+    assert.equal(railScrollAudit.stageShift, 0, 'Scrolling #page-list must not shift the main canvas stage');
+    assert.equal(railScrollAudit.footerInsideViewport, true, '.rail-footer must stay pinned inside the desktop viewport');
+    await saveShot('shot-workspace-pages-scroll.png');
+    await page.evaluate(() => {
+      document.getElementById('page-list').scrollTop = 0;
+    });
+    for (let i = 0; i < 3; i++) {
+      await page.locator('.page-card').nth(1).getByRole('button', { name: /Delete/ }).click();
+    }
     assert.equal(await page.locator('#page-list li').count(), 3);
     await page.locator('.page-card').first().getByRole('button', { name: /down/i }).click();
     await page.locator('.page-card').nth(1).getByRole('button', { name: /Delete/ }).click();
     assert.equal(await page.locator('#page-list li').count(), 2);
-    evidence.push('Page stack controls: rotate left/right, duplicate, reorder down, and delete leaving 2 pages.');
+    evidence.push('Page stack controls + desktop independent #page-rail scroll verified (6 pages scroll inside rail with 0px stage shift & pinned footer).');
 
     // 7. Workspace + Camera triggers fullscreen camera and closes cleanly via Escape
     await page.click('#btn-add-camera');

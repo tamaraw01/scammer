@@ -551,11 +551,15 @@ html[data-runtime='tauri'] .empty-stage {
 .spec-strip {
   margin: 0;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.32fr) minmax(0, 1.18fr) minmax(0, 0.95fr);
   background: var(--bg-subtle);
   border: 1.5px solid var(--border-ink);
   border-radius: var(--radius-sm);
   overflow: hidden;
+}
+
+.nowrap {
+  white-space: nowrap;
 }
 
 .spec-cell {
@@ -1094,13 +1098,18 @@ html[data-runtime='tauri'] .empty-stage {
   margin: 0;
   padding: 10px;
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-control) transparent;
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
 .page-card {
+  flex: 0 0 auto;
   border: 1.5px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-canvas);
@@ -1774,32 +1783,80 @@ html[data-runtime='tauri'] .empty-stage {
 }
 
 .install-options {
-  gap: 12px;
+  gap: 10px;
 }
 
-.install-card {
-  padding: 14px;
+.install-tile {
+  width: 100%;
+  min-height: 64px;
+  padding: 12px 14px;
   background: var(--bg-canvas);
-  border: 1.5px solid var(--border-ink);
+  color: var(--text-primary);
+  border: 2px solid var(--border-ink);
   border-radius: var(--radius-md);
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-family: inherit;
+  text-align: left;
+  text-decoration: none;
+  transition: transform 100ms ease, background-color 120ms ease;
 }
 
-.install-card h3 {
-  margin: 0;
+.install-tile:hover {
+  background: var(--bg-subtle);
+}
+
+.install-tile:active {
+  transform: translate(1px, 1px);
+}
+
+.install-tile-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.install-tile-title {
   font-size: 0.9375rem;
   font-weight: 800;
+  line-height: 1.2;
   color: var(--text-primary);
 }
 
-.install-card p {
-  margin: 0;
-  font-size: 0.84375rem;
-  line-height: 1.45;
+.install-tile-meta {
+  font-size: 0.8125rem;
+  font-weight: 700;
   color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.install-tile-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-ink);
+  background: var(--accent);
+  color: var(--accent-fg);
+  box-shadow: var(--shadow-stamp);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  line-height: 1.15;
+  flex-shrink: 0;
+}
+
+.install-tile:hover .install-tile-cta {
+  background: var(--accent-hover);
+}
+
+.install-tile:active .install-tile-cta {
+  box-shadow: 1px 1px 0 var(--border-ink);
 }
 
 .add-page-actions {
@@ -2043,6 +2100,64 @@ html[data-runtime='tauri'] .empty-stage {
   inset: 0;
   background: rgba(20, 21, 20, 0.56);
   z-index: 40;
+}
+
+@media (min-width: 1024px) {
+  body[data-view='workspace'] {
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  body[data-view='workspace'] .topbar,
+  body[data-view='workspace'] .status-banner,
+  body[data-view='workspace'] .rail-header,
+  body[data-view='workspace'] .rail-footer,
+  body[data-view='workspace'] .stage-toolbar {
+    flex-shrink: 0;
+  }
+
+  body[data-view='workspace'] .app-main {
+    flex: 1 1 0%;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  body[data-view='workspace'] .workspace-shell {
+    flex: 1 1 0%;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+    overflow: hidden;
+  }
+
+  body[data-view='workspace'] .page-rail {
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  body[data-view='workspace'] .page-list {
+    flex: 1 1 0%;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  body[data-view='workspace'] .stage-pane {
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  body[data-view='workspace'] .canvas-stage-well {
+    flex: 1 1 0%;
+    min-height: 0;
+    overflow: auto;
+  }
+
+  body[data-view='workspace'] .inspector-pane {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-control) transparent;
+  }
 }
 
 @media (max-width: 1023px) {

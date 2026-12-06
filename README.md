@@ -2,38 +2,38 @@
 
 # Scammer
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-181A19.svg)](LICENSE)
 [![Release v1.4.0](https://img.shields.io/github/v/release/tamaraw01/scammer?color=B82218)](https://github.com/tamaraw01/scammer/releases/latest)
-[![Web PWA](https://img.shields.io/badge/Web_PWA-tamaraw01.github.io-0D5E0A)](https://tamaraw01.github.io/scammer/)
+[![Web App](https://img.shields.io/badge/Web_App-tamaraw01.github.io-0D5E0A)](https://tamaraw01.github.io/scammer/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-181A19.svg)](LICENSE)
 
-**Free, offline, open-source document scanner & CamScanner alternative without watermarks, accounts, or ads.**
+**Free offline document scanner for Web, Android, and iPhone/iPad. No watermarks, no accounts, and no ads.**
 
-Scammer runs 100% locally on your device using a zero-dependency Rust core (`crates/scammer-core`). Use it directly in any desktop, Android, or iOS browser via WebAssembly (installable PWA), install the native Android APK (**3.9 MB** ARM64 via Tauri v2), or sideload the unsigned iOS IPA. Every edge detection pass, perspective warp, shadow removal filter, canvas annotation, and PDF build runs offline on your hardware.
+Scammer turns photos of receipts, IDs, contracts, or book pages into clean PDF or image files right on your device. Everything stays local and works without an internet connection.
 
-## Use & Install
+## Download & Use
 
-- **Web App & Offline PWA (Desktop, Android, iPhone/iPad):** Open [https://tamaraw01.github.io/scammer/](https://tamaraw01.github.io/scammer/). On iOS Safari, tap **Share -> Add to Home Screen** to install the offline PWA.
-- **Android APK (`v1.4.0`, 3.9 MB ARM64):** [Download scammer-android-arm64.apk](https://github.com/tamaraw01/scammer/releases/download/v1.4.0/scammer-android-arm64.apk) or open [GitHub Releases](https://github.com/tamaraw01/scammer/releases/latest)
-- **iOS IPA (`v1.4.0`, unsigned ARM64):** [Download scammer-ios-unsigned.ipa](https://github.com/tamaraw01/scammer/releases/download/v1.4.0/scammer-ios-unsigned.ipa) for sideloading via AltStore, SideStore, or Sideloadly.
-- **Auto-Updates:** Track releases in [Obtainium](https://github.com/ImranR98/Obtainium) using `https://github.com/tamaraw01/scammer`; the native app also checks GitHub Releases silently on startup and displays an update banner when a newer tag is available.
+- **Web (Desktop, Android, iPhone & iPad):** Open [https://tamaraw01.github.io/scammer/](https://tamaraw01.github.io/scammer/) in your browser. You can also add it to your home screen to use offline.
+- **Android (`3.9 MB`):** [Download for Android](https://github.com/tamaraw01/scammer/releases/latest/download/scammer-android-arm64.apk)
+- **iPhone & iPad (`2.3 MB`):** [Download for iOS](https://github.com/tamaraw01/scammer/releases/latest/download/scammer-ios-unsigned.ipa)
+- **All releases:** [GitHub Releases](https://github.com/tamaraw01/scammer/releases/latest)
 
 ## Scammer vs Typical Cloud Scanners
 
-| Feature | Scammer | Typical Free Cloud Scanners |
+| Feature | Scammer | Typical Cloud Scanners |
 | --- | --- | --- |
-| Watermark on exported PDF | None (optional user watermark available) | Locked behind paid tiers |
-| Server / cloud uploads | Never, 100% local in Rust | Files uploaded to cloud servers |
-| Accounts & ads | No login, no ads | Account prompts and ads |
-| Android APK size | 3.9 MB (`scammer-android-arm64.apk`) | Often 40 MB to 150 MB+ |
-| Source code & license | MIT open source | Closed source |
+| Watermark on saved files | None (optional yours) | Locked behind paid plans |
+| File privacy | Stays on your device, works offline | Uploaded to external servers |
+| Accounts & ads | No sign-in, no ads | Sign-in prompts and ads |
+| App size | Android 3.9 MB · iOS 2.3 MB | Often 40 MB to 150 MB+ |
+| Cost & transparency | Free & open | Subscriptions, closed code |
 
-## Capabilities
+## What You Can Do
 
-- **4-Corner Edge Detection & Perspective Warp:** Automatic Sobel gradient boundary detection (`scammer_core::geometry`) with draggable 44px touch targets, keyboard arrow-key nudging, magnifier loupe, 3x3 homography + bilinear resampling, and 2-page book spread splitting.
-- **9 Document Filters (`scammer_core::filters`):** `Original`, `Smart HD`, `Enhance`, `Brighten`, `Deshadow`, `Grayscale`, `B&W`, `Ink Save`, and `Sharpen`, using per-channel separable morphological closing (`Dilate -> Erode` via `O(N)` monotonic deque) illumination normalization to remove sharp paper/hand shadows without halos, plus an in-place 2-row unsharp mask.
-- **Full-Screen Scanner Viewfinder & Live Annotations:** Edge-to-edge camera viewfinder with framing guides and optional torch toggle, plus live-preview ink strokes, solid redaction blocks, and inline multi-line canvas text notes.
-- **Unified Multi-Format Export (`scammer_core::pdf` + Local Packagers):** Single export button supporting `%PDF-1.4` (`DCTDecode`, A4 / Letter / Auto-fit page sizing, margins), JPEG, PNG, and WebP, with single-page, multi-page ZIP archive, or stitched long-image output plus quality and custom text watermark controls.
-- **Multi-Document History & Android Ergonomics:** Global English UI, WCAG AA contrast Light and Dark themes, multi-document IndexedDB `History` persistence, Android hardware Back navigation (`popstate` layer stack), Android 15 safe-area insets, and silent background GitHub Releases APK update checks.
+- **Auto Crop & Book Split:** Finds page corners automatically, straightens tilted shots with draggable handles and a zoom loupe, and splits open two-page books into separate pages.
+- **9 Clean Scan Filters:** Switch between `Original`, `Smart HD`, `Enhance`, `Brighten`, `Deshadow`, `Grayscale`, `B&W`, `Ink Save`, and `Sharpen` to clear hand shadows and keep text sharp.
+- **Built-In Camera & Markup:** Capture pages in a full-screen camera view with framing guides and flash toggle, then hide private info, draw signatures, or place text notes directly on the page.
+- **Flexible Export:** Save multi-page PDFs (A4, Letter, or original size) or export as JPEG, PNG, WebP, ZIP archive, or one stitched long image, with optional quality and custom watermark controls.
+- **Offline History & Light/Dark Themes:** Keeps your saved scans in local history across desktop, Android, and iOS, with high-contrast Light and Dark modes and automatic update notices.
 
 ## Architecture
 
