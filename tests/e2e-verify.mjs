@@ -717,6 +717,12 @@ async function run() {
     assert.ok((await page.inputValue('#export-filename')).endsWith('.jpg'));
     await saveShot('shot-export-dialog.png');
 
+    const dismissExportDone = async () => {
+      await page.waitForFunction(() => document.getElementById('export-done-dialog').open === true);
+      await page.click('#btn-dismiss-export-done');
+      await page.waitForFunction(() => !document.getElementById('export-done-dialog').open);
+    };
+
     const jpgSinglePromise = page.waitForEvent('download');
     await page.click('#btn-confirm-export');
     const jpgSingleDownload = await jpgSinglePromise;
@@ -727,6 +733,7 @@ async function run() {
     assert.equal(jpgSingleBytes[2], 0xff);
     const singleDims = readJpegDimensions(jpgSingleBytes);
     assert.ok(singleDims && singleDims.height > 100);
+    await dismissExportDone();
 
     // 8b. PNG (quality slider hides, valid PNG signature)
     await page.click('#btn-export');
@@ -739,6 +746,7 @@ async function run() {
     assert.ok(pngDownload.suggestedFilename().endsWith('.png'));
     const pngBytes = await fs.readFile(await pngDownload.path());
     assert.deepEqual(Array.from(pngBytes.subarray(0, 4)), [0x89, 0x50, 0x4e, 0x47]);
+    await dismissExportDone();
 
     // 8c. WebP (quality slider visible, valid RIFF....WEBP signature)
     await page.click('#btn-export');
@@ -752,6 +760,7 @@ async function run() {
     const webpBytes = await fs.readFile(await webpDownload.path());
     assert.equal(webpBytes.subarray(0, 4).toString('ascii'), 'RIFF');
     assert.equal(webpBytes.subarray(8, 12).toString('ascii'), 'WEBP');
+    await dismissExportDone();
 
     // 8d. Multi-page JPEG as ZIP archive
     await page.click('#btn-export');
@@ -770,6 +779,7 @@ async function run() {
     const zipText = zipBytes.toString('latin1');
     assert.ok(zipText.includes('-01.jpg'));
     assert.ok(zipText.includes('-02.jpg'));
+    await dismissExportDone();
 
     // 8e. Multi-page JPEG stitched vertical long image
     await page.click('#btn-export');
@@ -785,6 +795,7 @@ async function run() {
     assert.equal(longBytes[1], 0xd8);
     const longDims = readJpegDimensions(longBytes);
     assert.ok(longDims && longDims.height > singleDims.height * 1.5, 'Stitched long image should exceed 1.5x single page height');
+    await dismissExportDone();
 
     // 8f. PDF A4 + watermark
     await page.click('#btn-export');
@@ -805,10 +816,19 @@ async function run() {
     assert.ok(pdfText.includes('/MediaBox [0 0 595 842]'));
     evidence.push('Unified #btn-export dialog verified: JPEG single, PNG, WebP, multi-page ZIP (-01.jpg/-02.jpg), stitched long JPEG, and 2-page A4 PDF with watermark.');
 
-    // 8g. Return-to-Home, multi-document History cards, hardware back stack, and delete
-    await page.waitForSelector('#export-done-banner:not([hidden])');
-    assert.ok((await page.textContent('#export-done-message'))?.includes('.pdf'));
+    // 8g. Dedicated #export-done-dialog pop-up (no inline main banner shift), History cards, Back stack
+    assert.equal(await page.locator('#export-done-banner').count(), 0, 'Inline #export-done-banner must be removed in favor of dedicated pop-up');
+    const stageTopBeforeDone = await page.evaluate(() => document.getElementById('stage-canvas').getBoundingClientRect().top);
+    await page.waitForFunction(() => document.getElementById('export-done-dialog').open === true);
+    const doneDesktopAudit = await page.evaluate(() => ({
+      message: document.getElementById('export-done-message')?.textContent || '',
+      stageTop: document.getElementById('stage-canvas').getBoundingClientRect().top,
+    }));
+    assert.ok(doneDesktopAudit.message.includes('.pdf'));
+    assert.equal(doneDesktopAudit.stageTop, stageTopBeforeDone, '#export-done-dialog pop-up must not shift the main canvas stage');
+    await saveShot('shot-export-done-popup.png');
     await page.click('#btn-export-go-home');
+    await page.waitForFunction(() => !document.getElementById('export-done-dialog').open);
     assert.equal(await page.isVisible('#empty-state'), true);
     assert.equal(await page.isVisible('#workspace-shell'), false);
     await page.waitForSelector('#history-section:not([hidden])');
@@ -838,7 +858,9 @@ async function run() {
     await page.click('#btn-confirm-export');
     const emptyNameDownload = await emptyNameDownloadPromise;
     assert.equal(emptyNameDownload.suggestedFilename(), 'tax-receipt-2026.jpg');
+    await page.waitForFunction(() => document.getElementById('export-done-dialog').open === true);
     await page.click('#btn-dismiss-export-done');
+    await page.waitForFunction(() => !document.getElementById('export-done-dialog').open);
 
     await page.fill('#doc-title-input', 'New Contract');
     await page.dispatchEvent('#doc-title-input', 'input');
@@ -912,10 +934,14 @@ async function run() {
       assert.ok(overflow.scrollW <= overflow.innerW, `${vp.name} horizontal overflow: ${overflow.scrollW} > ${overflow.innerW}`);
     }
 
-    // Mobile tap target size & slide-over drawer at 375px
-    const mobileTapErrors = await page.evaluate(() => {
+    // Mobile ergonomics check: single-row workspace action topbar, swipeable horizontal filter strip, >=44px tap targets
+    const mobileErgonomics = await page.evaluate(() => {
+      const brandRect = document.querySelector('.brand-group').getBoundingClientRect();
+      const actionsRect = document.querySelector('.topbar-actions').getBoundingClientRect();
+      const topbarRect = document.querySelector('.topbar').getBoundingClientRect();
+      const filterGrid = document.getElementById('filter-grid');
       const bad = [];
-      const selectors = '.topbar button, .stage-toolbar button, .inspector-pane button';
+      const selectors = '.topbar button, .stage-toolbar button, .inspector-pane button, .mode-tabs button';
       for (const el of document.querySelectorAll(selectors)) {
         const style = getComputedStyle(el);
         if (style.display === 'none' || el.closest('[hidden]')) continue;
@@ -924,9 +950,21 @@ async function run() {
           bad.push(`${el.id || el.textContent?.trim()}: ${Math.round(r.width)}x${Math.round(r.height)}`);
         }
       }
-      return bad;
+      return {
+        brandTop: Math.round(brandRect.top),
+        actionsTop: Math.round(actionsRect.top),
+        topbarHeight: Math.round(topbarRect.height),
+        filterDisplay: getComputedStyle(filterGrid).display,
+        bad,
+      };
     });
-    assert.deepEqual(mobileTapErrors, [], `Tap target <44px: ${mobileTapErrors.join(', ')}`);
+    assert.ok(
+      Math.abs(mobileErgonomics.brandTop - mobileErgonomics.actionsTop) <= 6,
+      `Mobile workspace brand and action buttons should sit on one top row (${mobileErgonomics.brandTop} vs ${mobileErgonomics.actionsTop})`
+    );
+    assert.ok(mobileErgonomics.topbarHeight <= 124, `Compact mobile topbar height expected <=124px, got ${mobileErgonomics.topbarHeight}`);
+    assert.equal(mobileErgonomics.filterDisplay, 'flex', 'Mobile #filter-grid should render as a horizontal swipe strip');
+    assert.deepEqual(mobileErgonomics.bad, [], `Tap target <44px: ${mobileErgonomics.bad.join(', ')}`);
 
     await page.click('#btn-pages-drawer');
     assert.equal(await page.getAttribute('#page-rail', 'data-open'), 'true');
@@ -995,9 +1033,37 @@ async function run() {
     assert.deepEqual(mobileModalCheck.badTiles, [], `Mobile export modal tap target <44px: ${mobileModalCheck.badTiles.join(', ')}`);
     await page.keyboard.press('Escape');
 
-    evidence.push('Responsive & mobile drawer: zero overflow at 1280/820/375px, all visible buttons >=44px (including #export-dialog format tiles), fixed bottom bar clears inspector content, mobile drawer opens & closes via Escape.');
+    evidence.push('Responsive & mobile drawer: zero overflow at 1280/820/375px, single-row workspace topbar + swipeable filter strip, all visible buttons >=44px, fixed bottom bar clears inspector content, mobile drawer opens & closes via Escape.');
 
-    // 12. Web Save location picker flow (showSaveFilePicker mock: cancel + save + label updates)
+    // Mobile download-done pop-up preview check at 375x812
+    await page.click('#btn-export');
+    const mobileDoneDownloadPromise = page.waitForEvent('download');
+    await page.click('#btn-confirm-export');
+    await mobileDoneDownloadPromise;
+    await page.waitForFunction(() => document.getElementById('export-done-dialog').open === true);
+    const mobileDoneAudit = await page.evaluate(() => {
+      const dialog = document.getElementById('export-done-dialog');
+      const rect = dialog.getBoundingClientRect();
+      const bad = [];
+      for (const b of dialog.querySelectorAll('button')) {
+        const r = b.getBoundingClientRect();
+        if (r.width < 44 || r.height < 44) bad.push(`${b.id}: ${Math.round(r.width)}x${Math.round(r.height)}`);
+      }
+      return {
+        dialogWidth: Math.round(rect.width),
+        innerW: window.innerWidth,
+        scrollW: document.documentElement.scrollWidth,
+        bad,
+      };
+    });
+    assert.ok(mobileDoneAudit.scrollW <= mobileDoneAudit.innerW);
+    assert.ok(mobileDoneAudit.dialogWidth <= mobileDoneAudit.innerW);
+    assert.deepEqual(mobileDoneAudit.bad, [], `Mobile #export-done-dialog button <44px: ${mobileDoneAudit.bad.join(', ')}`);
+    await saveShot('shot-export-done-popup-mobile.png');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.getElementById('export-done-dialog').open);
+
+    // 12. Web Save location picker flow (showSaveFilePicker mock: cancel + save + popup close)
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.evaluate(() => {
       window.__pickedChunks = [];
@@ -1033,21 +1099,23 @@ async function run() {
     await page.click('#btn-confirm-export');
     await page.waitForFunction(() => !document.getElementById('export-dialog').open);
     assert.equal(await page.isVisible('#error-banner'), false, 'Cancelling save picker must not show an error');
-    assert.equal(await page.isVisible('#export-done-banner'), false, 'Cancelling save picker must not show saved banner');
+    assert.equal(await page.evaluate(() => document.getElementById('export-done-dialog').open), false, 'Cancelling save picker must not open saved pop-up');
 
     await page.evaluate(() => {
       window.__pickerMode = 'save';
     });
     await page.click('#btn-export');
     await page.click('#btn-confirm-export');
-    await page.waitForSelector('#export-done-banner:not([hidden])');
+    await page.waitForFunction(() => document.getElementById('export-done-dialog').open === true);
     const pickedSummary = await page.evaluate(() => ({
       doneText: document.getElementById('export-done-message')?.textContent || '',
       prefix: String.fromCharCode(...(window.__pickedChunks?.[0]?.slice(0, 8) || [])),
     }));
-    assert.ok(pickedSummary.doneText.includes('Saved: picked-'), `Expected Saved banner, got ${pickedSummary.doneText}`);
+    assert.ok(pickedSummary.doneText.includes('Saved: picked-'), `Expected Saved message in pop-up, got ${pickedSummary.doneText}`);
     assert.ok(pickedSummary.prefix.startsWith('%PDF-1.4'), `Picked handle should receive PDF bytes, got ${pickedSummary.prefix}`);
-    evidence.push('Save location picker (Choose folder): cancel + PDF write + Saved banner verified.');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.getElementById('export-done-dialog').open);
+    evidence.push('Save location picker (Choose folder): cancel + PDF write + dedicated Saved pop-up + Escape verified.');
 
     // 13. Installed app detection hides Get App & Web About/Footer in both standalone PWA and native Tauri
     const pwaContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
