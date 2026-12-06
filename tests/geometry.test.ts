@@ -5,6 +5,7 @@ import {
   orderCorners,
   solveHomography,
   splitBookSpreadQuads,
+  translateQuadEdge,
   warpPerspective,
 } from '../src/geometry';
 import type { Quad } from '../src/types';
@@ -114,5 +115,74 @@ describe('geometry', () => {
     expect(left[1].x).toBeCloseTo(0.5, 5);
     expect(right[0].x).toBeCloseTo(0.5, 5);
     expect(left[2].x).toBeCloseTo(right[3].x, 5);
+  });
+
+  it('translates rectangular crop edges without shifting opposite corners under non-square aspect ratios', () => {
+    const rect: Quad = [
+      { x: 0.15, y: 0.2 },
+      { x: 0.85, y: 0.2 },
+      { x: 0.85, y: 0.8 },
+      { x: 0.15, y: 0.8 },
+    ];
+
+    const movedTop = translateQuadEdge(rect, 0, 0.08, 0.12, 0.75);
+    expect(movedTop[0].x).toBeCloseTo(0.15, 5);
+    expect(movedTop[1].x).toBeCloseTo(0.85, 5);
+    expect(movedTop[0].y).toBeCloseTo(0.32, 5);
+    expect(movedTop[1].y).toBeCloseTo(0.32, 5);
+    expect(movedTop[2]).toEqual(rect[2]);
+    expect(movedTop[3]).toEqual(rect[3]);
+
+    const movedRight = translateQuadEdge(rect, 1, -0.1, 0.09, 0.75);
+    expect(movedRight[1].x).toBeCloseTo(0.75, 5);
+    expect(movedRight[2].x).toBeCloseTo(0.75, 5);
+    expect(movedRight[1].y).toBeCloseTo(0.2, 5);
+    expect(movedRight[2].y).toBeCloseTo(0.8, 5);
+    expect(movedRight[0]).toEqual(rect[0]);
+    expect(movedRight[3]).toEqual(rect[3]);
+
+    const movedBottom = translateQuadEdge(rect, 2, -0.05, -0.1, 0.75);
+    expect(movedBottom[2].y).toBeCloseTo(0.7, 5);
+    expect(movedBottom[3].y).toBeCloseTo(0.7, 5);
+
+    const movedLeft = translateQuadEdge(rect, 3, 0.12, -0.05, 0.75);
+    expect(movedLeft[3].x).toBeCloseTo(0.27, 5);
+    expect(movedLeft[0].x).toBeCloseTo(0.27, 5);
+  });
+
+  it('preserves edge angle on tilted perspective quads and clamps uniformly at canvas borders', () => {
+    const tilted: Quad = [
+      { x: 0.2, y: 0.15 },
+      { x: 0.8, y: 0.25 },
+      { x: 0.82, y: 0.82 },
+      { x: 0.18, y: 0.78 },
+    ];
+    const origSlope = (tilted[1].y - tilted[0].y) / (tilted[1].x - tilted[0].x);
+
+    const slid = translateQuadEdge(tilted, 0, 0, 0.1, 0.8);
+    const slidSlope = (slid[1].y - slid[0].y) / (slid[1].x - slid[0].x);
+    expect(slidSlope).toBeCloseTo(origSlope, 5);
+    expect(slid[0].y).toBeGreaterThan(tilted[0].y);
+    expect(slid[1].y).toBeGreaterThan(tilted[1].y);
+
+    // Dragging a tilted top edge far past y = 0 must clamp uniformly without flattening its angle.
+    const borderClamped = translateQuadEdge(tilted, 0, 0, -0.6, 0.8);
+    const clampedSlope = (borderClamped[1].y - borderClamped[0].y) / (borderClamped[1].x - borderClamped[0].x);
+    expect(borderClamped[0].y).toBeCloseTo(0, 5);
+    expect(borderClamped[1].y).toBeGreaterThan(0.05);
+    expect(clampedSlope).toBeCloseTo(origSlope, 5);
+  });
+
+  it('prevents dragging an edge past the opposite edge and inverting the quad', () => {
+    const rect: Quad = [
+      { x: 0.2, y: 0.25 },
+      { x: 0.8, y: 0.25 },
+      { x: 0.8, y: 0.75 },
+      { x: 0.2, y: 0.75 },
+    ];
+    const collapsedAttempt = translateQuadEdge(rect, 0, 0, 0.9, 1);
+    expect(collapsedAttempt[0].y).toBeLessThan(rect[3].y);
+    expect(rect[3].y - collapsedAttempt[0].y).toBeGreaterThanOrEqual(0.039);
+    expect(collapsedAttempt[0].y).toBeCloseTo(collapsedAttempt[1].y, 5);
   });
 });

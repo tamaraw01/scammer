@@ -1,5 +1,7 @@
 import type { Point, Quad } from './types';
 
+export type EdgeIndex = 0 | 1 | 2 | 3;
+
 export function clamp01(value: number): number {
   if (value < 0) return 0;
   if (value > 1) return 1;
@@ -47,14 +49,18 @@ export function orderCorners(points: Point[]): Quad {
   ];
 }
 
-function quadArea(q: Quad): number {
+function signedQuadArea(q: Quad): number {
   let area = 0;
   for (let i = 0; i < 4; i++) {
     const a = q[i];
     const b = q[(i + 1) % 4];
     area += a.x * b.y - b.x * a.y;
   }
-  return Math.abs(area) * 0.5;
+  return area * 0.5;
+}
+
+function quadArea(q: Quad): number {
+  return Math.abs(signedQuadArea(q));
 }
 
 function isConvexQuad(q: Quad): boolean {
@@ -70,6 +76,106 @@ function isConvexQuad(q: Quad): boolean {
     else if (sign !== currentSign) return false;
   }
   return true;
+}
+
+function isValidCropEdgeQuad(q: Quad, edgeIndex: EdgeIndex, minSpan = 0.04): boolean {
+  if (signedQuadArea(q) < 0.0025) return false;
+  for (let i = 0; i < 4; i++) {
+    const a = q[i];
+    const b = q[(i + 1) % 4];
+    const c = q[(i + 2) % 4];
+    const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+    if (cross <= 1e-6) return false;
+    if (Math.hypot(b.x - a.x, b.y - a.y) < minSpan) return false;
+  }
+
+  const c = q[(edgeIndex + 2) % 4];
+  const d = q[(edgeIndex + 3) % 4];
+  const oppLen = Math.hypot(d.x - c.x, d.y - c.y);
+  if (oppLen < minSpan) return false;
+
+  const a = q[edgeIndex];
+  const b = q[(edgeIndex + 1) % 4];
+  const distA = ((d.x - c.x) * (a.y - c.y) - (d.y - c.y) * (a.x - c.x)) / oppLen;
+  const distB = ((d.x - c.x) * (b.y - c.y) - (d.y - c.y) * (b.x - c.x)) / oppLen;
+  return distA >= minSpan && distB >= minSpan;
+}
+
+export function translateQuadEdge(
+  quad: Quad,
+  edgeIndex: EdgeIndex,
+  deltaX: number,
+  deltaY: number,
+  aspectRatio = 1,
+): Quad {
+  const clone = quad.map((p) => ({ ...p })) as Quad;
+  const iA = edgeIndex;
+  const iB = (edgeIndex + 1) % 4;
+  const A = clone[iA];
+  const B = clone[iB];
+  const aspect = Number.isFinite(aspectRatio) && aspectRatio > 0 ? aspectRatio : 1;
+
+  const ex = (B.x - A.x) * aspect;
+  const ey = B.y - A.y;
+  const len = Math.hypot(ex, ey);
+  if (len < 1e-6) return clone;
+
+  const nx = -ey / len;
+  const ny = ex / len;
+  let t = deltaX * aspect * nx + deltaY * ny;
+  const stepX = nx / aspect;
+  const stepY = ny;
+
+  let tMin = -Infinity;
+  let tMax = Infinity;
+  const clampAxis = (val: number, step: number) => {
+    if (Math.abs(step) <= 1e-9) return;
+    const a = (0 - val) / step;
+    const b = (1 - val) / step;
+    tMin = Math.max(tMin, Math.min(a, b));
+    tMax = Math.min(tMax, Math.max(a, b));
+  };
+
+  clampAxis(A.x, stepX);
+  clampAxis(A.y, stepY);
+  clampAxis(B.x, stepX);
+  clampAxis(B.y, stepY);
+
+  if (tMin > tMax) {
+    t = 0;
+  } else {
+    t = Math.min(Math.max(t, tMin), tMax);
+  }
+
+  const buildCandidate = (scalar: number): Quad => {
+    const next = clone.map((p) => ({ ...p })) as Quad;
+    next[iA] = {
+      x: clamp01(A.x + scalar * stepX),
+      y: clamp01(A.y + scalar * stepY),
+    };
+    next[iB] = {
+      x: clamp01(B.x + scalar * stepX),
+      y: clamp01(B.y + scalar * stepY),
+    };
+    return next;
+  };
+
+  const cand = buildCandidate(t);
+  if (!isValidCropEdgeQuad(clone, edgeIndex) || isValidCropEdgeQuad(cand, edgeIndex)) {
+    return cand;
+  }
+
+  let lo = 0;
+  let hi = t;
+  for (let iter = 0; iter < 18; iter++) {
+    const mid = (lo + hi) * 0.5;
+    if (isValidCropEdgeQuad(buildCandidate(mid), edgeIndex)) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return buildCandidate(lo);
 }
 
 export function detectDocumentCorners(

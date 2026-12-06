@@ -1307,24 +1307,57 @@ html[data-runtime='standalone'] .empty-stage {
 }
 
 .crop-svg {
+  position: relative;
+  z-index: 1;
   width: 100%;
   height: 100%;
   display: block;
+  pointer-events: none;
 }
 
 .crop-shade {
   fill: rgba(20, 21, 20, 0.5);
+  pointer-events: none;
+}
+
+.crop-edge-highlight {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 5;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+  transition: stroke 120ms ease;
+}
+
+.crop-overlay[data-active-edge='0'] .crop-edge-highlight[data-edge-highlight='0'],
+.crop-overlay[data-active-edge='1'] .crop-edge-highlight[data-edge-highlight='1'],
+.crop-overlay[data-active-edge='2'] .crop-edge-highlight[data-edge-highlight='2'],
+.crop-overlay[data-active-edge='3'] .crop-edge-highlight[data-edge-highlight='3'] {
+  stroke: rgba(255, 255, 255, 0.92);
 }
 
 .crop-polygon {
   fill: none;
   stroke: var(--brand-red);
-  stroke-width: 0.8;
+  stroke-width: 2;
   vector-effect: non-scaling-stroke;
+  pointer-events: none;
 }
 
-.crop-handle {
+.crop-edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 26;
+  stroke-linecap: butt;
+  vector-effect: non-scaling-stroke;
+  pointer-events: stroke;
+  touch-action: none;
+}
+
+.crop-edge-handle {
   position: absolute;
+  z-index: 3;
   width: 44px;
   height: 44px;
   margin: 0;
@@ -1339,6 +1372,56 @@ html[data-runtime='standalone'] .empty-stage {
   -webkit-touch-callout: none;
 }
 
+.crop-edge-bar {
+  width: 26px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--brand-red);
+  border: 2px solid #FFFFFF;
+  box-shadow: 0 2px 0 #181A19;
+  transform: rotate(var(--edge-angle, 0deg));
+  transition: transform 120ms ease, background-color 120ms ease;
+  pointer-events: none;
+}
+
+.crop-overlay[data-active-edge='0'] .crop-edge-handle[data-edge-index='0'] .crop-edge-bar,
+.crop-overlay[data-active-edge='1'] .crop-edge-handle[data-edge-index='1'] .crop-edge-bar,
+.crop-overlay[data-active-edge='2'] .crop-edge-handle[data-edge-index='2'] .crop-edge-bar,
+.crop-overlay[data-active-edge='3'] .crop-edge-handle[data-edge-index='3'] .crop-edge-bar,
+.crop-edge-handle:hover .crop-edge-bar,
+.crop-edge-handle:focus-visible .crop-edge-bar {
+  background: var(--accent-hover);
+  transform: rotate(var(--edge-angle, 0deg)) scale(1.16);
+}
+
+.crop-edge-handle:focus-visible {
+  outline: 2.5px solid #FFFFFF;
+  outline-offset: -4px;
+  border-radius: 999px;
+}
+
+.crop-handle {
+  position: absolute;
+  z-index: 4;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  transform: translate(-50%, -50%);
+  border: 0;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+
+.crop-handle:active {
+  cursor: grabbing;
+}
+
 .crop-handle-dot {
   width: 18px;
   height: 18px;
@@ -1346,11 +1429,18 @@ html[data-runtime='standalone'] .empty-stage {
   background: var(--brand-red);
   border: 2.5px solid #FFFFFF;
   box-shadow: 0 2px 0 #181A19;
+  transition: transform 120ms ease;
+}
+
+.crop-handle:hover .crop-handle-dot,
+.crop-handle:focus-visible .crop-handle-dot {
+  transform: scale(1.14);
 }
 
 .crop-loupe {
   position: absolute;
   top: 12px;
+  z-index: 5;
   width: 112px;
   height: 112px;
   border-radius: var(--radius-md);

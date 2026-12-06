@@ -448,11 +448,85 @@ async function run() {
     assert.ok(statusInitial?.includes('Auto edges'));
     evidence.push(`Upload shaded document via #file-input auto-detects edges (${statusInitial?.trim()}).`);
 
-    // 3. Crop controls, keyboard arrow nudge, book spread split
+    // 3. Crop controls, edge + corner drags, keyboard arrow nudge, book spread split
     await page.click('#btn-full-frame');
     assert.ok((await page.textContent('#crop-status-text'))?.includes('Manual'));
     await page.click('#btn-auto-detect');
     assert.ok((await page.textContent('#crop-status-text'))?.includes('Auto edges'));
+
+    const cropHandleAudit = await page.evaluate(() => ({
+      edgeHandles: document.querySelectorAll('.crop-edge-handle').length,
+      edgeHits: document.querySelectorAll('.crop-edge-hit').length,
+      cornerHandles: document.querySelectorAll('.crop-handle').length,
+    }));
+    assert.deepEqual(cropHandleAudit, { edgeHandles: 4, edgeHits: 4, cornerHandles: 4 });
+    await saveShot('shot-crop-edge-handles.png');
+
+    const readCornerPercentages = () =>
+      page.evaluate(() =>
+        [0, 1, 2, 3].map((idx) => {
+          const el = document.querySelector(`[data-corner-index="${idx}"]`);
+          return {
+            x: Number.parseFloat(el.style.left),
+            y: Number.parseFloat(el.style.top),
+          };
+        })
+      );
+
+    // 3a. Drag top edge midpoint handle downward -> both TL & TR move down, BL & BR stay put
+    const cornersBeforeTopDrag = await readCornerPercentages();
+    const topEdgeBox = await page.locator('button.crop-edge-handle[data-edge-index="0"]').boundingBox();
+    assert.ok(topEdgeBox, 'Top edge handle must have a bounding box');
+    const topCx = topEdgeBox.x + topEdgeBox.width / 2;
+    const topCy = topEdgeBox.y + topEdgeBox.height / 2;
+    await page.mouse.move(topCx, topCy);
+    await page.mouse.down();
+    await page.mouse.move(topCx, topCy + 60, { steps: 6 });
+    const loupeVisibleDuringEdgeDrag = await page.evaluate(() => !document.querySelector('.crop-loupe').hidden);
+    assert.equal(loupeVisibleDuringEdgeDrag, true, 'Magnifier loupe must appear while dragging an edge');
+    await page.mouse.up();
+    const cornersAfterTopDrag = await readCornerPercentages();
+    assert.ok(
+      cornersAfterTopDrag[0].y > cornersBeforeTopDrag[0].y + 4 &&
+        cornersAfterTopDrag[1].y > cornersBeforeTopDrag[1].y + 4,
+      'Dragging top edge down must move both TL and TR downward',
+    );
+    assert.ok(
+      Math.abs(cornersAfterTopDrag[2].y - cornersBeforeTopDrag[2].y) < 0.01 &&
+        Math.abs(cornersAfterTopDrag[3].y - cornersBeforeTopDrag[3].y) < 0.01,
+      'Dragging top edge must keep bottom corners unchanged',
+    );
+
+    // 3b. Drag right edge directly along the line (25% down from TR, away from midpoint & corners)
+    const trBox = await page.locator('[data-corner-index="1"]').boundingBox();
+    const brBox = await page.locator('[data-corner-index="2"]').boundingBox();
+    assert.ok(trBox && brBox);
+    const rightLineX = (trBox.x + trBox.width / 2) * 0.75 + (brBox.x + brBox.width / 2) * 0.25;
+    const rightLineY = (trBox.y + trBox.height / 2) * 0.75 + (brBox.y + brBox.height / 2) * 0.25;
+    const cornersBeforeRightDrag = await readCornerPercentages();
+    await page.mouse.move(rightLineX, rightLineY);
+    await page.mouse.down();
+    await page.mouse.move(rightLineX - 50, rightLineY, { steps: 6 });
+    await page.mouse.up();
+    const cornersAfterRightDrag = await readCornerPercentages();
+    assert.ok(
+      cornersAfterRightDrag[1].x < cornersBeforeRightDrag[1].x - 4 &&
+        cornersAfterRightDrag[2].x < cornersBeforeRightDrag[2].x - 4,
+      'Dragging right edge line directly must move both TR and BR inward',
+    );
+    assert.ok(
+      Math.abs(cornersAfterRightDrag[0].x - cornersBeforeRightDrag[0].x) < 0.01 &&
+        Math.abs(cornersAfterRightDrag[3].x - cornersBeforeRightDrag[3].x) < 0.01,
+      'Dragging right edge must keep left corners unchanged',
+    );
+
+    // 3c. Keyboard nudge on bottom edge handle + corner handle
+    const bottomEdgeBtn = page.locator('button.crop-edge-handle[data-edge-index="2"]');
+    const beforeBottomVal = await bottomEdgeBtn.getAttribute('aria-valuetext');
+    await bottomEdgeBtn.focus();
+    await page.keyboard.press('Shift+ArrowUp');
+    const afterBottomVal = await bottomEdgeBtn.getAttribute('aria-valuetext');
+    assert.notEqual(beforeBottomVal, afterBottomVal, 'Shift+ArrowUp must move bottom edge handle');
 
     const tlHandle = page.locator('[data-corner-index="0"]');
     const beforeVal = await tlHandle.getAttribute('aria-valuetext');
@@ -461,13 +535,14 @@ async function run() {
     const afterVal = await tlHandle.getAttribute('aria-valuetext');
     assert.notEqual(beforeVal, afterVal);
 
+    await page.click('#btn-auto-detect');
     await page.click('#btn-split-book');
     assert.equal(await page.locator('#page-list li').count(), 2);
     await page.click('#btn-apply-crop');
     assert.equal(await page.getAttribute('#tab-filter', 'aria-selected'), 'true');
     assert.equal(await page.isVisible('#panel-crop'), false);
     assert.equal(await page.isVisible('#panel-filter'), true);
-    evidence.push('Crop controls: full-frame, auto-detect, Shift+ArrowRight corner nudge, book split (2 pages), apply to Filter.');
+    evidence.push('Crop controls: full-frame, auto-detect, top/right edge drag + Shift+Arrow nudge, corner nudge, book split (2 pages), apply to Filter.');
 
     // 4. All 9 filters + live preview thumbs, sliders, compare, reset, apply all
     await page.waitForFunction(() => {
@@ -988,6 +1063,29 @@ async function run() {
     assert.ok(bottomCheck.resetBottom <= bottomCheck.barTop + 1, 'Fixed mobile bottom bar must not cover inspector actions');
     await page.evaluate(() => window.scrollTo(0, 0));
     await saveShot('shot-mobile-375.png');
+
+    await page.click('#tab-crop');
+    await page.waitForSelector('.crop-overlay:not([hidden])');
+    const mobileCropAudit = await page.evaluate(() => {
+      const scrollW = document.documentElement.scrollWidth;
+      const innerW = window.innerWidth;
+      const bad = [];
+      for (const el of document.querySelectorAll('.crop-handle, .crop-edge-handle')) {
+        const r = el.getBoundingClientRect();
+        if (r.width < 44 || r.height < 44) {
+          bad.push(`${el.className}: ${Math.round(r.width)}x${Math.round(r.height)}`);
+        }
+      }
+      return { scrollW, innerW, bad };
+    });
+    assert.ok(
+      mobileCropAudit.scrollW <= mobileCropAudit.innerW,
+      `Mobile 375px crop view overflow: ${mobileCropAudit.scrollW} > ${mobileCropAudit.innerW}`,
+    );
+    assert.deepEqual(mobileCropAudit.bad, [], `Mobile crop tap targets <44px: ${mobileCropAudit.bad.join(', ')}`);
+    await saveShot('shot-crop-edge-mobile.png');
+    await page.click('#tab-filter');
+    await page.waitForSelector('#panel-filter:not([hidden])');
 
     await page.click('#btn-add-page-mobile');
     assert.equal(await page.evaluate(() => document.getElementById('add-page-dialog').open), true);
