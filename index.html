@@ -11,7 +11,7 @@
     <title>Scammer: Free Offline Document Scanner to PDF, No Watermark</title>
     <meta
       name="description"
-      content="Scan documents to PDF, JPEG, PNG, or WebP offline with no watermark and no uploads. Free MIT open-source scanner for Web, Android, and iOS in Rust."
+      content="Scan paper documents to PDF, JPEG, PNG, or WebP offline with no watermark and no uploads. Free document scanner for Web, Android, and iPhone/iPad."
     />
     <meta name="robots" content="index, follow, max-image-preview:large" />
     <link rel="canonical" href="https://tamaraw01.github.io/scammer/" />
@@ -23,7 +23,7 @@
     <meta property="og:title" content="Scammer: Free Offline Document Scanner to PDF, No Watermark" />
     <meta
       property="og:description"
-      content="Scan documents to PDF, JPEG, PNG, or WebP offline with no watermark and no server uploads. Runs locally on Web, Android, and iOS."
+      content="Scan paper documents to PDF, JPEG, PNG, or WebP offline with no watermark and no uploads. Works locally on Web, Android, and iPhone/iPad."
     />
     <meta property="og:image" content="https://tamaraw01.github.io/scammer/og-image.png" />
     <meta property="og:image:width" content="1200" />
@@ -34,7 +34,7 @@
     <meta name="twitter:title" content="Scammer: Free Offline Document Scanner to PDF, No Watermark" />
     <meta
       name="twitter:description"
-      content="Scan paper documents to PDF, JPEG, PNG, or WebP offline on Web, Android, and iOS. No watermark, no account, MIT open source."
+      content="Scan receipts, IDs, and papers to PDF, JPEG, PNG, or WebP offline on Web, Android, and iPhone/iPad. No watermark, no account, free."
     />
     <meta name="twitter:image" content="https://tamaraw01.github.io/scammer/og-image.png" />
 
@@ -53,7 +53,7 @@
             "applicationCategory": "UtilitiesApplication",
             "operatingSystem": "Web, Android, iOS",
             "softwareVersion": "1.4.0",
-            "fileSize": "3.9MB",
+            "fileSize": "3.9 MB (Android), 2.3 MB (iOS)",
             "isAccessibleForFree": true,
             "offers": {
               "@type": "Offer",
@@ -64,13 +64,13 @@
             "downloadUrl": "https://github.com/tamaraw01/scammer/releases/latest",
             "image": "https://tamaraw01.github.io/scammer/og-image.png",
             "license": "https://opensource.org/licenses/MIT",
-            "description": "Open-source web, Android, and iOS document scanner that converts camera photos into PDF, JPEG, PNG, or WebP files locally on your device without watermarks or cloud uploads.",
+            "description": "Free document scanner for Web, Android, and iPhone/iPad that turns camera photos into clean PDF, JPEG, PNG, or WebP files offline on your device without watermarks or cloud uploads.",
             "featureList": [
-              "Automatic 4-corner paper edge detection and perspective correction",
+              "Automatic 4-corner paper detection and straightening",
               "Automatic 2-page split for open books",
-              "Hand-shadow removal using morphological closing illumination normalization",
-              "Direct canvas redaction blocks, ink signatures, and multi-line text notes",
-              "Watermark-free export to PDF (A4, Letter, Original), JPEG, PNG, WebP, ZIP, and stitched long image"
+              "9 scan filters including hand-shadow removal",
+              "Draw signatures, hide private info, and add text notes on pages",
+              "Watermark-free export to PDF (A4, Letter, Original), JPEG, PNG, WebP, ZIP, or one long image"
             ]
           },
           {
@@ -78,10 +78,10 @@
             "mainEntity": [
               {
                 "@type": "Question",
-                "name": "Are my scans uploaded to a server?",
+                "name": "Are my scans uploaded anywhere?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "No. Decoding, shadow removal, PDF building, and history run locally in Rust on your device, even offline."
+                  "text": "No. Everything happens directly on your phone or computer. Your documents stay on your device and work even without internet."
                 }
               },
               {
@@ -89,23 +89,23 @@
                 "name": "Are there watermarks or page limits?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "No. Exports are free with no forced watermark or page cap, and you can add your own optional text stamp."
+                  "text": "No. You can scan and save as many pages as you want for free, with no watermark added unless you choose to add your own."
                 }
               },
               {
                 "@type": "Question",
-                "name": "How do I install Scammer on Android and iOS?",
+                "name": "Which devices work with Scammer?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "On Android, download the signed 3.9 MB APK from GitHub Releases or install the offline PWA. On iPhone and iPad, tap Share then Add to Home Screen in Safari for an offline app, or sideload the unsigned iOS IPA with AltStore or SideStore."
+                  "text": "Scammer works in any modern browser on desktop or mobile, and as a lightweight app for Android (3.9 MB) and iPhone or iPad (2.3 MB)."
                 }
               },
               {
                 "@type": "Question",
-                "name": "Why is the Android APK only 3.9 MB?",
+                "name": "Why is the app so small compared to other scanners?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "No ad SDKs, trackers, or heavy AI models. Edge detection, perspective warp, shadow cleanup, and PDF export are written directly in Rust."
+                  "text": "Scammer includes no ads, trackers, or sign-in clutter. Both the Android app (3.9 MB) and iOS app (2.3 MB) contain only the scanner tools you need."
                 }
               }
             ]
@@ -291,7 +291,7 @@
           <summary id="about-toggle" class="about-toggle">
             <span class="about-toggle-main">
               <span class="about-toggle-label">About Scammer</span>
-              <span class="about-toggle-meta">Offline · Android, iOS &amp; Web · MIT</span>
+              <span class="about-toggle-meta">Offline · Web, Android &amp; iOS · Free</span>
             </span>
             <span class="about-toggle-action" aria-hidden="true">
               <span class="about-toggle-open-label">Show +</span>
@@ -301,9 +301,9 @@
 
           <div class="about-body">
             <div class="about-intro">
-              <h2 id="about-heading" class="about-title">Offline Rust document scanner</h2>
+              <h2 id="about-heading" class="about-title">Free offline document scanner</h2>
               <p class="about-copy">
-                Scan receipts, IDs, contracts, or books to PDF, JPEG, PNG, or WebP on your device. No watermarks, accounts, or uploads.
+                Turn photos of receipts, IDs, contracts, or books into clean PDF, JPEG, PNG, or WebP files right on your device. No watermarks, no account, and no uploads.
               </p>
               <div class="about-ctas">
                 <button type="button" id="btn-about-start" class="btn btn-primary btn-small">
@@ -312,34 +312,34 @@
               </div>
             </div>
 
-            <dl class="spec-strip" aria-label="Scammer technical specifications">
+            <dl class="spec-strip" aria-label="Scammer overview">
               <div class="spec-cell">
-                <dt>Engine</dt>
-                <dd>Rust + WASM (62 KB)</dd>
+                <dt>Devices</dt>
+                <dd>Web, Android &amp; iOS</dd>
               </div>
               <div class="spec-cell">
-                <dt>Mobile</dt>
-                <dd>Android APK &amp; iOS</dd>
+                <dt>App size</dt>
+                <dd><span class="nowrap">Android 3.9 MB</span> · <span class="nowrap">iOS 2.3 MB</span></dd>
               </div>
               <div class="spec-cell">
-                <dt>Formats</dt>
+                <dt>Save as</dt>
                 <dd>PDF, JPG, PNG, WebP, ZIP</dd>
               </div>
               <div class="spec-cell">
-                <dt>License</dt>
-                <dd>MIT · 100% offline</dd>
+                <dt>Privacy</dt>
+                <dd>100% offline · Free</dd>
               </div>
             </dl>
 
             <ul class="about-highlights">
               <li>
-                <strong>Crop &amp; shadows:</strong> Auto 4-corner detection, 2-page book split, and 9 filters with hand-shadow removal.
+                <strong>Clean edges &amp; lighting:</strong> Auto corner detection, 2-page book split, and 9 filters that remove hand shadows.
               </li>
               <li>
-                <strong>Canvas markup:</strong> Solid redaction blocks, ink signatures, and draggable multi-line text notes.
+                <strong>Easy markup:</strong> Hide sensitive details, draw signatures, and place text notes right on the page.
               </li>
               <li>
-                <strong>One-click export:</strong> A4, Letter, or original PDF, plus JPEG, PNG, WebP, ZIP, or stitched long image.
+                <strong>Flexible saving:</strong> Save as A4, Letter, or original PDF, plus JPEG, PNG, WebP, ZIP, or one long image.
               </li>
             </ul>
 
@@ -358,22 +358,22 @@
                     <tr>
                       <th scope="row">Watermark</th>
                       <td class="compare-good">None (optional yours)</td>
-                      <td>Paid tier</td>
+                      <td>Paid plan</td>
                     </tr>
                     <tr>
-                      <th scope="row">Server uploads</th>
-                      <td class="compare-good">Never, 100% local</td>
-                      <td>Cloud servers</td>
+                      <th scope="row">Privacy</th>
+                      <td class="compare-good">Stays on your device</td>
+                      <td>Uploaded to servers</td>
                     </tr>
                     <tr>
                       <th scope="row">Accounts &amp; ads</th>
                       <td class="compare-good">None</td>
-                      <td>Login or ads</td>
+                      <td>Sign-in or ads</td>
                     </tr>
                     <tr>
-                      <th scope="row">Android APK</th>
-                      <td class="compare-good">3.9 MB (MIT open source)</td>
-                      <td>40 to 150 MB+ closed</td>
+                      <th scope="row">App size</th>
+                      <td class="compare-good">Android 3.9 MB · iOS 2.3 MB</td>
+                      <td>40 to 150 MB+</td>
                     </tr>
                   </tbody>
                 </table>
@@ -384,27 +384,27 @@
               <h3 class="about-subheading">FAQ</h3>
               <div class="faq-list">
                 <details class="faq-item">
-                  <summary class="faq-summary">Are my scans uploaded to a server?</summary>
+                  <summary class="faq-summary">Are my scans uploaded anywhere?</summary>
                   <div class="faq-answer">
-                    <p>No. Decoding, shadow removal, PDF building, and history run locally in Rust on your device, even offline.</p>
+                    <p>No. Everything happens directly on your phone or computer. Your documents stay on your device and work even without internet.</p>
                   </div>
                 </details>
                 <details class="faq-item">
                   <summary class="faq-summary">Are there watermarks or page limits?</summary>
                   <div class="faq-answer">
-                    <p>No. Exports are free with no forced watermark or page cap, and you can add your own optional text stamp.</p>
+                    <p>No. You can scan and save as many pages as you want for free, with no watermark added unless you choose to add your own.</p>
                   </div>
                 </details>
                 <details class="faq-item">
-                  <summary class="faq-summary">How do I install Scammer on Android and iOS?</summary>
+                  <summary class="faq-summary">Which devices work with Scammer?</summary>
                   <div class="faq-answer">
-                    <p>On Android, download the signed 3.9 MB APK from GitHub Releases or install the offline PWA. On iPhone and iPad, tap Share then Add to Home Screen in Safari for an offline app, or sideload the unsigned iOS IPA with AltStore or SideStore.</p>
+                    <p>Scammer works in any modern browser on desktop or mobile, and as a lightweight app for Android (3.9 MB) and iPhone or iPad (2.3 MB).</p>
                   </div>
                 </details>
                 <details class="faq-item">
-                  <summary class="faq-summary">Why is the Android APK only 3.9 MB?</summary>
+                  <summary class="faq-summary">Why is the app so small compared to other scanners?</summary>
                   <div class="faq-answer">
-                    <p>No ad SDKs, trackers, or heavy AI models. Edge detection, perspective warp, shadow cleanup, and PDF export are written directly in Rust.</p>
+                    <p>Scammer includes no ads, trackers, or sign-in clutter. Both the Android app (3.9 MB) and iOS app (2.3 MB) contain only the scanner tools you need.</p>
                   </div>
                 </details>
               </div>
@@ -744,7 +744,7 @@
       </form>
     </dialog>
 
-    <dialog id="install-dialog" class="modal-dialog" aria-labelledby="install-dialog-title">
+    <dialog id="install-dialog" class="modal-dialog modal-dialog-compact" aria-labelledby="install-dialog-title">
       <div class="modal-header">
         <h2 id="install-dialog-title" class="panel-heading">Download Scammer</h2>
         <button type="button" id="btn-close-install" class="btn btn-small btn-secondary" aria-label="Close download dialog">
@@ -752,40 +752,57 @@
         </button>
       </div>
       <div class="modal-body install-options">
-        <div class="install-card">
-          <h3>Android (APK)</h3>
-          <p>3.9 MB signed ARM64 APK. Works offline with background update checks and Obtainium.</p>
-          <a
-            id="btn-install-android"
-            class="btn btn-primary btn-small"
-            href="https://github.com/tamaraw01/scammer/releases/latest/download/scammer-android-arm64.apk"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Download APK (3.9 MB)
-          </a>
-        </div>
+        <a
+          id="btn-install-android"
+          class="install-tile"
+          href="https://github.com/tamaraw01/scammer/releases/latest/download/scammer-android-arm64.apk"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <span class="install-tile-info">
+            <span class="install-tile-title">Android</span>
+            <span class="install-tile-meta">3.9 MB</span>
+          </span>
+          <span class="install-tile-cta" aria-hidden="true">
+            <svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square">
+              <path d="M10 3.5v9M6.5 9.5 10 13l3.5-3.5M3.5 14v2.5h13V14" />
+            </svg>
+            <span>Download</span>
+          </span>
+        </a>
 
-        <div class="install-card">
-          <h3>iPhone &amp; iPad (iOS)</h3>
-          <p>
-            For instant offline install, open this page in Safari, tap Share, then Add to Home Screen. For AltStore or SideStore sideloading, download the unsigned IPA:
-          </p>
-          <a
-            id="btn-install-ios-ipa"
-            class="btn btn-secondary btn-small"
-            href="https://github.com/tamaraw01/scammer/releases/latest/download/scammer-ios-unsigned.ipa"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Download iOS IPA
-          </a>
-        </div>
+        <a
+          id="btn-install-ios-ipa"
+          class="install-tile"
+          href="https://github.com/tamaraw01/scammer/releases/latest/download/scammer-ios-unsigned.ipa"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <span class="install-tile-info">
+            <span class="install-tile-title">iPhone &amp; iPad</span>
+            <span class="install-tile-meta">2.3 MB</span>
+          </span>
+          <span class="install-tile-cta" aria-hidden="true">
+            <svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square">
+              <path d="M10 3.5v9M6.5 9.5 10 13l3.5-3.5M3.5 14v2.5h13V14" />
+            </svg>
+            <span>Download</span>
+          </span>
+        </a>
 
-        <div id="install-pwa-card" class="install-card" hidden>
-          <h3>Install Web App</h3>
-          <p>Add Scammer directly to your home screen or desktop as an offline app.</p>
-          <button type="button" id="btn-install-pwa" class="btn btn-secondary btn-small">Install Now</button>
+        <div id="install-pwa-card" hidden>
+          <button type="button" id="btn-install-pwa" class="install-tile">
+            <span class="install-tile-info">
+              <span class="install-tile-title">Web App</span>
+              <span class="install-tile-meta">Browser</span>
+            </span>
+            <span class="install-tile-cta" aria-hidden="true">
+              <svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square">
+                <path d="M10 3.5v9M6.5 9.5 10 13l3.5-3.5M3.5 14v2.5h13V14" />
+              </svg>
+              <span>Install</span>
+            </span>
+          </button>
         </div>
       </div>
     </dialog>
@@ -816,7 +833,7 @@
 
     <footer id="site-footer" class="site-footer web-seo-about">
       <div class="site-footer-inner">
-        <p class="footer-note">Scammer · MIT Open Source</p>
+        <p class="footer-note">Scammer · Free offline scanner</p>
         <nav class="footer-links" aria-label="Project links">
           <a id="footer-about-link" href="#about-disclosure" class="footer-link">About</a>
           <a

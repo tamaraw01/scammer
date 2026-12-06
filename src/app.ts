@@ -1618,7 +1618,7 @@ async function runSilentUpdateCheck(): Promise<void> {
   const ios = isIosDevice();
   updateMessage.textContent = `Update ${res.release.tagName} is available (installed v${res.currentVersion}).`;
   btnDownloadUpdate.href = ios ? res.release.ipaUrl : res.release.apkUrl;
-  btnDownloadUpdate.textContent = ios ? 'Get IPA' : 'Get APK';
+  btnDownloadUpdate.textContent = 'Get Update';
   updateBanner.hidden = false;
 }
 
@@ -1646,7 +1646,7 @@ btnDownloadUpdate.addEventListener('click', (e) => {
   if (!isTauriRuntime()) return;
   e.preventDefault();
   void openExternalUrlNative(btnDownloadUpdate.href).catch(() => {
-    manager.setError('Could not open the APK download link.');
+    manager.setError('Could not open the download link.');
   });
 });
 
