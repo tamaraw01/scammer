@@ -184,6 +184,7 @@ export function createCropOverlay(
       .join(' ');
     maskPath.setAttribute('d', `M0,0 H100 V100 H0 Z ${polyPath} Z`);
 
+    const rotSteps = (activeRotation / 90) % 4;
     const aspect = getLayerAspect();
     for (let i = 0; i < 4; i++) {
       const a = shown[i];
@@ -211,6 +212,7 @@ export function createCropOverlay(
       btn.style.top = `${(my * 100).toFixed(3)}%`;
       btn.style.cursor = cursor;
       btn.style.setProperty('--edge-angle', `${angleDeg.toFixed(2)}deg`);
+      btn.setAttribute('aria-label', EDGE_LABELS[(i + rotSteps) % 4]);
       btn.setAttribute('aria-valuetext', `${Math.round(mx * 100)}%, ${Math.round(my * 100)}%`);
     }
 
@@ -218,6 +220,7 @@ export function createCropOverlay(
       const pt = shown[idx];
       btn.style.left = `${(pt.x * 100).toFixed(3)}%`;
       btn.style.top = `${(pt.y * 100).toFixed(3)}%`;
+      btn.setAttribute('aria-label', CORNER_LABELS[(idx + rotSteps) % 4]);
       btn.setAttribute('aria-valuetext', `${Math.round(pt.x * 100)}%, ${Math.round(pt.y * 100)}%`);
     });
   };

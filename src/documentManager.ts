@@ -1,14 +1,52 @@
-import { splitBookSpreadQuads } from './geometry';
+import { clamp01, splitBookSpreadQuads } from './geometry';
 import {
   DEFAULT_ADJUSTMENTS,
   type AnnotationItem,
   type AppTheme,
   type FilterPreset,
+  type Point,
   type Quad,
   type Rotation,
   type ScanPage,
   type WorkspaceMode,
 } from './types';
+
+function rotateNormalizedPoint(pt: Point, delta: 90 | -90): Point {
+  if (delta === 90) {
+    return { x: clamp01(1 - pt.y), y: clamp01(pt.x) };
+  }
+  return { x: clamp01(pt.y), y: clamp01(1 - pt.x) };
+}
+
+export function rotateAnnotation(item: AnnotationItem, delta: 90 | -90): AnnotationItem {
+  if (item.kind === 'redact') {
+    const p1 = rotateNormalizedPoint({ x: item.x, y: item.y }, delta);
+    const p2 = rotateNormalizedPoint({ x: item.x + item.width, y: item.y + item.height }, delta);
+    const minX = Math.min(p1.x, p2.x);
+    const minY = Math.min(p1.y, p2.y);
+    const maxX = Math.max(p1.x, p2.x);
+    const maxY = Math.max(p1.y, p2.y);
+    return {
+      ...item,
+      x: minX,
+      y: minY,
+      width: Math.max(0.01, maxX - minX),
+      height: Math.max(0.01, maxY - minY),
+    };
+  }
+  if (item.kind === 'ink') {
+    return {
+      ...item,
+      points: item.points.map((pt) => rotateNormalizedPoint(pt, delta)),
+    };
+  }
+  const rotated = rotateNormalizedPoint({ x: item.x, y: item.y }, delta);
+  return {
+    ...item,
+    x: Math.max(0.01, Math.min(0.9, rotated.x)),
+    y: Math.max(0.01, Math.min(0.92, rotated.y)),
+  };
+}
 
 export interface WorkspaceSnapshot {
   documentId: string | null;
@@ -242,7 +280,10 @@ export class DocumentManager {
   rotatePage(pageId: string, delta: 90 | -90) {
     this.updatePage(pageId, (page) => {
       const next = (((page.rotation + delta) % 360) + 360) % 360;
-      return { rotation: next as Rotation };
+      return {
+        rotation: next as Rotation,
+        annotations: page.annotations.map((ann) => rotateAnnotation(ann, delta)),
+      };
     });
   }
 
@@ -259,7 +300,7 @@ export class DocumentManager {
     const idx = this.state.pages.findIndex((p) => p.id === pageId);
     if (idx === -1) return;
     const source = this.state.pages[idx];
-    const [leftQuad, rightQuad] = splitBookSpreadQuads(source.corners);
+    const [leftQuad, rightQuad] = splitBookSpreadQuads(source.corners, source.rotation);
 
     const leftPage = this.clonePage({
       ...source,

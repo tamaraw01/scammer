@@ -2,7 +2,7 @@
 
 # Scammer
 
-[![Release v1.5.2](https://img.shields.io/github/v/release/tamaraw01/scammer?color=B82218)](https://github.com/tamaraw01/scammer/releases/latest)
+[![Release v1.5.4](https://img.shields.io/github/v/release/tamaraw01/scammer?color=B82218)](https://github.com/tamaraw01/scammer/releases/latest)
 [![Web App](https://img.shields.io/badge/Web_App-tamaraw01.github.io-0D5E0A)](https://tamaraw01.github.io/scammer/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-181A19.svg)](LICENSE)
 

@@ -29,6 +29,25 @@ export interface SavedDocumentRecord {
   updatedAt: number;
 }
 
+export interface SavedDocumentSummary {
+  id: string;
+  title: string;
+  pageCount: number;
+  coverThumbnailDataUrl: string;
+  updatedAt: number;
+}
+
+export function toDocumentSummary(record: SavedDocumentRecord): SavedDocumentSummary {
+  const firstPage = record.pages[0];
+  return {
+    id: record.id,
+    title: record.title,
+    pageCount: record.pages.length,
+    coverThumbnailDataUrl: firstPage?.thumbnailDataUrl || firstPage?.sourceDataUrl || './logo.png',
+    updatedAt: record.updatedAt,
+  };
+}
+
 export function loadThemePreference(): AppTheme {
   try {
     const saved = window.localStorage.getItem(THEME_KEY);
@@ -110,7 +129,7 @@ export async function decodeImageFile(file: File, maxDim = 2000): Promise<Decode
     ctx.drawImage(loaded.img, 0, 0, targetW, targetH);
     const imageData = ctx.getImageData(0, 0, targetW, targetH);
     const detection = await detectDocumentCornersAccelerated(imageData.data, targetW, targetH);
-    const sourceDataUrl = canvas.toDataURL('image/jpeg', 0.92);
+    const sourceDataUrl = canvas.toDataURL('image/jpeg', 0.88);
 
     return {
       name: file.name.replace(/\.[^.]+$/, '') || 'Page',
@@ -194,7 +213,7 @@ export async function deleteDocumentRecord(id: string): Promise<void> {
   }
 }
 
-export async function listSavedDocuments(): Promise<SavedDocumentRecord[]> {
+async function readAllDocumentsFromDb(): Promise<SavedDocumentRecord[]> {
   try {
     const db = await openWorkspaceDb();
     const docs = await new Promise<SavedDocumentRecord[]>((resolve, reject) => {
@@ -235,5 +254,33 @@ export async function listSavedDocuments(): Promise<SavedDocumentRecord[]> {
     return docs.sort((a, b) => b.updatedAt - a.updatedAt);
   } catch {
     return [];
+  }
+}
+
+export async function listSavedDocuments(): Promise<SavedDocumentRecord[]> {
+  return readAllDocumentsFromDb();
+}
+
+export async function listSavedDocumentSummaries(): Promise<SavedDocumentSummary[]> {
+  const docs = await readAllDocumentsFromDb();
+  return docs.map(toDocumentSummary);
+}
+
+export async function loadDocumentRecord(id: string): Promise<SavedDocumentRecord | null> {
+  try {
+    const db = await openWorkspaceDb();
+    const record = await new Promise<SavedDocumentRecord | null>((resolve, reject) => {
+      const tx = db.transaction(DOCS_STORE_NAME, 'readonly');
+      const req = tx.objectStore(DOCS_STORE_NAME).get(id);
+      req.onsuccess = () => {
+        const val = req.result as SavedDocumentRecord | undefined;
+        resolve(val && Array.isArray(val.pages) && val.pages.length > 0 ? val : null);
+      };
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return record;
+  } catch {
+    return null;
   }
 }

@@ -1,4 +1,4 @@
-import type { Point, Quad } from './types';
+import type { Point, Quad, Rotation } from './types';
 
 export type EdgeIndex = 0 | 1 | 2 | 3;
 
@@ -462,10 +462,32 @@ export function warpPerspective(
   return out;
 }
 
-export function splitBookSpreadQuads(quad: Quad): [Quad, Quad] {
+export function splitBookSpreadQuads(quad: Quad, rotation: Rotation = 0): [Quad, Quad] {
   const [tl, tr, br, bl] = quad;
-  const topMid: Point = { x: (tl.x + tr.x) * 0.5, y: (tl.y + tr.y) * 0.5 };
-  const botMid: Point = { x: (bl.x + br.x) * 0.5, y: (bl.y + br.y) * 0.5 };
+  const mid = (a: Point, b: Point): Point => ({ x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 });
+  const topMid = mid(tl, tr);
+  const rightMid = mid(tr, br);
+  const botMid = mid(bl, br);
+  const leftMid = mid(tl, bl);
+
+  if (rotation === 90) {
+    return [
+      [leftMid, rightMid, br, bl],
+      [tl, tr, rightMid, leftMid],
+    ];
+  }
+  if (rotation === 180) {
+    return [
+      [topMid, tr, br, botMid],
+      [tl, topMid, botMid, bl],
+    ];
+  }
+  if (rotation === 270) {
+    return [
+      [tl, tr, rightMid, leftMid],
+      [leftMid, rightMid, br, bl],
+    ];
+  }
   return [
     [tl, topMid, botMid, bl],
     [topMid, tr, br, botMid],

@@ -355,7 +355,6 @@ export function createAnnotOverlay(
 
     const getCurrentItem = () => latestTextItems.find((t) => t.id === item.id) ?? item;
 
-    // Shared drag-to-move helper for handle & display
     const attachDrag = (
       targetEl: HTMLElement,
       editOnTap: boolean,

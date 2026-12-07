@@ -313,16 +313,6 @@ body[data-view='workspace'] .brand-back-icon {
   background: var(--bg-subtle);
 }
 
-.btn-ghost {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
-  border-color: var(--border-control);
-}
-
-.btn-ghost:hover:not(:disabled):not([aria-pressed='true']) {
-  border-color: var(--border-ink);
-}
-
 .btn-danger-outline {
   background: var(--bg-surface);
   color: var(--danger);
@@ -374,12 +364,6 @@ body[data-view='workspace'] .brand-back-icon {
 .status-loading {
   background: var(--bg-surface);
   border-color: var(--border-ink);
-  color: var(--text-primary);
-}
-
-.status-success {
-  background: var(--bg-surface);
-  border-color: var(--signal-green-text);
   color: var(--text-primary);
 }
 
@@ -970,13 +954,6 @@ html[data-runtime='standalone'] .empty-stage {
   min-width: 0;
 }
 
-.poster-meta-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
 .state-chip {
   display: inline-flex;
   align-items: center;
@@ -991,22 +968,6 @@ html[data-runtime='standalone'] .empty-stage {
   font-variant-numeric: tabular-nums;
 }
 
-.state-chip-btn {
-  min-height: 44px;
-  min-width: 44px;
-  padding: 6px 12px;
-  background: var(--bg-surface);
-  font-family: inherit;
-}
-
-.state-chip-btn:hover:not(:disabled) {
-  background: var(--bg-subtle);
-}
-
-.update-check-label {
-  color: var(--accent);
-}
-
 .state-dot {
   width: 10px;
   height: 10px;
@@ -1016,20 +977,14 @@ html[data-runtime='standalone'] .empty-stage {
   flex-shrink: 0;
 }
 
-.state-dot-success {
-  background: var(--signal-green);
-}
-
 .state-dot-update {
   background: var(--brand-red);
 }
 
-.state-chip[data-ready='true'] .state-dot,
 .state-chip[data-detected='true'] .state-dot {
   background: var(--signal-green);
 }
 
-.state-chip[data-ready='true'],
 .state-chip[data-detected='true'] {
   color: var(--signal-green-text);
 }

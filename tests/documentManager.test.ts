@@ -177,4 +177,68 @@ describe('DocumentManager', () => {
     dm.setDocumentTitle('Tax 2026 ');
     expect(dm.getSnapshot().documentTitle).toBe('Tax 2026 ');
   });
+
+  it('rotates annotations with the page and splits rotated book spreads visually', () => {
+    const dm = new DocumentManager();
+    const page = makePage('p1');
+    page.rotation = 90;
+    dm.addPages([page]);
+
+    dm.addAnnotation('p1', {
+      id: 'r1',
+      kind: 'redact',
+      x: 0.2,
+      y: 0.1,
+      width: 0.2,
+      height: 0.1,
+      color: '#181A19',
+    });
+    dm.addAnnotation('p1', {
+      id: 'i1',
+      kind: 'ink',
+      points: [
+        { x: 0.2, y: 0.3 },
+        { x: 0.4, y: 0.3 },
+      ],
+      strokeWidth: 4,
+      color: '#B82218',
+    });
+    dm.addAnnotation('p1', {
+      id: 't1',
+      kind: 'text',
+      x: 0.25,
+      y: 0.4,
+      text: 'Note',
+      fontSize: 20,
+      color: '#181A19',
+    });
+
+    dm.rotatePage('p1', 90);
+    const at180 = dm.getActivePage()!;
+    expect(at180.rotation).toBe(180);
+    expect(at180.annotations[0]).toMatchObject({ kind: 'redact' });
+    const red = at180.annotations[0];
+    if (red.kind === 'redact') {
+      expect(red.x).toBeCloseTo(0.8, 5);
+      expect(red.y).toBeCloseTo(0.2, 5);
+      expect(red.width).toBeCloseTo(0.1, 5);
+      expect(red.height).toBeCloseTo(0.2, 5);
+    }
+
+    dm.rotatePage('p1', -90);
+    const back = dm.getActivePage()!;
+    expect(back.rotation).toBe(90);
+    const redBack = back.annotations[0];
+    if (redBack.kind === 'redact') {
+      expect(redBack.x).toBeCloseTo(0.2, 5);
+      expect(redBack.y).toBeCloseTo(0.1, 5);
+      expect(redBack.width).toBeCloseTo(0.2, 5);
+      expect(redBack.height).toBeCloseTo(0.1, 5);
+    }
+
+    dm.splitPageAsBook('p1', () => 'p1-right');
+    const [leftPage, rightPage] = dm.getSnapshot().pages;
+    expect(leftPage.corners[0].y).toBeCloseTo(0.5, 5);
+    expect(rightPage.corners[3].y).toBeCloseTo(0.5, 5);
+  });
 });

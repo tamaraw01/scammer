@@ -104,17 +104,35 @@ describe('geometry', () => {
     expect(warped[centerIdx]).toBeGreaterThan(220);
   });
 
-  it('splits a quad into adjacent left and right book pages', () => {
+  it('splits a quad into visual left and right book pages across all 90-degree rotations', () => {
     const full: Quad = [
       { x: 0.1, y: 0.1 },
       { x: 0.9, y: 0.1 },
       { x: 0.9, y: 0.9 },
       { x: 0.1, y: 0.9 },
     ];
-    const [left, right] = splitBookSpreadQuads(full);
-    expect(left[1].x).toBeCloseTo(0.5, 5);
-    expect(right[0].x).toBeCloseTo(0.5, 5);
-    expect(left[2].x).toBeCloseTo(right[3].x, 5);
+    const [left0, right0] = splitBookSpreadQuads(full, 0);
+    expect(left0[1].x).toBeCloseTo(0.5, 5);
+    expect(right0[0].x).toBeCloseTo(0.5, 5);
+    expect(left0[2].x).toBeCloseTo(right0[3].x, 5);
+
+    const [left90, right90] = splitBookSpreadQuads(full, 90);
+    expect(left90[0].y).toBeCloseTo(0.5, 5);
+    expect(left90[3].y).toBeCloseTo(0.9, 5);
+    expect(right90[0].y).toBeCloseTo(0.1, 5);
+    expect(right90[3].y).toBeCloseTo(0.5, 5);
+
+    const [left180, right180] = splitBookSpreadQuads(full, 180);
+    expect(left180[0].x).toBeCloseTo(0.5, 5);
+    expect(left180[1].x).toBeCloseTo(0.9, 5);
+    expect(right180[0].x).toBeCloseTo(0.1, 5);
+    expect(right180[1].x).toBeCloseTo(0.5, 5);
+
+    const [left270, right270] = splitBookSpreadQuads(full, 270);
+    expect(left270[0].y).toBeCloseTo(0.1, 5);
+    expect(left270[3].y).toBeCloseTo(0.5, 5);
+    expect(right270[0].y).toBeCloseTo(0.5, 5);
+    expect(right270[3].y).toBeCloseTo(0.9, 5);
   });
 
   it('translates rectangular crop edges without shifting opposite corners under non-square aspect ratios', () => {
