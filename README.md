@@ -13,8 +13,8 @@ Scammer turns photos of receipts, IDs, contracts, or book pages into clean PDF o
 ## Download & Use
 
 - **Web (Desktop, Android, iPhone & iPad):** Open [https://tamaraw01.github.io/scammer/](https://tamaraw01.github.io/scammer/) in your browser. You can also add it to your home screen to use offline.
-- **Android (`4.0 MB`):** [Download for Android](https://github.com/tamaraw01/scammer/releases/latest/download/scammer-android-arm64.apk)
-- **iPhone & iPad (`2.5 MB`):** [Download for iOS](https://github.com/tamaraw01/scammer/releases/latest/download/scammer-ios-unsigned.ipa)
+- **Android (`3.4 MB`):** [Download for Android](https://github.com/tamaraw01/scammer/releases/latest/download/scammer-android-arm64.apk)
+- **iPhone & iPad (`1.8 MB`):** [Download for iOS](https://github.com/tamaraw01/scammer/releases/latest/download/scammer-ios-unsigned.ipa)
 - **All releases:** [GitHub Releases](https://github.com/tamaraw01/scammer/releases/latest)
 
 ## Scammer vs Typical Cloud Scanners
@@ -24,7 +24,7 @@ Scammer turns photos of receipts, IDs, contracts, or book pages into clean PDF o
 | Watermark on saved files | None (optional yours) | Locked behind paid plans |
 | File privacy | Stays on your device, works offline | Uploaded to external servers |
 | Accounts & ads | No sign-in, no ads | Sign-in prompts and ads |
-| App size | Android 4.0 MB · iOS 2.5 MB | Often 40 MB to 150 MB+ |
+| App size | Android 3.4 MB · iOS 1.8 MB | Often 40 MB to 150 MB+ |
 | Cost & transparency | Free & open | Subscriptions, closed code |
 
 ## What You Can Do
