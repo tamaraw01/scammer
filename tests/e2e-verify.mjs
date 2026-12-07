@@ -207,8 +207,8 @@ async function run() {
     assert.equal(installAudit.pCount, 0, '#install-dialog must have no explanatory description paragraphs');
     assert.ok(installAudit.androidHref.includes('.apk'));
     assert.ok(installAudit.iosHref.includes('.ipa'));
-    assert.ok(installAudit.androidText.includes('4.0 MB'));
-    assert.ok(installAudit.iosText.includes('2.5 MB'));
+    assert.ok(installAudit.androidText.includes('3.4 MB'));
+    assert.ok(installAudit.iosText.includes('1.8 MB'));
     assert.equal(installAudit.sameClass, true, 'Android and iOS install buttons must use identical classes');
     assert.equal(installAudit.sameHeight, true, 'Android and iOS install tiles must have identical height');
     assert.equal(installAudit.sameCtaBg, true, 'Android and iOS Download CTAs must have identical styling');
