@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Open Live Web & PWA Scanner
+    url: https://tamaraw01.github.io/scammer/
+    about: Use Scammer directly in any browser with full offline PWA support
+  - name: Download Android APK & iOS IPA
+    url: https://github.com/tamaraw01/scammer/releases/latest
+    about: Get the latest release installers for Android (3.4 MB) and iOS (1.8 MB)

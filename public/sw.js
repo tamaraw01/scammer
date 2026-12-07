@@ -1,4 +1,4 @@
-const CACHE_NAME = 'scammer-offline-v19';
+const CACHE_NAME = 'scammer-offline-v20';
 const PRECACHE_PATHS = [
   './',
   './index.html',
@@ -33,7 +33,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.endsWith('/og-image.png')) return;
+  if (url.pathname.endsWith('/og-image.png') || url.pathname.endsWith('/404.html')) return;
 
   if (req.mode === 'navigate' || url.pathname.endsWith('.html')) {
     event.respondWith(

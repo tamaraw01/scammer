@@ -1,0 +1,30 @@
+name: Feature Request
+description: Suggest an improvement to scanning, editing, exporting, or platform support
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Target platform
+      options:
+        - All platforms (Web, Android, iOS)
+        - Web / PWA
+        - Android APK
+        - iPhone / iPad IPA
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      placeholder: "What workflow or scan task is missing or awkward right now?"
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      placeholder: "Describe how it should work."
+    validations:
+      required: true

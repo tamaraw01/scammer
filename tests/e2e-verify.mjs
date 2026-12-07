@@ -107,6 +107,8 @@ async function run() {
       const sitemapXml = sRes.ok ? await sRes.text() : '';
       const ogRes = await fetch('./og-image.png');
       const ogBytes = ogRes.ok ? Array.from(new Uint8Array(await ogRes.arrayBuffer()).slice(0, 4)) : [];
+      const nRes = await fetch('./404.html');
+      const html404 = nRes.ok ? await nRes.text() : '';
       return {
         engine: document.documentElement.dataset.engine,
         manifestOk: mRes.ok,
@@ -122,6 +124,8 @@ async function run() {
         sitemapXml,
         ogOk: ogRes.ok,
         ogSig: ogBytes,
+        notFoundOk: nRes.ok,
+        html404,
       };
     });
     assert.equal(pwaCheck.engine, 'rust-wasm');
@@ -136,19 +140,25 @@ async function run() {
     assert.ok(pwaCheck.robotsTxt.includes('Sitemap: https://tamaraw01.github.io/scammer/sitemap.xml'));
     assert.equal(pwaCheck.sitemapOk, true);
     assert.ok(pwaCheck.sitemapXml.includes('<loc>https://tamaraw01.github.io/scammer/</loc>'));
+    assert.ok(pwaCheck.sitemapXml.includes('<lastmod>2026-12-07</lastmod>'));
     assert.equal(pwaCheck.ogOk, true);
     assert.deepEqual(pwaCheck.ogSig, [0x89, 0x50, 0x4e, 0x47]);
-    evidence.push('Rust/WASM, PWA, robots.txt, sitemap.xml & og-image.png (valid PNG) verified HTTP 200 OK.');
+    assert.equal(pwaCheck.notFoundOk, true);
+    assert.ok(pwaCheck.html404.includes('noindex, follow'));
+    evidence.push('Rust/WASM, PWA, robots.txt, sitemap.xml, 404.html & og-image.png (valid PNG) verified HTTP 200 OK.');
     await saveShot('shot-home-clean.png');
 
     // 0b. SEO metadata, JSON-LD schema, heading hierarchy & #about-section interaction checks
     const seoAudit = await page.evaluate(() => {
       const desc = document.querySelector('meta[name="description"]')?.getAttribute('content') || '';
+      const keywords = document.querySelector('meta[name="keywords"]')?.getAttribute('content') || '';
       const canonical = document.querySelector('link[rel="canonical"]')?.getAttribute('href') || '';
       const ogLocale = document.querySelector('meta[property="og:locale"]')?.getAttribute('content') || '';
       const ogTitle = document.querySelector('meta[property="og:title"]')?.getAttribute('content') || '';
       const ogImg = document.querySelector('meta[property="og:image"]')?.getAttribute('content') || '';
+      const ogImgType = document.querySelector('meta[property="og:image:type"]')?.getAttribute('content') || '';
       const twCard = document.querySelector('meta[name="twitter:card"]')?.getAttribute('content') || '';
+      const twImgAlt = document.querySelector('meta[name="twitter:image:alt"]')?.getAttribute('content') || '';
       const ldRaw = document.querySelector('script[type="application/ld+json"]')?.textContent || '{}';
       const ldJson = JSON.parse(ldRaw);
       const headings = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6'))
@@ -162,16 +172,22 @@ async function run() {
         href: a.getAttribute('href') || '',
         rel: a.getAttribute('rel') || '',
       }));
-      return { desc, canonical, ogLocale, ogTitle, ogImg, twCard, ldJson, headings, skippedHeading, extLinks };
+      return { desc, keywords, canonical, ogLocale, ogTitle, ogImg, ogImgType, twCard, twImgAlt, ldJson, headings, skippedHeading, extLinks };
     });
     assert.ok(seoAudit.desc.toLowerCase().includes('watermark'), 'meta description should mention no watermark');
+    assert.ok(seoAudit.keywords.includes('document scanner'));
     assert.equal(seoAudit.canonical, 'https://tamaraw01.github.io/scammer/');
     assert.equal(seoAudit.ogLocale, 'en_US');
     assert.ok(seoAudit.ogTitle.includes('Scammer'));
     assert.equal(seoAudit.ogImg, 'https://tamaraw01.github.io/scammer/og-image.png');
+    assert.equal(seoAudit.ogImgType, 'image/png');
     assert.equal(seoAudit.twCard, 'summary_large_image');
+    assert.ok(seoAudit.twImgAlt.includes('Scammer'));
     assert.ok(Array.isArray(seoAudit.ldJson['@graph']) && seoAudit.ldJson['@graph'].length === 2);
     assert.equal(seoAudit.ldJson['@graph'][0]['@type'], 'SoftwareApplication');
+    assert.equal(seoAudit.ldJson['@graph'][0].dateModified, '2026-12-07');
+    assert.equal(seoAudit.ldJson['@graph'][0].screenshot, 'https://tamaraw01.github.io/scammer/og-image.png');
+    assert.ok(Array.isArray(seoAudit.ldJson['@graph'][0].sameAs) && seoAudit.ldJson['@graph'][0].sameAs[0].includes('github.com/tamaraw01/scammer'));
     assert.equal(seoAudit.ldJson['@graph'][1]['@type'], 'FAQPage');
     assert.equal(seoAudit.skippedHeading, false, `Skipped heading hierarchy detected: ${seoAudit.headings.join(' -> ')}`);
     assert.ok(seoAudit.extLinks.length >= 4);
@@ -1320,6 +1336,38 @@ async function run() {
     assert.equal(await tauriPage.isVisible('#site-footer'), false, 'Native Tauri app must hide #site-footer');
     await tauriContext.close();
     evidence.push('Installed-app Home: standalone PWA and native Tauri both hide Get App, About, and Footer cleanly.');
+
+    // 14. Custom 404.html rendering, canonical, noindex, and 44px+ CTA verification
+    const notFoundCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const nfPage = await notFoundCtx.newPage();
+    nfPage.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    nfPage.on('pageerror', (err) => pageErrors.push(err.message));
+    await nfPage.goto(`${PREVIEW_URL}/404.html`, { waitUntil: 'networkidle' });
+    const nfAudit = await nfPage.evaluate(() => {
+      const robots = document.querySelector('meta[name="robots"]')?.getAttribute('content') || '';
+      const canonical = document.querySelector('link[rel="canonical"]')?.getAttribute('href') || '';
+      const btn = document.querySelector('a.btn');
+      const rect = btn ? btn.getBoundingClientRect() : null;
+      return {
+        robots,
+        canonical,
+        href: btn?.getAttribute('href') || '',
+        rel: btn?.getAttribute('rel') || '',
+        btnH: rect?.height || 0,
+      };
+    });
+    assert.equal(nfAudit.robots, 'noindex, follow');
+    assert.equal(nfAudit.canonical, 'https://tamaraw01.github.io/scammer/');
+    assert.equal(nfAudit.href, 'https://tamaraw01.github.io/scammer/');
+    assert.ok(nfAudit.rel.includes('noopener') && nfAudit.rel.includes('noreferrer'));
+    assert.ok(nfAudit.btnH >= 44, `404 CTA button must be >=44px tall, got ${nfAudit.btnH}`);
+    if (SHOTS_DIR) {
+      await nfPage.screenshot({ path: path.join(SHOTS_DIR, 'shot-404.png'), fullPage: false });
+    }
+    await notFoundCtx.close();
+    evidence.push('Custom 404.html: Swiss Risograph fallback card, noindex, canonical, and >=44px CTA verified.');
 
     assert.deepEqual(consoleErrors, [], `Console errors observed: ${consoleErrors.join('; ')}`);
     assert.deepEqual(pageErrors, [], `Page errors observed: ${pageErrors.join('; ')}`);
