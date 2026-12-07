@@ -1,3 +1,4 @@
+import { applyFilterPipeline } from './filters';
 import { getFormatMime } from './exportFormats';
 import { dataUrlToUint8Array, type RenderedPdfPage } from './pdfExporter';
 import { processPageAccelerated } from './rustEngine';
@@ -43,7 +44,7 @@ export async function getDecodedSource(page: ScanPage): Promise<DecodedSourceCac
   offscreen.width = 0;
   offscreen.height = 0;
 
-  if (sourceCache.size >= 4) {
+  if (sourceCache.size >= 2) {
     const firstKey = sourceCache.keys().next().value;
     if (firstKey !== undefined) sourceCache.delete(firstKey);
   }
@@ -55,6 +56,18 @@ export async function getDecodedSource(page: ScanPage): Promise<DecodedSourceCac
   };
   sourceCache.set(page.sourceDataUrl, entry);
   return entry;
+}
+
+export function clearDecodedSourceCache(keepUrls?: ReadonlySet<string>): void {
+  if (!keepUrls || keepUrls.size === 0) {
+    sourceCache.clear();
+    return;
+  }
+  for (const key of sourceCache.keys()) {
+    if (!keepUrls.has(key)) {
+      sourceCache.delete(key);
+    }
+  }
 }
 
 function wrapCanvasLines(
@@ -188,11 +201,15 @@ export async function renderSourcePreview(
   page: ScanPage,
   canvas: HTMLCanvasElement,
   rotation: Rotation = 0,
+  maxDim = 1400,
 ): Promise<void> {
   const decoded = await getDecodedSource(page);
+  const scale = Math.min(1, maxDim / Math.max(decoded.width, decoded.height));
+  const baseW = Math.max(1, Math.round(decoded.width * scale));
+  const baseH = Math.max(1, Math.round(decoded.height * scale));
   const swap = rotation === 90 || rotation === 270;
-  canvas.width = swap ? decoded.height : decoded.width;
-  canvas.height = swap ? decoded.width : decoded.height;
+  canvas.width = swap ? baseH : baseW;
+  canvas.height = swap ? baseW : baseH;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   ctx.save();
@@ -206,7 +223,7 @@ export async function renderSourcePreview(
     ctx.translate(0, canvas.height);
     ctx.rotate(-Math.PI / 2);
   }
-  ctx.drawImage(decoded.img, 0, 0, decoded.width, decoded.height);
+  ctx.drawImage(decoded.img, 0, 0, baseW, baseH);
   ctx.restore();
 }
 
@@ -260,11 +277,11 @@ export async function renderProcessedPage(
   return { width: rotated.width, height: rotated.height };
 }
 
-export async function generatePageThumbnail(page: ScanPage, maxDim = 220): Promise<string> {
+export async function generatePageThumbnail(page: ScanPage, maxDim = 180): Promise<string> {
   const canvas = document.createElement('canvas');
   try {
     await renderProcessedPage(page, canvas, { maxDim });
-    return canvas.toDataURL('image/jpeg', 0.8);
+    return canvas.toDataURL('image/jpeg', 0.72);
   } finally {
     canvas.width = 0;
     canvas.height = 0;
@@ -273,17 +290,35 @@ export async function generatePageThumbnail(page: ScanPage, maxDim = 220): Promi
 
 export async function generateFilterPreviews(page: ScanPage, maxDim = 96): Promise<Map<FilterPreset, string>> {
   const results = new Map<FilterPreset, string>();
+  const decoded = await getDecodedSource(page);
+  // Warp and rotate once at preview size, then style each filter locally without redundant IPC.
+  const base = await processPageAccelerated(
+    decoded.data,
+    decoded.width,
+    decoded.height,
+    page.corners,
+    maxDim,
+    'original',
+    DEFAULT_ADJUSTMENTS,
+    page.rotation,
+  );
   const canvas = document.createElement('canvas');
+  canvas.width = base.width;
+  canvas.height = base.height;
   try {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return results;
     for (const meta of FILTER_META) {
-      const samplePage: ScanPage = {
-        ...page,
-        preset: meta.id,
-        adjustments: { ...DEFAULT_ADJUSTMENTS },
-        annotations: [],
-      };
-      await renderProcessedPage(samplePage, canvas, { maxDim });
-      results.set(meta.id, canvas.toDataURL('image/jpeg', 0.72));
+      const styled =
+        meta.id === 'original'
+          ? base.data
+          : applyFilterPipeline(base.data, base.width, base.height, meta.id, DEFAULT_ADJUSTMENTS);
+      ctx.putImageData(
+        new ImageData(new Uint8ClampedArray(styled), base.width, base.height),
+        0,
+        0,
+      );
+      results.set(meta.id, canvas.toDataURL('image/jpeg', 0.7));
     }
   } finally {
     canvas.width = 0;

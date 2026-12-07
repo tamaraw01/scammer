@@ -1,8 +1,10 @@
 import { createAnnotOverlay } from './annotOverlay';
 import {
+  clearDecodedSourceCache,
   drawAnnotationsOnContext,
   generateFilterPreviews,
   generatePageThumbnail,
+  getDecodedSource,
   renderPageForPdfExport,
   renderPagesToLongImageBlob,
   renderPageToImageBlob,
@@ -43,11 +45,14 @@ import {
   buildScanPage,
   decodeImageFile,
   deleteDocumentRecord,
-  listSavedDocuments,
+  listSavedDocumentSummaries,
+  loadDocumentRecord,
   loadThemePreference,
   saveDocumentRecord,
   saveThemePreference,
+  toDocumentSummary,
   type SavedDocumentRecord,
+  type SavedDocumentSummary,
 } from './storage';
 import {
   DEFAULT_ADJUSTMENTS,
@@ -391,7 +396,7 @@ let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
 
 let selectedExportFormat: ExportFormat = 'pdf';
 let selectedExportScope: ImageExportScope = 'active';
-let savedDocs: SavedDocumentRecord[] = [];
+let savedDocs: SavedDocumentSummary[] = [];
 let ingestMode: 'new' | 'append' = 'new';
 let torchEnabled = false;
 let suppressPopCount = 0;
@@ -404,8 +409,15 @@ let renderSeq = 0;
 let previewSeq = 0;
 let lastStageKey = '';
 let lastBaseStageKey = '';
+let lastCropSourceKey = '';
 let lastPreviewKey = '';
+let lastPageListKey = '';
+let lastAnnotListKey = '';
 let persistTimer: number | null = null;
+let activePersistPromise: Promise<void> = Promise.resolve();
+let lastPersistedContentKey = '';
+let stageRendering = false;
+let pendingStageSnap: WorkspaceSnapshot | null = null;
 const baseStageCanvas = document.createElement('canvas');
 
 if (typeof window !== 'undefined' && (!history.state || !('scammerLayer' in history.state))) {
@@ -452,7 +464,17 @@ function hideExportDone(): void {
   popHistoryLayer('export-done');
 }
 
+function flushPendingPersistence(): void {
+  if (persistTimer !== null) {
+    window.clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  void persistSnapshotNow(manager.getSnapshot());
+}
+
 function returnToHomeUiOnly(): void {
+  flushPendingPersistence();
+  clearDecodedSourceCache();
   annotOverlay.clearSelection();
   setDrawerOpenUi(false);
   closeExportDoneUiOnly();
@@ -500,8 +522,7 @@ function renderHistoryList(): void {
     thumb.width = 44;
     thumb.height = 56;
     thumb.alt = '';
-    const firstPage = doc.pages[0];
-    thumb.src = firstPage?.thumbnailDataUrl || firstPage?.sourceDataUrl || './logo.png';
+    thumb.src = doc.coverThumbnailDataUrl || './logo.png';
 
     const info = document.createElement('div');
     info.className = 'history-info';
@@ -513,14 +534,22 @@ function renderHistoryList(): void {
     const metaEl = document.createElement('span');
     metaEl.className = 'history-meta';
     const when = formatHistoryTime(doc.updatedAt);
-    const pageWord = doc.pages.length === 1 ? 'page' : 'pages';
-    metaEl.textContent = when ? `${doc.pages.length} ${pageWord} · ${when}` : `${doc.pages.length} ${pageWord}`;
+    const pageWord = doc.pageCount === 1 ? 'page' : 'pages';
+    metaEl.textContent = when ? `${doc.pageCount} ${pageWord} · ${when}` : `${doc.pageCount} ${pageWord}`;
 
     info.append(titleEl, metaEl);
     openBtn.append(thumb, info);
-    openBtn.addEventListener('click', () => {
+    openBtn.addEventListener('click', async () => {
+      await activePersistPromise;
+      const fullDoc = await loadDocumentRecord(doc.id);
+      if (!fullDoc) {
+        savedDocs = savedDocs.filter((d) => d.id !== doc.id);
+        renderHistoryList();
+        return;
+      }
       hideExportDone();
-      manager.openDocument(doc);
+      manager.openDocument(fullDoc);
+      lastPersistedContentKey = buildPersistContentKey(manager.getSnapshot());
       pushHistoryLayer('workspace');
     });
 
@@ -535,6 +564,8 @@ function renderHistoryList(): void {
       renderHistoryList();
       if (manager.getSnapshot().documentId === doc.id) {
         manager.resetWorkspace();
+        lastPersistedContentKey = '';
+        clearDecodedSourceCache();
       }
       await deleteDocumentRecord(doc.id);
     });
@@ -544,12 +575,27 @@ function renderHistoryList(): void {
   });
 }
 
+function buildPersistContentKey(snap: WorkspaceSnapshot): string {
+  return JSON.stringify({
+    id: snap.documentId,
+    title: snap.documentTitle,
+    active: snap.activePageId,
+    pages: snap.pages,
+  });
+}
+
 async function persistSnapshotNow(snap: WorkspaceSnapshot): Promise<void> {
   if (!snap.documentId) return;
+  const contentKey = buildPersistContentKey(snap);
+  if (contentKey === lastPersistedContentKey) return;
+  lastPersistedContentKey = contentKey;
+
   if (snap.pages.length === 0) {
     savedDocs = savedDocs.filter((d) => d.id !== snap.documentId);
     renderHistoryList();
-    await deleteDocumentRecord(snap.documentId);
+    const idToDelete = snap.documentId;
+    activePersistPromise = activePersistPromise.then(() => deleteDocumentRecord(idToDelete));
+    await activePersistPromise;
     return;
   }
   const record: SavedDocumentRecord = {
@@ -559,9 +605,10 @@ async function persistSnapshotNow(snap: WorkspaceSnapshot): Promise<void> {
     activePageId: snap.activePageId,
     updatedAt: Date.now(),
   };
-  savedDocs = [record, ...savedDocs.filter((d) => d.id !== record.id)];
+  savedDocs = [toDocumentSummary(record), ...savedDocs.filter((d) => d.id !== record.id)];
   renderHistoryList();
-  await saveDocumentRecord(record);
+  activePersistPromise = activePersistPromise.then(() => saveDocumentRecord(record));
+  await activePersistPromise;
 }
 
 const filterButtons = new Map<FilterPreset, HTMLButtonElement>();
@@ -684,7 +731,6 @@ async function ingestFiles(files: FileList | File[], mode: 'new' | 'append' = in
   }
 }
 
-// Drawer helpers for mobile (<680px)
 function setDrawerOpenUi(open: boolean): void {
   pageRail.dataset.open = open ? 'true' : 'false';
   drawerBackdrop.hidden = !open;
@@ -830,16 +876,13 @@ btnCompare.addEventListener('click', () => {
 btnAutoDetect.addEventListener('click', async () => {
   const active = manager.getActivePage();
   if (!active) return;
-  const detectCanvas = document.createElement('canvas');
-  await renderSourcePreview(active, detectCanvas, 0);
-  const detectCtx = detectCanvas.getContext('2d');
-  if (!detectCtx) return;
-  const imgData = detectCtx.getImageData(0, 0, detectCanvas.width, detectCanvas.height);
-  const res = await detectDocumentCornersAccelerated(imgData.data, detectCanvas.width, detectCanvas.height);
+  const decoded = await getDecodedSource(active);
+  const res = await detectDocumentCornersAccelerated(decoded.data, decoded.width, decoded.height);
   manager.updatePage(active.id, () => ({
     corners: res.corners,
     detectionConfidence: res.confidence,
   }));
+  void refreshThumbnail(active.id);
 });
 
 btnFullFrame.addEventListener('click', () => {
@@ -849,6 +892,7 @@ btnFullFrame.addEventListener('click', () => {
     corners: createInsetQuad(0),
     detectionConfidence: 'fallback',
   }));
+  void refreshThumbnail(active.id);
 });
 
 btnSplitBook.addEventListener('click', () => {
@@ -1158,10 +1202,16 @@ btnCaptureFrame.addEventListener('click', async () => {
   const c = document.createElement('canvas');
   c.width = cameraVideo.videoWidth;
   c.height = cameraVideo.videoHeight;
-  const ctx = c.getContext('2d');
-  if (!ctx) return;
-  ctx.drawImage(cameraVideo, 0, 0, c.width, c.height);
-  const blob = await new Promise<Blob | null>((resolve) => c.toBlob(resolve, 'image/jpeg', 0.92));
+  let blob: Blob | null = null;
+  try {
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(cameraVideo, 0, 0, c.width, c.height);
+    blob = await new Promise<Blob | null>((resolve) => c.toBlob(resolve, 'image/jpeg', 0.92));
+  } finally {
+    c.width = 0;
+    c.height = 0;
+  }
   closeCameraUiOnly();
   if (blob) {
     const file = new File([blob], `camera-${Date.now()}.jpg`, { type: 'image/jpeg' });
@@ -1602,6 +1652,12 @@ exportForm.addEventListener('submit', async (e) => {
 });
 
 function renderPageList(snap: WorkspaceSnapshot): void {
+  const listKey = `${snap.activePageId ?? ''}|${snap.pages
+    .map((p) => `${p.id}:${p.thumbnailDataUrl || ''}`)
+    .join('|')}`;
+  if (listKey === lastPageListKey) return;
+  lastPageListKey = listKey;
+
   pageList.innerHTML = '';
   snap.pages.forEach((page, index) => {
     const li = document.createElement('li');
@@ -1669,7 +1725,10 @@ function renderPageList(snap: WorkspaceSnapshot): void {
       '<svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M5.5 5.5 14.5 14.5M14.5 5.5 5.5 14.5"/></svg>';
     btnDel.title = 'Delete';
     btnDel.setAttribute('aria-label', `Delete page ${index + 1}`);
-    btnDel.addEventListener('click', () => manager.deletePage(page.id));
+    btnDel.addEventListener('click', () => {
+      manager.deletePage(page.id);
+      clearDecodedSourceCache(new Set(manager.getSnapshot().pages.map((p) => p.sourceDataUrl)));
+    });
 
     actions.append(btnUp, btnDown, btnDup, btnDel);
     li.append(selectBtn, actions);
@@ -1678,6 +1737,10 @@ function renderPageList(snap: WorkspaceSnapshot): void {
 }
 
 function renderAnnotationList(page: ScanPage): void {
+  const listKey = `${page.id}:${JSON.stringify(page.annotations)}`;
+  if (listKey === lastAnnotListKey) return;
+  lastAnnotListKey = listKey;
+
   annotList.innerHTML = '';
   btnUndoAnnot.disabled = page.annotations.length === 0;
   btnClearAnnot.disabled = page.annotations.length === 0;
@@ -1731,11 +1794,33 @@ function renderAnnotationList(page: ScanPage): void {
   });
 }
 
+async function pumpStageRender(): Promise<void> {
+  if (stageRendering) return;
+  stageRendering = true;
+  try {
+    while (pendingStageSnap) {
+      const next = pendingStageSnap;
+      pendingStageSnap = null;
+      await renderActiveStage(next);
+    }
+  } finally {
+    stageRendering = false;
+  }
+}
+
+function scheduleStageRender(snap: WorkspaceSnapshot): void {
+  pendingStageSnap = snap;
+  if (!stageRendering) {
+    void pumpStageRender();
+  }
+}
+
 async function renderActiveStage(snap: WorkspaceSnapshot): Promise<void> {
   const active = snap.pages.find((p) => p.id === snap.activePageId) ?? null;
   if (!active || snap.view === 'home') {
     lastStageKey = '';
     lastBaseStageKey = '';
+    lastCropSourceKey = '';
     baseStageCanvas.width = 0;
     baseStageCanvas.height = 0;
     cropOverlay.update(createInsetQuad(), stageCanvas, false);
@@ -1759,6 +1844,7 @@ async function renderActiveStage(snap: WorkspaceSnapshot): Promise<void> {
 
   if (snap.mode !== 'crop') {
     cropOverlay.update(active.corners, stageCanvas, false, active.rotation);
+    lastCropSourceKey = '';
   }
 
   const seq = ++renderSeq;
@@ -1767,8 +1853,12 @@ async function renderActiveStage(snap: WorkspaceSnapshot): Promise<void> {
     lastBaseStageKey = '';
     baseStageCanvas.width = 0;
     baseStageCanvas.height = 0;
-    await renderSourcePreview(active, stageCanvas, active.rotation);
-    if (seq !== renderSeq) return;
+    const cropSourceKey = `${active.id}:${active.rotation}:${active.sourceDataUrl.length}`;
+    if (cropSourceKey !== lastCropSourceKey || stageCanvas.width === 0) {
+      await renderSourcePreview(active, stageCanvas, active.rotation);
+      if (seq !== renderSeq) return;
+      lastCropSourceKey = cropSourceKey;
+    }
     cropOverlay.update(active.corners, stageCanvas, true, active.rotation);
   } else {
     const baseKey = JSON.stringify({
@@ -1853,7 +1943,7 @@ manager.subscribe((snap) => {
     if (!hasPages && currentHistoryLayer() === 'workspace') {
       popHistoryLayer('workspace');
     }
-    void renderActiveStage(snap);
+    scheduleStageRender(snap);
   } else {
     renderPageList(snap);
 
@@ -1870,11 +1960,14 @@ manager.subscribe((snap) => {
 
     const active = snap.pages.find((p) => p.id === snap.activePageId);
     if (active) {
+      const swapDims = active.rotation === 90 || active.rotation === 270;
+      const dispW = swapDims ? active.sourceHeight : active.sourceWidth;
+      const dispH = swapDims ? active.sourceWidth : active.sourceHeight;
       cropStatus.dataset.detected = active.detectionConfidence === 'detected' ? 'true' : 'false';
       cropStatusText.textContent =
         active.detectionConfidence === 'detected'
-          ? `Auto edges (${active.sourceWidth}x${active.sourceHeight})`
-          : `Manual (${active.sourceWidth}x${active.sourceHeight})`;
+          ? `Auto edges (${dispW}x${dispH})`
+          : `Manual (${dispW}x${dispH})`;
 
       for (const [presetId, btn] of filterButtons.entries()) {
         btn.setAttribute('aria-pressed', active.preset === presetId ? 'true' : 'false');
@@ -1891,13 +1984,17 @@ manager.subscribe((snap) => {
 
       renderAnnotationList(active);
     }
-    void renderActiveStage(snap);
+    scheduleStageRender(snap);
   }
 
-  if (persistTimer !== null) window.clearTimeout(persistTimer);
-  persistTimer = window.setTimeout(() => {
-    void persistSnapshotNow(snap);
-  }, 250);
+  const persistKey = snap.documentId ? buildPersistContentKey(snap) : '';
+  if (persistKey && persistKey !== lastPersistedContentKey) {
+    if (persistTimer !== null) window.clearTimeout(persistTimer);
+    persistTimer = window.setTimeout(() => {
+      persistTimer = null;
+      void persistSnapshotNow(snap);
+    }, 250);
+  }
 });
 
 window.addEventListener('popstate', () => {
@@ -2017,7 +2114,11 @@ if (
   });
 }
 
-void listSavedDocuments().then((docs) => {
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flushPendingPersistence);
+}
+
+void listSavedDocumentSummaries().then((docs) => {
   savedDocs = docs;
   renderHistoryList();
 });

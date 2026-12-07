@@ -165,17 +165,11 @@ export function getFormatLabel(format: ExportFormat): string {
   return FORMAT_LABEL[format];
 }
 
-/**
- * Strips any known trailing export extension and returns a safe base filename stem.
- */
 export function stripExportExtension(rawName: string): string {
   const stem = rawName.trim().replace(/\.(pdf|jpe?g|png|webp|zip)$/i, '').replace(/\.+$/, '');
   return stem || 'scanned-document';
 }
 
-/**
- * Resolves the downloadable filename matching the chosen export format and multi-page scope.
- */
 export function swapExportExtension(
   rawName: string,
   format: ExportFormat,

@@ -535,6 +535,37 @@ async function run() {
     const afterVal = await tlHandle.getAttribute('aria-valuetext');
     assert.notEqual(beforeVal, afterVal);
 
+    // 3d. Rotate 90 degrees right in Crop mode -> stage swaps orientation, dims swap, aria-labels align, drag works
+    await page.click('#btn-rotate-right');
+    await page.waitForFunction(() => {
+      const c = document.getElementById('stage-canvas');
+      return c && c.width > c.height;
+    });
+    const rotatedCropCheck = await page.evaluate(() => {
+      const c = document.getElementById('stage-canvas');
+      const stageRect = c.getBoundingClientRect();
+      const statusText = document.getElementById('crop-status-text')?.textContent || '';
+      const c0Label = document.querySelector('[data-corner-index="0"]')?.getAttribute('aria-label') || '';
+      const e0Label = document.querySelector('button.crop-edge-handle[data-edge-index="0"]')?.getAttribute('aria-label') || '';
+      const outOfBounds = Array.from(document.querySelectorAll('.crop-handle, .crop-edge-handle')).filter((el) => {
+        const r = el.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        return cx < stageRect.left - 2 || cx > stageRect.right + 2 || cy < stageRect.top - 2 || cy > stageRect.bottom + 2;
+      }).length;
+      return { w: c.width, h: c.height, statusText, c0Label, e0Label, outOfBounds };
+    });
+    assert.ok(rotatedCropCheck.w > rotatedCropCheck.h, 'Rotated crop stage should swap to landscape');
+    assert.ok(rotatedCropCheck.statusText.includes('1140x880'), `Expected swapped crop dimensions 1140x880, got ${rotatedCropCheck.statusText}`);
+    assert.equal(rotatedCropCheck.c0Label, 'Drag top-right corner', 'Corner 0 label must reflect 90deg screen position');
+    assert.equal(rotatedCropCheck.e0Label, 'Drag right edge', 'Edge 0 label must reflect 90deg screen position');
+    assert.equal(rotatedCropCheck.outOfBounds, 0, 'Rotated crop handles must stay aligned within stage bounds');
+    await page.click('#btn-rotate-left');
+    await page.waitForFunction(() => {
+      const c = document.getElementById('stage-canvas');
+      return c && c.height > c.width;
+    });
+
     await page.click('#btn-auto-detect');
     await page.click('#btn-split-book');
     assert.equal(await page.locator('#page-list li').count(), 2);
@@ -542,7 +573,7 @@ async function run() {
     assert.equal(await page.getAttribute('#tab-filter', 'aria-selected'), 'true');
     assert.equal(await page.isVisible('#panel-crop'), false);
     assert.equal(await page.isVisible('#panel-filter'), true);
-    evidence.push('Crop controls: full-frame, auto-detect, top/right edge drag + Shift+Arrow nudge, corner nudge, book split (2 pages), apply to Filter.');
+    evidence.push('Crop controls: full-frame, auto-detect, top/right edge drag + Shift+Arrow nudge, corner nudge, 90deg rotated stage/labels sync, book split (2 pages), apply to Filter.');
 
     // 4. All 9 filters + live preview thumbs, sliders, compare, reset, apply all
     await page.waitForFunction(() => {
@@ -713,6 +744,18 @@ async function run() {
 
     await page.click('#btn-undo-annot');
     assert.equal(await page.locator('#annot-list li').count(), 1);
+
+    await page.click('#btn-rotate-right');
+    await page.waitForFunction(() => {
+      const c = document.getElementById('stage-canvas');
+      return c && c.width > c.height;
+    });
+    assert.equal(await page.locator('#annot-list li').count(), 1);
+    await page.click('#btn-rotate-left');
+    await page.waitForFunction(() => {
+      const c = document.getElementById('stage-canvas');
+      return c && c.height > c.width;
+    });
     await page.click('#btn-clear-annot');
     assert.equal(await page.locator('#annot-list li').count(), 0);
     evidence.push('Annotate panel: inline multi-line text, drag handle reposition, re-edit, empty-draft auto-discard, on-canvas delete, and Redact/Ink animations verified.');
