@@ -9,6 +9,7 @@ import {
   type ImageExportFormat,
   type PdfExportOptions,
   type ScanPage,
+  type Rotation,
   type WatermarkOptions,
 } from './types';
 
@@ -183,13 +184,30 @@ export function drawWatermarkOnContext(
   ctx.restore();
 }
 
-export async function renderSourcePreview(page: ScanPage, canvas: HTMLCanvasElement): Promise<void> {
+export async function renderSourcePreview(
+  page: ScanPage,
+  canvas: HTMLCanvasElement,
+  rotation: Rotation = 0,
+): Promise<void> {
   const decoded = await getDecodedSource(page);
-  canvas.width = decoded.width;
-  canvas.height = decoded.height;
+  const swap = rotation === 90 || rotation === 270;
+  canvas.width = swap ? decoded.height : decoded.width;
+  canvas.height = swap ? decoded.width : decoded.height;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
+  ctx.save();
+  if (rotation === 90) {
+    ctx.translate(canvas.width, 0);
+    ctx.rotate(Math.PI / 2);
+  } else if (rotation === 180) {
+    ctx.translate(canvas.width, canvas.height);
+    ctx.rotate(Math.PI);
+  } else if (rotation === 270) {
+    ctx.translate(0, canvas.height);
+    ctx.rotate(-Math.PI / 2);
+  }
   ctx.drawImage(decoded.img, 0, 0, decoded.width, decoded.height);
+  ctx.restore();
 }
 
 export async function renderProcessedPage(
