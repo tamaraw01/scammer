@@ -2,7 +2,7 @@ import { isTauriRuntime } from './rustEngine';
 
 declare const __APP_VERSION__: string | undefined;
 
-export const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '1.5.2';
+export const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '1.5.3';
 export const GITHUB_LATEST_RELEASE_API =
   'https://api.github.com/repos/tamaraw01/scammer/releases/latest';
 export const GITHUB_RELEASES_FALLBACK_URL =
