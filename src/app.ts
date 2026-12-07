@@ -830,11 +830,12 @@ btnCompare.addEventListener('click', () => {
 btnAutoDetect.addEventListener('click', async () => {
   const active = manager.getActivePage();
   if (!active) return;
-  const ctx = stageCanvas.getContext('2d');
-  if (!ctx) return;
-  await renderSourcePreview(active, stageCanvas);
-  const imgData = ctx.getImageData(0, 0, stageCanvas.width, stageCanvas.height);
-  const res = await detectDocumentCornersAccelerated(imgData.data, stageCanvas.width, stageCanvas.height);
+  const detectCanvas = document.createElement('canvas');
+  await renderSourcePreview(active, detectCanvas, 0);
+  const detectCtx = detectCanvas.getContext('2d');
+  if (!detectCtx) return;
+  const imgData = detectCtx.getImageData(0, 0, detectCanvas.width, detectCanvas.height);
+  const res = await detectDocumentCornersAccelerated(imgData.data, detectCanvas.width, detectCanvas.height);
   manager.updatePage(active.id, () => ({
     corners: res.corners,
     detectionConfidence: res.confidence,
@@ -1757,7 +1758,7 @@ async function renderActiveStage(snap: WorkspaceSnapshot): Promise<void> {
   lastStageKey = stageKey;
 
   if (snap.mode !== 'crop') {
-    cropOverlay.update(active.corners, stageCanvas, false);
+    cropOverlay.update(active.corners, stageCanvas, false, active.rotation);
   }
 
   const seq = ++renderSeq;
@@ -1766,9 +1767,9 @@ async function renderActiveStage(snap: WorkspaceSnapshot): Promise<void> {
     lastBaseStageKey = '';
     baseStageCanvas.width = 0;
     baseStageCanvas.height = 0;
-    await renderSourcePreview(active, stageCanvas);
+    await renderSourcePreview(active, stageCanvas, active.rotation);
     if (seq !== renderSeq) return;
-    cropOverlay.update(active.corners, stageCanvas, true);
+    cropOverlay.update(active.corners, stageCanvas, true, active.rotation);
   } else {
     const baseKey = JSON.stringify({
       id: active.id,

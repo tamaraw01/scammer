@@ -1,5 +1,5 @@
 import { clamp01, translateQuadEdge, type EdgeIndex } from './geometry';
-import type { Point, Quad } from './types';
+import type { Point, Quad, Rotation } from './types';
 
 const CORNER_LABELS = [
   'Drag top-left corner',
@@ -16,8 +16,23 @@ const EDGE_LABELS = [
 ] as const;
 
 export interface CropOverlayController {
-  update: (corners: Quad, sourceCanvas: HTMLCanvasElement, visible: boolean) => void;
+  update: (corners: Quad, sourceCanvas: HTMLCanvasElement, visible: boolean, rotation?: Rotation) => void;
   destroy: () => void;
+}
+
+// Corner drags and edge math run in display space; stored corners stay in source space.
+export function toDisplay(p: Point, rotation: Rotation): Point {
+  if (rotation === 90) return { x: 1 - p.y, y: p.x };
+  if (rotation === 180) return { x: 1 - p.x, y: 1 - p.y };
+  if (rotation === 270) return { x: p.y, y: 1 - p.x };
+  return { x: p.x, y: p.y };
+}
+
+export function fromDisplay(p: Point, rotation: Rotation): Point {
+  if (rotation === 90) return { x: p.y, y: 1 - p.x };
+  if (rotation === 180) return { x: 1 - p.x, y: 1 - p.y };
+  if (rotation === 270) return { x: 1 - p.y, y: p.x };
+  return { x: p.x, y: p.y };
 }
 
 function cursorForEdgeAngle(angleDeg: number): string {
@@ -84,6 +99,10 @@ export function createCropOverlay(
   ];
   let activeSourceCanvas: HTMLCanvasElement | null = null;
   let activeEdgeDrag: EdgeIndex | null = null;
+  let activeRotation: Rotation = 0;
+
+  const displayCorners = (corners: Quad): Quad =>
+    corners.map((p) => toDisplay(p, activeRotation)) as Quad;
 
   const edgeHandles: HTMLButtonElement[] = [];
   const cornerHandles: HTMLButtonElement[] = [];
@@ -157,17 +176,18 @@ export function createCropOverlay(
   };
 
   const syncVisuals = () => {
-    const pts = currentCorners.map((p) => `${(p.x * 100).toFixed(2)},${(p.y * 100).toFixed(2)}`).join(' ');
+    const shown = displayCorners(currentCorners);
+    const pts = shown.map((p) => `${(p.x * 100).toFixed(2)},${(p.y * 100).toFixed(2)}`).join(' ');
     polygon.setAttribute('points', pts);
-    const polyPath = currentCorners
+    const polyPath = shown
       .map((p, i) => `${i === 0 ? 'M' : 'L'}${(p.x * 100).toFixed(2)},${(p.y * 100).toFixed(2)}`)
       .join(' ');
     maskPath.setAttribute('d', `M0,0 H100 V100 H0 Z ${polyPath} Z`);
 
     const aspect = getLayerAspect();
     for (let i = 0; i < 4; i++) {
-      const a = currentCorners[i];
-      const b = currentCorners[(i + 1) % 4];
+      const a = shown[i];
+      const b = shown[(i + 1) % 4];
       const x1 = (a.x * 100).toFixed(2);
       const y1 = (a.y * 100).toFixed(2);
       const x2 = (b.x * 100).toFixed(2);
@@ -195,7 +215,7 @@ export function createCropOverlay(
     }
 
     cornerHandles.forEach((btn, idx) => {
-      const pt = currentCorners[idx];
+      const pt = shown[idx];
       btn.style.left = `${(pt.x * 100).toFixed(3)}%`;
       btn.style.top = `${(pt.y * 100).toFixed(3)}%`;
       btn.setAttribute('aria-valuetext', `${Math.round(pt.x * 100)}%, ${Math.round(pt.y * 100)}%`);
@@ -216,8 +236,9 @@ export function createCropOverlay(
   };
 
   const edgeFocusPoint = (corners: Quad, edgeIndex: EdgeIndex, u: number): { pt: Point; angleRad: number } => {
-    const a = corners[edgeIndex];
-    const b = corners[(edgeIndex + 1) % 4];
+    const shown = displayCorners(corners);
+    const a = shown[edgeIndex];
+    const b = shown[(edgeIndex + 1) % 4];
     const aspect = getLayerAspect();
     return {
       pt: {
@@ -265,8 +286,9 @@ export function createCropOverlay(
       if (useMidpointForLoupe) {
         loupeFraction = 0.5;
       } else {
-        const a = startCorners[edgeIndex];
-        const b = startCorners[(edgeIndex + 1) % 4];
+        const shown = displayCorners(startCorners);
+        const a = shown[edgeIndex];
+        const b = shown[(edgeIndex + 1) % 4];
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         const len2 = dx * dx + dy * dy;
@@ -290,13 +312,15 @@ export function createCropOverlay(
 
       const nx = (e.clientX - rect.left) / rect.width;
       const ny = (e.clientY - rect.top) / rect.height;
-      const updated = translateQuadEdge(
-        startCorners,
+      const shown = displayCorners(startCorners);
+      const moved = translateQuadEdge(
+        shown,
         edgeIndex,
         nx - startPointer.x,
         ny - startPointer.y,
         rect.width / rect.height,
       );
+      const updated = moved.map((p) => fromDisplay(p, activeRotation)) as Quad;
       applyCorners(updated);
       const { pt, angleRad } = edgeFocusPoint(updated, edgeIndex, loupeFraction);
       drawLoupeAt(pt, angleRad);
@@ -342,7 +366,8 @@ export function createCropOverlay(
       else return;
 
       e.preventDefault();
-      applyCorners(translateQuadEdge(currentCorners, edgeIdx, dx, dy, getLayerAspect()));
+      const moved = translateQuadEdge(displayCorners(currentCorners), edgeIdx, dx, dy, getLayerAspect());
+      applyCorners(moved.map((p) => fromDisplay(p, activeRotation)) as Quad);
     });
 
     edgeHandles.push(btn);
@@ -366,7 +391,7 @@ export function createCropOverlay(
       dragging = true;
       btn.setPointerCapture(e.pointerId);
       loupe.hidden = false;
-      drawLoupeAt(currentCorners[i]);
+      drawLoupeAt(toDisplay(currentCorners[i], activeRotation));
     });
 
     btn.addEventListener('pointermove', (e) => {
@@ -375,8 +400,9 @@ export function createCropOverlay(
       if (rect.width <= 0 || rect.height <= 0) return;
       const nx = (e.clientX - rect.left) / rect.width;
       const ny = (e.clientY - rect.top) / rect.height;
-      updateCorner(i, nx, ny);
-      drawLoupeAt(currentCorners[i]);
+      const source = fromDisplay({ x: nx, y: ny }, activeRotation);
+      updateCorner(i, source.x, source.y);
+      drawLoupeAt({ x: nx, y: ny });
     });
 
     const stopDrag = () => {
@@ -389,20 +415,16 @@ export function createCropOverlay(
 
     btn.addEventListener('keydown', (e) => {
       const step = e.shiftKey ? 0.05 : 0.01;
-      const cur = currentCorners[i];
-      if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        updateCorner(i, cur.x - step, cur.y);
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        updateCorner(i, cur.x + step, cur.y);
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        updateCorner(i, cur.x, cur.y - step);
-      } else if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        updateCorner(i, cur.x, cur.y + step);
-      }
+      const cur = toDisplay(currentCorners[i], activeRotation);
+      let next: Point | null = null;
+      if (e.key === 'ArrowLeft') next = { x: cur.x - step, y: cur.y };
+      else if (e.key === 'ArrowRight') next = { x: cur.x + step, y: cur.y };
+      else if (e.key === 'ArrowUp') next = { x: cur.x, y: cur.y - step };
+      else if (e.key === 'ArrowDown') next = { x: cur.x, y: cur.y + step };
+      if (!next) return;
+      e.preventDefault();
+      const source = fromDisplay(next, activeRotation);
+      updateCorner(i, source.x, source.y);
     });
 
     cornerHandles.push(btn);
@@ -422,9 +444,10 @@ export function createCropOverlay(
   container.appendChild(layer);
 
   return {
-    update(corners: Quad, sourceCanvas: HTMLCanvasElement, visible: boolean) {
+    update(corners: Quad, sourceCanvas: HTMLCanvasElement, visible: boolean, rotation: Rotation = 0) {
       currentCorners = corners.map((p) => ({ ...p })) as Quad;
       activeSourceCanvas = sourceCanvas;
+      activeRotation = rotation;
       layer.hidden = !visible;
       if (visible) {
         syncVisuals();
