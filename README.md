@@ -4,17 +4,21 @@
 
 [![Release v1.5.4](https://img.shields.io/github/v/release/tamaraw01/scammer?color=B82218)](https://github.com/tamaraw01/scammer/releases/latest)
 [![Web App](https://img.shields.io/badge/Web_App-tamaraw01.github.io-0D5E0A)](https://tamaraw01.github.io/scammer/)
+[![Android APK](https://img.shields.io/badge/Android_APK-3.4_MB-181A19)](https://github.com/tamaraw01/scammer/releases/latest/download/scammer-android-arm64.apk)
+[![iOS IPA](https://img.shields.io/badge/iOS_IPA-1.8_MB-181A19)](https://github.com/tamaraw01/scammer/releases/latest/download/scammer-ios-unsigned.ipa)
 [![License: MIT](https://img.shields.io/badge/License-MIT-181A19.svg)](LICENSE)
 
-**Free offline document scanner for Web, Android, and iPhone/iPad. No watermarks, no accounts, and no ads.**
+**Free, offline, open-source document scanner for Web, Android, and iPhone/iPad. An open CamScanner alternative with no watermarks, no accounts, and no ads.**
 
-Scammer turns photos of receipts, IDs, contracts, or book pages into clean PDF or image files right on your device. Everything stays local and works without an internet connection.
+Scammer turns photos of receipts, IDs, contracts, or book pages into clean PDF, JPEG, PNG, WebP, ZIP, or stitched long-image files directly on your device using Rust and WebAssembly. Everything stays local and works offline.
+
+![Scammer: offline PDF document scanner with corner crop guides and shadow removal](public/og-image.png)
 
 ## Download & Use
 
-- **Web (Desktop, Android, iPhone & iPad):** Open [https://tamaraw01.github.io/scammer/](https://tamaraw01.github.io/scammer/) in your browser. You can also add it to your home screen to use offline.
-- **Android (`3.4 MB`):** [Download for Android](https://github.com/tamaraw01/scammer/releases/latest/download/scammer-android-arm64.apk)
-- **iPhone & iPad (`1.8 MB`):** [Download for iOS](https://github.com/tamaraw01/scammer/releases/latest/download/scammer-ios-unsigned.ipa)
+- **Web App & Offline PWA (Desktop, Android, iPhone & iPad):** Open [https://tamaraw01.github.io/scammer/](https://tamaraw01.github.io/scammer/) in your browser, or install it to your home screen to scan offline.
+- **Android (`3.4 MB` signed ARM64 APK):** [Download scammer-android-arm64.apk](https://github.com/tamaraw01/scammer/releases/latest/download/scammer-android-arm64.apk)
+- **iPhone & iPad (`1.8 MB` unsigned ARM64 IPA):** [Download scammer-ios-unsigned.ipa](https://github.com/tamaraw01/scammer/releases/latest/download/scammer-ios-unsigned.ipa) (install via AltStore, SideStore, or Sideloadly)
 - **All releases:** [GitHub Releases](https://github.com/tamaraw01/scammer/releases/latest)
 
 ## Scammer vs Typical Cloud Scanners
@@ -25,15 +29,21 @@ Scammer turns photos of receipts, IDs, contracts, or book pages into clean PDF o
 | File privacy | Stays on your device, works offline | Uploaded to external servers |
 | Accounts & ads | No sign-in, no ads | Sign-in prompts and ads |
 | App size | Android 3.4 MB · iOS 1.8 MB | Often 40 MB to 150 MB+ |
-| Cost & transparency | Free & open | Subscriptions, closed code |
+| Cost & transparency | Free & open MIT license | Subscriptions, closed source |
 
-## What You Can Do
+## Key Features
 
-- **Auto Crop & Book Split:** Finds page corners automatically, straightens tilted shots by dragging either corners or edges with a zoom loupe, and splits open two-page books into separate pages.
-- **9 Clean Scan Filters:** Switch between `Original`, `Smart HD`, `Enhance`, `Brighten`, `Deshadow`, `Grayscale`, `B&W`, `Ink Save`, and `Sharpen` to clear hand shadows and keep text sharp.
-- **Built-In Camera & Markup:** Capture pages in a full-screen camera view with framing guides and flash toggle, then hide private info, draw signatures, or place text notes directly on the page.
-- **Flexible Export:** Save multi-page PDFs (A4, Letter, or original size) or export as JPEG, PNG, WebP, ZIP archive, or one stitched long image, with folder selection on Android, iOS, Desktop, and supported browsers.
-- **Offline History & Light/Dark Themes:** Keeps your saved scans in local history across desktop, Android, and iOS, with high-contrast Light and Dark modes and automatic update notices.
+- **Corner & Edge Crop + 90-Degree Rotation:** Detects paper edges automatically, lets you drag either individual corner points or entire edge lines with a zoom loupe and keyboard arrows, keeps crops, book splits, and annotations aligned across 90-degree rotations, and splits two-page open books (`Split 2`).
+- **9 Document Filters:** Switch between `Original`, `Smart HD`, `Enhance`, `Brighten`, `Deshadow`, `Grayscale`, `B&W`, `Ink Save`, and `Sharpen` to clear hand shadows and sharpen text, plus fine brightness, contrast, and sharpness sliders.
+- **Built-In Camera & Markup:** Capture pages in a full-screen camera view with framing guides and flash toggle, then add solid redactions, draw ink signatures, or place draggable multi-line text notes directly on the page.
+- **Multi-Format Export:** Save multi-page PDFs (A4, Letter, or original dimensions, with optional margins and watermark) or export as JPEG, PNG, WebP, ZIP archive, or one stitched long image, with folder selection on Android, iOS, Desktop, and supported browsers.
+- **Local History & Light/Dark Themes:** Stores recent documents locally in IndexedDB with lightweight home thumbnails, accessible high-contrast Light and Dark themes, and optional update alerts for newer GitHub releases.
+
+## Frequently Asked Questions
+
+- **Are my scans uploaded anywhere?** No. Processing runs locally in Rust/WASM or natively on your device and works offline.
+- **Are there watermarks or page limits?** No. You can scan and export unlimited pages for free with no watermark added unless you enable your own.
+- **Why is the app so small compared to other scanners?** Scammer bundles only the Rust scanner engine and interface without ads, trackers, or sign-in bloat.
 
 ## Architecture
 
@@ -78,10 +88,9 @@ npm test
 npm run test:e2e
 ```
 
-## Contributing
+## Contributing, Security & License
 
-Contributions are welcome under a strict clean-room policy. See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
-
-## License
-
-Released under the [MIT License](LICENSE).
+- Contribution rules & local checks: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Community expectations: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+- Vulnerability reporting: [SECURITY.md](SECURITY.md)
+- Released under the [MIT License](LICENSE).

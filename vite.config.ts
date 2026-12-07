@@ -15,6 +15,7 @@ function stripWebAssetsForNativeTauri(): Plugin {
       if (!process.env.TAURI_ENV_PLATFORM) return;
       const distDir = resolve(process.cwd(), 'dist');
       for (const rel of [
+        '404.html',
         'og-image.png',
         'robots.txt',
         'sitemap.xml',

@@ -2,6 +2,27 @@
   "name": "scammer-web",
   "version": "1.5.4",
   "private": true,
+  "description": "Free offline open-source document scanner for Web, Android, and iOS powered by Rust and WebAssembly.",
+  "homepage": "https://tamaraw01.github.io/scammer/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tamaraw01/scammer.git"
+  },
+  "bugs": {
+    "url": "https://github.com/tamaraw01/scammer/issues"
+  },
+  "license": "MIT",
+  "keywords": [
+    "document-scanner",
+    "pdf-scanner",
+    "offline-first",
+    "no-watermark",
+    "camscanner-alternative",
+    "rust",
+    "webassembly",
+    "pwa",
+    "tauri"
+  ],
   "type": "module",
   "scripts": {
     "dev": "vite",

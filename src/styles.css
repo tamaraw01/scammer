@@ -361,6 +361,12 @@ body[data-view='workspace'] .brand-back-icon {
   color: var(--danger);
 }
 
+.noscript-banner a {
+  color: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+}
+
 .status-loading {
   background: var(--bg-surface);
   border-color: var(--border-ink);
