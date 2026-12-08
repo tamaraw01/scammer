@@ -36,7 +36,7 @@ Scammer turns photos of receipts, IDs, contracts, or book pages into clean PDF, 
 - **Corner & Edge Crop + 90-Degree Rotation:** Detects paper edges automatically, lets you drag either individual corner points or entire edge lines with a zoom loupe and keyboard arrows, keeps crops, book splits, and annotations aligned across 90-degree rotations, and splits two-page open books (`Split 2`).
 - **9 Document Filters:** Switch between `Original`, `Smart HD`, `Enhance`, `Brighten`, `Deshadow`, `Grayscale`, `B&W`, `Ink Save`, and `Sharpen` to clear hand shadows and sharpen text, plus fine brightness, contrast, and sharpness sliders.
 - **Built-In Camera & Markup:** Capture pages in a full-screen camera view with framing guides and flash toggle, then add solid redactions, draw ink signatures, or place draggable multi-line text notes directly on the page.
-- **Multi-Format Export:** Save multi-page PDFs (A4, Letter, or original dimensions, with optional margins and watermark) or export as JPEG, PNG, WebP, ZIP archive, or one stitched long image, with folder selection on Android, iOS, Desktop, and supported browsers.
+- **One Export Setup with Live Preview:** Preview the page on its sheet before saving, then export PDF, JPEG, PNG, WebP, ZIP, or one stitched long image from the same 12 paper sizes, orientation, 0–72 pt margin, quality, and optional watermark controls. Defaults are Original size and 0 pt margin.
 - **Local History & Light/Dark Themes:** Stores recent documents locally in IndexedDB with lightweight home thumbnails, accessible high-contrast Light and Dark themes, and optional update alerts for newer GitHub releases.
 
 ## Frequently Asked Questions
@@ -51,7 +51,7 @@ Scammer turns photos of receipts, IDs, contracts, or book pages into clean PDF, 
 | --- | --- | --- |
 | Rust Core | `crates/scammer-core` | Pure-Rust geometry, perspective warp, 9 filters, and PDF 1.4 binary writer |
 | WebAssembly Bridge | `crates/scammer-wasm` | Compact `cdylib` (`wasm32-unknown-unknown`) compiled to `public/wasm/scammer_wasm.wasm` |
-| Web UI & Engine Switcher | `src/` | TypeScript + HTML5 Canvas frontend selecting `rust-native`, `rust-wasm`, or `ts-fallback` |
+| Web UI & Engine Switcher | `src/` | TypeScript + HTML5 Canvas frontend selecting `rust-native`, `rust-wasm` (module worker), or `ts-fallback` |
 | Mobile & Desktop Shell | `src-tauri/` | Tauri v2 wrapper exposing `scammer-core` natively over IPC (`rust-native`) for Android APK & iOS IPA |
 | Offline Web Manifest & SW | `public/manifest.webmanifest`, `public/sw.js` | Installable PWA and local asset cache |
 
