@@ -1,6 +1,6 @@
 [package]
 name = "scammer-app"
-version = "1.5.4"
+version = "1.5.5"
 edition = "2021"
 license = "MIT"
 description = "Local-first document scanner Android and desktop shell powered by scammer-core"
