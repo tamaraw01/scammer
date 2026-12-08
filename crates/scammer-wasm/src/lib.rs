@@ -2,6 +2,7 @@ use std::alloc::Layout;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
+use scammer_core::filters::{apply_adjustments_in_place, apply_preset_in_place};
 use scammer_core::geometry::detect_document_corners;
 use scammer_core::pdf::export_pages_to_pdf_from_pack;
 use scammer_core::{Adjustments, DetectionConfidence, FilterPreset, Point};
@@ -159,6 +160,98 @@ pub extern "C" fn process_page_rgba(
             1
         }
         Err(_) => 0,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn warp_rotate_rgba(
+    ptr: *const u8,
+    src_w: u32,
+    src_h: u32,
+    tl_x: f32,
+    tl_y: f32,
+    tr_x: f32,
+    tr_y: f32,
+    br_x: f32,
+    br_y: f32,
+    bl_x: f32,
+    bl_y: f32,
+    max_dim: u32,
+    rotation: u32,
+) -> i32 {
+    if ptr.is_null() || src_w == 0 || src_h == 0 || max_dim == 0 {
+        return 0;
+    }
+    let Some(byte_len) = (src_w as usize).checked_mul(src_h as usize).and_then(|p| p.checked_mul(4)) else {
+        return 0;
+    };
+    let Ok(rot_u16) = u16::try_from(rotation) else {
+        return 0;
+    };
+    let rgba = unsafe { std::slice::from_raw_parts(ptr, byte_len) };
+    let quad = [
+        Point::new(tl_x, tl_y),
+        Point::new(tr_x, tr_y),
+        Point::new(br_x, br_y),
+        Point::new(bl_x, bl_y),
+    ];
+
+    match scammer_core::warp_and_rotate_rgba(rgba, src_w, src_h, quad, max_dim, rot_u16) {
+        Ok(res) => {
+            set_result(res.data, res.width, res.height);
+            1
+        }
+        Err(_) => 0,
+    }
+}
+
+/// Applies one preset filter pass strictly in-place inside `ptr` to avoid extra WASM allocations.
+#[no_mangle]
+pub extern "C" fn apply_preset_rgba(ptr: *mut u8, width: u32, height: u32, preset: u32) -> i32 {
+    if ptr.is_null() || width == 0 || height == 0 {
+        return 0;
+    }
+    let Some(byte_len) = (width as usize).checked_mul(height as usize).and_then(|p| p.checked_mul(4)) else {
+        return 0;
+    };
+    let Some(filter_preset) = u8::try_from(preset).ok().and_then(FilterPreset::from_u8) else {
+        return 0;
+    };
+    let rgba = unsafe { std::slice::from_raw_parts_mut(ptr, byte_len) };
+    if apply_preset_in_place(rgba, width, height, filter_preset).is_ok() {
+        1
+    } else {
+        0
+    }
+}
+
+/// Applies brightness/contrast/sharpness strictly in-place inside `ptr` to avoid extra WASM allocations.
+#[no_mangle]
+pub extern "C" fn apply_adjustments_rgba(
+    ptr: *mut u8,
+    width: u32,
+    height: u32,
+    brightness: f32,
+    contrast: f32,
+    sharpness: f32,
+) -> i32 {
+    if ptr.is_null() || width == 0 || height == 0 {
+        return 0;
+    }
+    let Some(byte_len) = (width as usize).checked_mul(height as usize).and_then(|p| p.checked_mul(4)) else {
+        return 0;
+    };
+    let rgba = unsafe { std::slice::from_raw_parts_mut(ptr, byte_len) };
+    let adj = Adjustments {
+        brightness,
+        contrast,
+        sharpness,
+    };
+    if apply_adjustments_in_place(rgba, width, height, adj).is_ok() {
+        1
+    } else {
+        0
     }
 }
 

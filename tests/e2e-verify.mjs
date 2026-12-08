@@ -835,20 +835,71 @@ async function run() {
     await page.waitForFunction(() => !document.getElementById('camera-dialog').open);
     evidence.push('Workspace #btn-add-camera: opens fullscreen camera dialog, surfaces error banner gracefully, closes on Escape.');
 
-    // 8. Unified multi-format Export modal (JPEG active, PNG, WebP, JPEG ZIP, JPEG long stitched, PDF A4 + watermark)
+    // 8. Unified multi-format Export modal + Live Preview (Original/0pt defaults, 12 sizes, 8 margins, unified options)
     await page.click('#btn-export');
     assert.equal(await page.evaluate(() => document.getElementById('export-dialog').open), true);
     assert.ok((await page.textContent('#export-summary'))?.includes('2 pages'));
+    assert.equal(await page.inputValue('#export-page-size'), 'auto', 'Default export size must be Original (auto)');
+    assert.equal(await page.inputValue('#export-margin'), '0', 'Default export margin must be 0 pt');
+    assert.ok((await page.locator('#export-page-size option').count()) >= 12, 'Expected >= 12 export size options');
+    assert.ok((await page.locator('#export-margin option').count()) >= 8, 'Expected >= 8 export margin options');
     assert.equal(await page.isVisible('#export-pdf-options'), true);
-    assert.equal(await page.isVisible('#export-scope-group'), false);
+    assert.equal(await page.isVisible('#export-scope-group'), true, 'Pages scope must appear for multi-page PDF exports');
+    assert.equal(await page.isVisible('#export-quality-group'), true);
 
-    // 8a. Select JPEG -> scope appears, PDF options hide, filename swaps to .jpg, save modal screenshot
+    // Wait for initial live preview canvas + verify non-blank render, stepper, size/margin/watermark live update
+    await page.waitForFunction(() => {
+      const c = document.getElementById('export-preview-canvas');
+      return c && c.width > 40 && c.height > 40;
+    });
+    const readExportPreviewSample = () =>
+      page.evaluate(() => {
+        const c = document.getElementById('export-preview-canvas');
+        const ctx = c.getContext('2d');
+        const corner = ctx.getImageData(2, 2, 1, 1).data;
+        const center = ctx.getImageData(Math.floor(c.width / 2), Math.floor(c.height / 2), 1, 1).data;
+        return {
+          w: c.width,
+          h: c.height,
+          meta: document.getElementById('export-preview-meta')?.textContent || '',
+          pageNum: document.getElementById('export-preview-page-num')?.textContent || '',
+          cornerRgb: [corner[0], corner[1], corner[2]],
+          centerRgb: [center[0], center[1], center[2]],
+        };
+      });
+
+    const initialPrev = await readExportPreviewSample();
+    assert.ok(initialPrev.meta.includes('Original') && initialPrev.meta.includes('0 pt'));
+    assert.equal(initialPrev.pageNum, '1 / 2');
+
+    // Step preview page 1 / 2 -> 2 / 2 -> 1 / 2
+    await page.click('#btn-export-next');
+    await page.waitForFunction(() => document.getElementById('export-preview-page-num')?.textContent === '2 / 2');
+    await page.click('#btn-export-prev');
+    await page.waitForFunction(() => document.getElementById('export-preview-page-num')?.textContent === '1 / 2');
+
+    // Preview updates cleanly on Size=A4 + Orientation=Landscape + Margin=36
+    await page.selectOption('#export-page-size', 'a4');
+    await page.selectOption('#export-orientation', 'landscape');
+    await page.selectOption('#export-margin', '36');
+    await page.waitForFunction(() => {
+      const c = document.getElementById('export-preview-canvas');
+      const m = document.getElementById('export-preview-meta')?.textContent || '';
+      return c && c.width > c.height && m.includes('A4') && m.includes('36 pt');
+    });
+    const framedPrev = await readExportPreviewSample();
+    assert.ok(framedPrev.cornerRgb[0] >= 245 && framedPrev.cornerRgb[1] >= 245 && framedPrev.cornerRgb[2] >= 245, 'Margin corner pixel in live preview must be white paper');
+    assert.equal(await page.evaluate(() => document.getElementById('export-preview-error').hidden), true);
+
+    // 8a. Select JPEG -> unified setup keeps Size/Orientation/Margin/Pages/Quality visible, save framed JPEG & check A4 ratio
+    await page.selectOption('#export-orientation', 'portrait');
     await page.click('[data-export-format="jpeg"]');
     assert.equal(await page.getAttribute('[data-export-format="jpeg"]', 'aria-pressed'), 'true');
     assert.equal(await page.isVisible('#export-scope-group'), true);
-    assert.equal(await page.isVisible('#export-pdf-options'), false);
+    assert.equal(await page.isVisible('#export-pdf-options'), true, 'Size/Orientation/Margin must remain unified across JPEG');
     assert.equal(await page.isVisible('#export-quality-group'), true);
     assert.ok((await page.inputValue('#export-filename')).endsWith('.jpg'));
+    await page.selectOption('#export-scope', 'active');
     await saveShot('shot-export-dialog.png');
 
     const dismissExportDone = async () => {
@@ -867,12 +918,22 @@ async function run() {
     assert.equal(jpgSingleBytes[2], 0xff);
     const singleDims = readJpegDimensions(jpgSingleBytes);
     assert.ok(singleDims && singleDims.height > 100);
+    assert.ok(
+      Math.abs(singleDims.width / singleDims.height - 595 / 842) < 0.03,
+      `Expected A4-proportioned JPEG sheet, got ${singleDims.width}x${singleDims.height}`,
+    );
     await dismissExportDone();
 
-    // 8b. PNG (quality slider hides, valid PNG signature)
+    // 8b. PNG (unified controls stay visible, quality shows disabled Lossless state)
     await page.click('#btn-export');
+    await page.selectOption('#export-page-size', 'auto');
+    await page.selectOption('#export-orientation', 'auto');
+    await page.selectOption('#export-margin', '0');
     await page.click('[data-export-format="png"]');
-    assert.equal(await page.isVisible('#export-quality-group'), false);
+    assert.equal(await page.isVisible('#export-pdf-options'), true);
+    assert.equal(await page.isVisible('#export-quality-group'), true, 'Quality row stays visible cleanly as Lossless for PNG');
+    assert.equal(await page.isDisabled('#export-quality'), true);
+    assert.equal((await page.textContent('#export-quality-val'))?.trim(), 'Lossless');
     assert.ok((await page.inputValue('#export-filename')).endsWith('.png'));
     const pngPromise = page.waitForEvent('download');
     await page.click('#btn-confirm-export');
@@ -882,10 +943,11 @@ async function run() {
     assert.deepEqual(Array.from(pngBytes.subarray(0, 4)), [0x89, 0x50, 0x4e, 0x47]);
     await dismissExportDone();
 
-    // 8c. WebP (quality slider visible, valid RIFF....WEBP signature)
+    // 8c. WebP (quality slider re-enables, valid RIFF....WEBP signature)
     await page.click('#btn-export');
     await page.click('[data-export-format="webp"]');
     assert.equal(await page.isVisible('#export-quality-group'), true);
+    assert.equal(await page.isDisabled('#export-quality'), false);
     assert.ok((await page.inputValue('#export-filename')).endsWith('.webp'));
     const webpPromise = page.waitForEvent('download');
     await page.click('#btn-confirm-export');
@@ -915,10 +977,11 @@ async function run() {
     assert.ok(zipText.includes('-02.jpg'));
     await dismissExportDone();
 
-    // 8e. Multi-page JPEG stitched vertical long image
+    // 8e. Multi-page JPEG stitched vertical long image (live stitched preview + tall output)
     await page.click('#btn-export');
     await page.click('[data-export-format="jpeg"]');
     await page.selectOption('#export-scope', 'long');
+    await page.waitForFunction(() => document.getElementById('export-preview-stage')?.dataset.stitched === 'true');
     assert.ok((await page.inputValue('#export-filename')).endsWith('.jpg'));
     const longPromise = page.waitForEvent('download');
     await page.click('#btn-confirm-export');
@@ -928,16 +991,28 @@ async function run() {
     assert.equal(longBytes[0], 0xff);
     assert.equal(longBytes[1], 0xd8);
     const longDims = readJpegDimensions(longBytes);
-    assert.ok(longDims && longDims.height > singleDims.height * 1.5, 'Stitched long image should exceed 1.5x single page height');
+    const expectedSingleH = await page.evaluate(() => Number(document.getElementById('stage-canvas')?.height || 0));
+    assert.ok(longDims && longDims.height > expectedSingleH * 1.4, 'Stitched long image should stack both pages');
     await dismissExportDone();
 
-    // 8f. PDF A4 + watermark
+    // 8f. PDF Active-page scope (/Count 1), then All pages F4 + watermark (/Count 2 + /MediaBox [0 0 610 935])
     await page.click('#btn-export');
     await page.click('[data-export-format="pdf"]');
     assert.equal(await page.isVisible('#export-pdf-options'), true);
-    assert.equal(await page.isVisible('#export-scope-group'), false);
+    assert.equal(await page.isVisible('#export-scope-group'), true);
     assert.ok((await page.inputValue('#export-filename')).endsWith('.pdf'));
-    await page.selectOption('#export-page-size', 'a4');
+    await page.selectOption('#export-scope', 'active');
+    const pdfSinglePromise = page.waitForEvent('download');
+    await page.click('#btn-confirm-export');
+    const pdfSingleDownload = await pdfSinglePromise;
+    const pdfSingleText = (await fs.readFile(await pdfSingleDownload.path())).toString('latin1');
+    assert.ok(pdfSingleText.includes('/Count 1'));
+    await dismissExportDone();
+
+    await page.click('#btn-export');
+    await page.selectOption('#export-scope', 'all');
+    await page.selectOption('#export-page-size', 'f4');
+    await page.selectOption('#export-margin', '18');
     await page.check('#export-watermark-enabled');
     await page.fill('#export-watermark-text', 'ARCHIVE');
     const pdfDownloadPromise = page.waitForEvent('download');
@@ -947,8 +1022,8 @@ async function run() {
     const pdfText = (await fs.readFile(pdfPath)).toString('latin1');
     assert.ok(pdfText.startsWith('%PDF-1.4'));
     assert.ok(pdfText.includes('/Count 2'));
-    assert.ok(pdfText.includes('/MediaBox [0 0 595 842]'));
-    evidence.push('Unified #btn-export dialog verified: JPEG single, PNG, WebP, multi-page ZIP (-01.jpg/-02.jpg), stitched long JPEG, and 2-page A4 PDF with watermark.');
+    assert.ok(pdfText.includes('/MediaBox [0 0 610 935]'));
+    evidence.push('Unified #btn-export dialog & live preview verified: Original/0pt defaults, 12 sizes, 8 margins, PNG Lossless state, A4 framed JPEG, ZIP, stitched long JPEG, single-page PDF, and 2-page F4 PDF with watermark.');
 
     // 8g. Dedicated #export-done-dialog pop-up (no inline main banner shift), History cards, Back stack
     assert.equal(await page.locator('#export-done-banner').count(), 0, 'Inline #export-done-banner must be removed in favor of dedicated pop-up');
@@ -1165,9 +1240,14 @@ async function run() {
     await page.waitForFunction(() => !document.getElementById('camera-dialog').open);
 
     await page.click('#btn-export');
+    await page.waitForFunction(() => {
+      const c = document.getElementById('export-preview-canvas');
+      return c && c.width > 40 && c.height > 40;
+    });
     const mobileModalCheck = await page.evaluate(() => {
       const dialog = document.getElementById('export-dialog');
       const rect = dialog.getBoundingClientRect();
+      const previewRect = document.getElementById('export-preview-canvas').getBoundingClientRect();
       const badTiles = [];
       for (const btn of dialog.querySelectorAll('button')) {
         if (getComputedStyle(btn).display === 'none' || btn.closest('[hidden]')) continue;
@@ -1181,13 +1261,16 @@ async function run() {
         scrollW: document.documentElement.scrollWidth,
         innerW: window.innerWidth,
         dialogRight: rect.right,
+        previewH: previewRect.height,
         badTiles,
       };
     });
     assert.equal(mobileModalCheck.open, true);
     assert.ok(mobileModalCheck.scrollW <= mobileModalCheck.innerW);
     assert.ok(mobileModalCheck.dialogRight <= mobileModalCheck.innerW + 1);
+    assert.ok(mobileModalCheck.previewH >= 40, 'Mobile export modal must display live preview');
     assert.deepEqual(mobileModalCheck.badTiles, [], `Mobile export modal tap target <44px: ${mobileModalCheck.badTiles.join(', ')}`);
+    await saveShot('shot-export-dialog-mobile.png');
     await page.keyboard.press('Escape');
 
     evidence.push('Responsive & mobile drawer: zero overflow at 1280/820/375px, single-row workspace topbar + swipeable filter strip, all visible buttons >=44px, fixed bottom bar clears inspector content, mobile drawer opens & closes via Escape.');
@@ -1329,7 +1412,7 @@ async function run() {
       };
     });
     await tauriPage.goto(PREVIEW_URL, { waitUntil: 'networkidle' });
-    await tauriPage.waitForFunction(() => document.documentElement.dataset.engine === 'rust-native');
+    await tauriPage.waitForFunction(() => document.documentElement.dataset.engine === 'rust-wasm');
     assert.equal(await tauriPage.evaluate(() => document.documentElement.dataset.runtime), 'tauri');
     assert.equal(await tauriPage.isVisible('#btn-get-app'), false, 'Native Tauri app must hide #btn-get-app');
     assert.equal(await tauriPage.isVisible('#about-section'), false, 'Native Tauri app must hide #about-section');

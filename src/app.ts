@@ -1,15 +1,18 @@
 import { createAnnotOverlay } from './annotOverlay';
 import {
   clearDecodedSourceCache,
+  composePageOnSheetCanvas,
   drawAnnotationsOnContext,
   generateFilterPreviews,
   generatePageThumbnail,
+  generateThumbnailFromCanvas,
   getDecodedSource,
   renderPageForPdfExport,
   renderPagesToLongImageBlob,
   renderPageToImageBlob,
   renderProcessedPage,
   renderSourcePreview,
+  renderStitchedPreviewCanvas,
 } from './canvasPipeline';
 import { createCropOverlay } from './cropOverlay';
 import { DocumentManager, type WorkspaceSnapshot } from './documentManager';
@@ -21,7 +24,8 @@ import {
   stripExportExtension,
   swapExportExtension,
 } from './exportFormats';
-import { createInsetQuad } from './geometry';
+import { computeOutputDimensions, createInsetQuad } from './geometry';
+import { computeExportSheetLayout } from './pdfExporter';
 import {
   detectDocumentCornersAccelerated,
   exportPagesToPdfAccelerated,
@@ -59,10 +63,13 @@ import {
   DEFAULT_PDF_OPTIONS,
   FILTER_META,
   type AnnotationTool,
+  type AppTheme,
   type ExportFormat,
+  type ExportLayoutOptions,
   type FilterPreset,
   type ImageExportScope,
   type PdfExportOptions,
+  type PdfExportScope,
   type ScanPage,
   type TextAnnotation,
   type WatermarkOptions,
@@ -343,6 +350,15 @@ const btnCameraFallbackFile = byId<HTMLButtonElement>('btn-camera-fallback-file'
 const exportDialog = byId<HTMLDialogElement>('export-dialog');
 const exportForm = byId<HTMLFormElement>('export-form');
 const exportSummary = byId<HTMLParagraphElement>('export-summary');
+const exportPreviewMeta = byId<HTMLSpanElement>('export-preview-meta');
+const exportPreviewNav = byId<HTMLDivElement>('export-preview-nav');
+const btnExportPrev = byId<HTMLButtonElement>('btn-export-prev');
+const btnExportNext = byId<HTMLButtonElement>('btn-export-next');
+const exportPreviewPageNum = byId<HTMLSpanElement>('export-preview-page-num');
+const exportPreviewStage = byId<HTMLDivElement>('export-preview-stage');
+const exportPreviewCanvas = byId<HTMLCanvasElement>('export-preview-canvas');
+const exportPreviewLoading = byId<HTMLDivElement>('export-preview-loading');
+const exportPreviewError = byId<HTMLParagraphElement>('export-preview-error');
 const exportFormatButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-export-format]'));
 const exportScopeGroup = byId<HTMLDivElement>('export-scope-group');
 const exportScopeSelect = byId<HTMLSelectElement>('export-scope');
@@ -395,7 +411,13 @@ type HistoryLayer =
 let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
 
 let selectedExportFormat: ExportFormat = 'pdf';
+let selectedPdfScope: PdfExportScope = 'all';
 let selectedExportScope: ImageExportScope = 'active';
+let exportScopeKindKey = '';
+let exportPreviewPageIdx = 0;
+let exportPreviewSeq = 0;
+let exportPreviewRaf = 0;
+const exportPreviewCache = new Map<string, HTMLCanvasElement>();
 let savedDocs: SavedDocumentSummary[] = [];
 let ingestMode: 'new' | 'append' = 'new';
 let torchEnabled = false;
@@ -405,6 +427,7 @@ let currentAnnotTool: AnnotationTool = 'redact';
 let currentAnnotColor = '#181A19';
 let cameraStream: MediaStream | null = null;
 let lastDialogTrigger: HTMLElement | null = null;
+let lastRenderedTheme: AppTheme | null = null;
 let renderSeq = 0;
 let previewSeq = 0;
 let lastStageKey = '';
@@ -412,6 +435,7 @@ let lastBaseStageKey = '';
 let lastCropSourceKey = '';
 let lastPreviewKey = '';
 let lastPageListKey = '';
+let lastPageStructureKey = '';
 let lastAnnotListKey = '';
 let persistTimer: number | null = null;
 let activePersistPromise: Promise<void> = Promise.resolve();
@@ -576,12 +600,7 @@ function renderHistoryList(): void {
 }
 
 function buildPersistContentKey(snap: WorkspaceSnapshot): string {
-  return JSON.stringify({
-    id: snap.documentId,
-    title: snap.documentTitle,
-    active: snap.activePageId,
-    pages: snap.pages,
-  });
+  return snap.documentId ? `${snap.documentId}:${snap.contentVersion}` : '';
 }
 
 async function persistSnapshotNow(snap: WorkspaceSnapshot): Promise<void> {
@@ -642,7 +661,6 @@ for (const meta of FILTER_META) {
     const active = manager.getActivePage();
     if (!active) return;
     manager.updatePage(active.id, () => ({ preset: meta.id }));
-    void refreshThumbnail(active.id);
   });
   filterButtons.set(meta.id, btn);
   filterThumbs.set(meta.id, thumb);
@@ -857,15 +875,17 @@ exportDoneDialog.addEventListener('click', (e) => {
 btnRotateLeft.addEventListener('click', () => {
   const active = manager.getActivePage();
   if (!active) return;
+  const inCrop = manager.getSnapshot().mode === 'crop';
   manager.rotatePage(active.id, -90);
-  void refreshThumbnail(active.id);
+  if (inCrop) void refreshThumbnail(active.id);
 });
 
 btnRotateRight.addEventListener('click', () => {
   const active = manager.getActivePage();
   if (!active) return;
+  const inCrop = manager.getSnapshot().mode === 'crop';
   manager.rotatePage(active.id, 90);
-  void refreshThumbnail(active.id);
+  if (inCrop) void refreshThumbnail(active.id);
 });
 
 btnCompare.addEventListener('click', () => {
@@ -906,47 +926,30 @@ btnSplitBook.addEventListener('click', () => {
 });
 
 btnApplyCrop.addEventListener('click', () => {
-  const active = manager.getActivePage();
-  if (active) {
-    void refreshThumbnail(active.id);
-  }
   manager.setMode('filter');
 });
 
-function syncAdjustment(patch: Partial<{ brightness: number; contrast: number; sharpness: number }>, refreshThumb = false): void {
+function syncAdjustment(patch: Partial<{ brightness: number; contrast: number; sharpness: number }>): void {
   const active = manager.getActivePage();
   if (!active) return;
   manager.updatePage(active.id, (p) => ({
     adjustments: { ...p.adjustments, ...patch },
   }));
-  if (refreshThumb) void refreshThumbnail(active.id);
 }
 
 sliderBrightness.addEventListener('input', () => {
   valBrightness.textContent = sliderBrightness.value;
   syncAdjustment({ brightness: Number(sliderBrightness.value) });
 });
-sliderBrightness.addEventListener('change', () => {
-  const active = manager.getActivePage();
-  if (active) void refreshThumbnail(active.id);
-});
 
 sliderContrast.addEventListener('input', () => {
   valContrast.textContent = sliderContrast.value;
   syncAdjustment({ contrast: Number(sliderContrast.value) });
 });
-sliderContrast.addEventListener('change', () => {
-  const active = manager.getActivePage();
-  if (active) void refreshThumbnail(active.id);
-});
 
 sliderSharpness.addEventListener('input', () => {
   valSharpness.textContent = sliderSharpness.value;
   syncAdjustment({ sharpness: Number(sliderSharpness.value) });
-});
-sliderSharpness.addEventListener('change', () => {
-  const active = manager.getActivePage();
-  if (active) void refreshThumbnail(active.id);
 });
 
 btnResetFilter.addEventListener('click', () => {
@@ -956,7 +959,6 @@ btnResetFilter.addEventListener('click', () => {
     preset: 'original',
     adjustments: { ...DEFAULT_ADJUSTMENTS },
   }));
-  void refreshThumbnail(active.id);
 });
 
 btnApplyAllFilters.addEventListener('click', () => {
@@ -964,7 +966,9 @@ btnApplyAllFilters.addEventListener('click', () => {
   if (!active) return;
   manager.applyFilterToAll(active.preset);
   manager.getSnapshot().pages.forEach((p) => {
-    void refreshThumbnail(p.id);
+    if (p.id !== active.id) {
+      void refreshThumbnail(p.id);
+    }
   });
 });
 
@@ -982,7 +986,6 @@ const annotOverlay = createAnnotOverlay(annotLayer, {
     const active = manager.getActivePage();
     if (!active) return;
     manager.addAnnotation(active.id, item);
-    void refreshThumbnail(active.id);
   },
   onCreateText: (item) => {
     const active = manager.getActivePage();
@@ -1000,7 +1003,6 @@ const annotOverlay = createAnnotOverlay(annotLayer, {
     const active = manager.getActivePage();
     if (!active) return;
     manager.removeAnnotation(active.id, id);
-    void refreshThumbnail(active.id);
   },
   onSelectText: (item) => {
     if (!item) return;
@@ -1012,10 +1014,7 @@ const annotOverlay = createAnnotOverlay(annotLayer, {
       btn.setAttribute('aria-pressed', btn.dataset.annotColor === currentAnnotColor ? 'true' : 'false');
     }
   },
-  onTextCommitDone: () => {
-    const active = manager.getActivePage();
-    if (active) void refreshThumbnail(active.id);
-  },
+  onTextCommitDone: () => {},
   createId: () => makeId('ann'),
 });
 
@@ -1054,7 +1053,6 @@ swatchButtons.forEach((btn) => {
       manager.updateAnnotation(active.id, selectedTextId, (item) =>
         item.kind === 'text' ? { ...item, color } : item,
       );
-      void refreshThumbnail(active.id);
     }
   });
 });
@@ -1073,26 +1071,16 @@ sliderAnnotSize.addEventListener('input', () => {
   }
 });
 
-sliderAnnotSize.addEventListener('change', () => {
-  const selectedTextId = annotOverlay.getSelectedTextId();
-  const active = manager.getActivePage();
-  if (selectedTextId && active) {
-    void refreshThumbnail(active.id);
-  }
-});
-
 btnUndoAnnot.addEventListener('click', () => {
   const active = manager.getActivePage();
   if (!active) return;
   manager.undoAnnotation(active.id);
-  void refreshThumbnail(active.id);
 });
 
 btnClearAnnot.addEventListener('click', () => {
   const active = manager.getActivePage();
   if (!active) return;
   manager.clearAnnotations(active.id);
-  void refreshThumbnail(active.id);
 });
 
 function updateTorchUi(supported: boolean, active: boolean): void {
@@ -1333,6 +1321,219 @@ function syncConfirmExportLabel(
   btnConfirmExport.textContent = `Download ${target}`;
 }
 
+const PAGE_SIZE_SHORT_LABELS: Record<ExportLayoutOptions['pageSize'], string> = {
+  auto: 'Original',
+  a4: 'A4',
+  f4: 'F4',
+  letter: 'Letter',
+  legal: 'Legal',
+  a3: 'A3',
+  a5: 'A5',
+  a6: 'A6',
+  b5: 'B5',
+  executive: 'Executive',
+  photo_4x6: '4x6',
+  square: '1:1',
+};
+
+function getExportLayoutOptions(): ExportLayoutOptions {
+  return {
+    pageSize: (exportPageSizeSelect.value as ExportLayoutOptions['pageSize']) || 'auto',
+    orientation: (exportOrientationSelect.value as ExportLayoutOptions['orientation']) || 'auto',
+    marginPt: Number(exportMarginSelect.value) || 0,
+  };
+}
+
+function getExportWatermarkOptions(): WatermarkOptions {
+  return {
+    watermarkEnabled: exportWatermarkCheck.checked,
+    watermarkText: exportWatermarkText.value,
+    watermarkOpacity: Number(exportWatermarkOpacity.value) / 100,
+    watermarkTiled: exportWatermarkTiled.checked,
+  };
+}
+
+function getExportPageContentKey(page: ScanPage): string {
+  return `${page.id}:${page.rotation}:${page.preset}:${JSON.stringify(page.adjustments)}:${JSON.stringify(page.corners)}:${JSON.stringify(page.annotations)}`;
+}
+
+function clearExportPreviewCache(): void {
+  if (exportPreviewRaf !== 0) {
+    cancelAnimationFrame(exportPreviewRaf);
+    exportPreviewRaf = 0;
+  }
+  exportPreviewSeq += 1;
+  for (const c of exportPreviewCache.values()) {
+    c.width = 0;
+    c.height = 0;
+  }
+  exportPreviewCache.clear();
+  exportPreviewCanvas.width = 0;
+  exportPreviewCanvas.height = 0;
+  exportPreviewLoading.hidden = true;
+  exportPreviewError.hidden = true;
+}
+
+function trySeedPreviewFromStage(page: ScanPage, snap: WorkspaceSnapshot, key: string): HTMLCanvasElement | null {
+  if (
+    page.id !== snap.activePageId ||
+    snap.compareOriginal ||
+    snap.mode === 'crop' ||
+    stageCanvas.width === 0 ||
+    stageCanvas.height === 0
+  ) {
+    return null;
+  }
+  const scale = Math.min(1, 640 / Math.max(stageCanvas.width, stageCanvas.height));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(stageCanvas.width * scale));
+  c.height = Math.max(1, Math.round(stageCanvas.height * scale));
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(stageCanvas, 0, 0, c.width, c.height);
+  exportPreviewCache.set(key, c);
+  return c;
+}
+
+async function getOrRenderExportPreviewContent(
+  page: ScanPage,
+  snap: WorkspaceSnapshot,
+): Promise<HTMLCanvasElement> {
+  const key = getExportPageContentKey(page);
+  const cached = exportPreviewCache.get(key);
+  if (cached && cached.width > 0 && cached.height > 0) return cached;
+
+  const seeded = trySeedPreviewFromStage(page, snap, key);
+  if (seeded) return seeded;
+
+  const canvas = document.createElement('canvas');
+  await renderProcessedPage(page, canvas, { maxDim: 640 });
+  exportPreviewCache.set(key, canvas);
+  return canvas;
+}
+
+function populateExportScopeOptions(isPdf: boolean, pageCount: number): void {
+  const key = `${isPdf ? 'pdf' : 'img'}:${pageCount}`;
+  if (key !== exportScopeKindKey) {
+    exportScopeKindKey = key;
+    exportScopeSelect.innerHTML = '';
+    const choices = isPdf
+      ? [
+          { value: 'all', label: `All pages (${pageCount})` },
+          { value: 'active', label: 'Active page only' },
+        ]
+      : [
+          { value: 'active', label: 'Active page only' },
+          { value: 'zip', label: 'All pages (ZIP)' },
+          { value: 'long', label: 'Stitch into 1 long image' },
+        ];
+    for (const item of choices) {
+      const opt = document.createElement('option');
+      opt.value = item.value;
+      opt.textContent = item.label;
+      exportScopeSelect.append(opt);
+    }
+  }
+  exportScopeSelect.value = isPdf ? selectedPdfScope : selectedExportScope;
+  exportScopeGroup.hidden = pageCount <= 1;
+}
+
+async function renderExportPreviewNow(): Promise<void> {
+  if (!exportDialog.open) return;
+  const snap = manager.getSnapshot();
+  if (snap.pages.length === 0) return;
+
+  const seq = ++exportPreviewSeq;
+  const isPdf = selectedExportFormat === 'pdf';
+  const activePage = snap.pages.find((p) => p.id === snap.activePageId) ?? snap.pages[0];
+  const isStitched = !isPdf && snap.pages.length > 1 && selectedExportScope === 'long';
+  const isSingleOnly =
+    snap.pages.length === 1 ||
+    (isPdf ? selectedPdfScope === 'active' : selectedExportScope === 'active');
+  const targetPages = isSingleOnly ? [activePage] : snap.pages;
+
+  exportPreviewPageIdx = Math.max(0, Math.min(targetPages.length - 1, exportPreviewPageIdx));
+  exportPreviewStage.dataset.stitched = isStitched ? 'true' : 'false';
+  exportPreviewNav.hidden = isStitched || targetPages.length <= 1;
+  exportPreviewPageNum.textContent = `${exportPreviewPageIdx + 1} / ${targetPages.length}`;
+  btnExportPrev.disabled = exportPreviewPageIdx <= 0;
+  btnExportNext.disabled = exportPreviewPageIdx >= targetPages.length - 1;
+
+  const layout = getExportLayoutOptions();
+  const watermark = getExportWatermarkOptions();
+  const sizeLabel = PAGE_SIZE_SHORT_LABELS[layout.pageSize];
+  const previewMaxDim = window.innerWidth < 680 ? 320 : 480;
+
+  exportPreviewError.hidden = true;
+  exportPreviewError.textContent = '';
+
+  const pagesNeeded = isStitched ? targetPages : [targetPages[exportPreviewPageIdx]];
+  const needsAsyncRender = pagesNeeded.some((p) => {
+    const k = getExportPageContentKey(p);
+    if (exportPreviewCache.has(k)) return false;
+    return !trySeedPreviewFromStage(p, snap, k);
+  });
+  exportPreviewLoading.hidden = !needsAsyncRender;
+
+  try {
+    if (isStitched) {
+      const renderedCanvases: HTMLCanvasElement[] = [];
+      for (const p of targetPages) {
+        const c = await getOrRenderExportPreviewContent(p, snap);
+        if (seq !== exportPreviewSeq) return;
+        renderedCanvases.push(c);
+      }
+      renderStitchedPreviewCanvas(
+        renderedCanvases,
+        exportPreviewCanvas,
+        layout,
+        watermark,
+        window.innerWidth < 680 ? 220 : 320,
+      );
+      exportPreviewMeta.textContent = `${sizeLabel} · ${layout.marginPt} pt · ${targetPages.length} pages stitched`;
+    } else {
+      const page = targetPages[exportPreviewPageIdx];
+      const contentCanvas = await getOrRenderExportPreviewContent(page, snap);
+      if (seq !== exportPreviewSeq) return;
+      composePageOnSheetCanvas(
+        contentCanvas,
+        exportPreviewCanvas,
+        layout,
+        previewMaxDim,
+        watermark,
+      );
+      const rawDims = computeOutputDimensions(page.sourceWidth, page.sourceHeight, page.corners, 1800);
+      const swap = page.rotation === 90 || page.rotation === 270;
+      const exportW = swap ? rawDims.height : rawDims.width;
+      const exportH = swap ? rawDims.width : rawDims.height;
+      const exportSheet = computeExportSheetLayout(exportW, exportH, layout, 1800);
+      exportPreviewMeta.textContent = isPdf
+        ? `${sizeLabel} · ${layout.marginPt} pt · ${exportSheet.sheetWidthPt}x${exportSheet.sheetHeightPt} pt`
+        : `${sizeLabel} · ${layout.marginPt} pt · ${exportSheet.sheetWidthPx}x${exportSheet.sheetHeightPx} px`;
+    }
+  } catch (err) {
+    if (seq !== exportPreviewSeq) return;
+    exportPreviewError.textContent =
+      err instanceof Error ? err.message : 'Could not render export preview.';
+    exportPreviewError.hidden = false;
+  } finally {
+    if (seq === exportPreviewSeq) {
+      exportPreviewLoading.hidden = true;
+    }
+  }
+}
+
+function scheduleExportPreview(): void {
+  if (!exportDialog.open) return;
+  if (exportPreviewRaf !== 0) return;
+  exportPreviewRaf = requestAnimationFrame(() => {
+    exportPreviewRaf = 0;
+    void renderExportPreviewNow();
+  });
+}
+
 function syncExportDialog(snap: WorkspaceSnapshot, resetFilename = false): void {
   for (const btn of exportFormatButtons) {
     btn.setAttribute('aria-pressed', btn.dataset.exportFormat === selectedExportFormat ? 'true' : 'false');
@@ -1342,16 +1543,20 @@ function syncExportDialog(snap: WorkspaceSnapshot, resetFilename = false): void 
   const activeIdx = Math.max(0, snap.pages.findIndex((p) => p.id === snap.activePageId));
   const isPdf = selectedExportFormat === 'pdf';
   const multiImage = !isPdf && pageCount > 1;
+  const isLosslessPng = selectedExportFormat === 'png';
 
-  exportScopeGroup.hidden = !multiImage;
-  exportScopeSelect.value = selectedExportScope;
-  exportPdfOptions.hidden = !isPdf;
-  exportQualityGroup.hidden = selectedExportFormat === 'png';
+  populateExportScopeOptions(isPdf, pageCount);
+  exportPdfOptions.hidden = false;
+  exportQualityGroup.hidden = false;
+  exportQualitySlider.disabled = isLosslessPng;
+  exportQualityGroup.classList.toggle('is-lossless', isLosslessPng);
+  exportQualityVal.textContent = isLosslessPng ? 'Lossless' : `${exportQualitySlider.value}%`;
 
+  const effectiveScope = isPdf ? selectedPdfScope : selectedExportScope;
   const defaultFilename = swapExportExtension(
     slugifyFilename(snap.documentTitle),
     selectedExportFormat,
-    selectedExportScope,
+    effectiveScope,
     pageCount,
   );
   exportFilenameInput.placeholder = defaultFilename;
@@ -1361,14 +1566,18 @@ function syncExportDialog(snap: WorkspaceSnapshot, resetFilename = false): void 
     exportFilenameInput.value = swapExportExtension(
       exportFilenameInput.value,
       selectedExportFormat,
-      selectedExportScope,
+      effectiveScope,
       pageCount,
     );
   }
 
   const label = getFormatLabel(selectedExportFormat);
   if (isPdf) {
-    exportSummary.textContent = `${pageCount} ${pageCount === 1 ? 'page' : 'pages'} ready to export to PDF locally`;
+    if (pageCount > 1 && selectedPdfScope === 'active') {
+      exportSummary.textContent = `Page ${activeIdx + 1} as PDF locally`;
+    } else {
+      exportSummary.textContent = `${pageCount} ${pageCount === 1 ? 'page' : 'pages'} ready to export to PDF locally`;
+    }
   } else if (multiImage && selectedExportScope === 'zip') {
     exportSummary.textContent = `${pageCount} pages into a ZIP archive (${label})`;
   } else if (multiImage && selectedExportScope === 'long') {
@@ -1379,19 +1588,23 @@ function syncExportDialog(snap: WorkspaceSnapshot, resetFilename = false): void 
 
   const saveMode = syncExportSaveLocationUi();
   syncConfirmExportLabel(isPdf, multiImage, label, saveMode);
+  scheduleExportPreview();
 }
 
 function openExportModal(): void {
   const snap = manager.getSnapshot();
   if (snap.pages.length === 0) return;
   lastDialogTrigger = btnExport;
+  exportPreviewPageIdx = 0;
   syncExportDialog(snap, true);
   exportDialog.showModal();
   pushHistoryLayer('export');
+  void renderExportPreviewNow();
 }
 
 function closeExportUiOnly(): void {
   if (exportDialog.open) exportDialog.close();
+  clearExportPreviewCache();
   lastDialogTrigger?.focus();
 }
 
@@ -1510,9 +1723,18 @@ exportFormatButtons.forEach((btn) => {
 });
 
 exportScopeSelect.addEventListener('change', () => {
-  selectedExportScope = exportScopeSelect.value as ImageExportScope;
+  if (selectedExportFormat === 'pdf') {
+    selectedPdfScope = exportScopeSelect.value as PdfExportScope;
+  } else {
+    selectedExportScope = exportScopeSelect.value as ImageExportScope;
+  }
+  exportPreviewPageIdx = 0;
   syncExportDialog(manager.getSnapshot(), false);
 });
+
+exportPageSizeSelect.addEventListener('change', scheduleExportPreview);
+exportOrientationSelect.addEventListener('change', scheduleExportPreview);
+exportMarginSelect.addEventListener('change', scheduleExportPreview);
 
 exportSaveModeSelect.addEventListener('change', () => {
   const val = exportSaveModeSelect.value;
@@ -1523,13 +1745,29 @@ exportSaveModeSelect.addEventListener('change', () => {
 });
 
 exportQualitySlider.addEventListener('input', () => {
+  if (selectedExportFormat === 'png') return;
   exportQualityVal.textContent = `${exportQualitySlider.value}%`;
 });
 exportWatermarkCheck.addEventListener('change', () => {
   exportWatermarkFields.hidden = !exportWatermarkCheck.checked;
+  scheduleExportPreview();
 });
+exportWatermarkText.addEventListener('input', scheduleExportPreview);
 exportWatermarkOpacity.addEventListener('input', () => {
   exportWatermarkOpacityVal.textContent = `${exportWatermarkOpacity.value}%`;
+  scheduleExportPreview();
+});
+exportWatermarkTiled.addEventListener('change', scheduleExportPreview);
+
+btnExportPrev.addEventListener('click', () => {
+  if (exportPreviewPageIdx <= 0) return;
+  exportPreviewPageIdx -= 1;
+  void renderExportPreviewNow();
+});
+
+btnExportNext.addEventListener('click', () => {
+  exportPreviewPageIdx += 1;
+  void renderExportPreviewNow();
 });
 
 exportForm.addEventListener('submit', async (e) => {
@@ -1538,7 +1776,7 @@ exportForm.addEventListener('submit', async (e) => {
   if (snap.pages.length === 0) return;
 
   const format = selectedExportFormat;
-  const scope = selectedExportScope;
+  const scope = format === 'pdf' ? selectedPdfScope : selectedExportScope;
   const saveMode = resolveActiveSaveMode();
   const filename = swapExportExtension(
     exportFilenameInput.value.trim() || slugifyFilename(snap.documentTitle),
@@ -1546,13 +1784,9 @@ exportForm.addEventListener('submit', async (e) => {
     scope,
     snap.pages.length,
   );
+  const layout = getExportLayoutOptions();
   const quality = Number(exportQualitySlider.value) / 100;
-  const watermark: WatermarkOptions = {
-    watermarkEnabled: exportWatermarkCheck.checked,
-    watermarkText: exportWatermarkText.value,
-    watermarkOpacity: Number(exportWatermarkOpacity.value) / 100,
-    watermarkTiled: exportWatermarkTiled.checked,
-  };
+  const watermark = getExportWatermarkOptions();
 
   let prePickedHandle: SaveFileHandleLike | null = null;
   if (!isTauriRuntime() && saveMode === 'pick' && supportsSaveFilePicker()) {
@@ -1582,19 +1816,20 @@ exportForm.addEventListener('submit', async (e) => {
   closeExportModal();
 
   try {
+    const active = snap.pages.find((p) => p.id === snap.activePageId) ?? snap.pages[0];
+
     if (format === 'pdf') {
-      manager.setLoading(`Building PDF (${snap.pages.length} ${snap.pages.length === 1 ? 'page' : 'pages'})...`);
+      const pdfPages = snap.pages.length > 1 && selectedPdfScope === 'active' ? [active] : snap.pages;
+      manager.setLoading(`Building PDF (${pdfPages.length} ${pdfPages.length === 1 ? 'page' : 'pages'})...`);
       const options: PdfExportOptions = {
         ...DEFAULT_PDF_OPTIONS,
         filename,
-        pageSize: exportPageSizeSelect.value as PdfExportOptions['pageSize'],
-        orientation: exportOrientationSelect.value as PdfExportOptions['orientation'],
-        marginPt: Number(exportMarginSelect.value) as PdfExportOptions['marginPt'],
+        ...layout,
         jpegQuality: quality,
         ...watermark,
       };
       const rendered = [];
-      for (const page of snap.pages) {
+      for (const page of pdfPages) {
         rendered.push(await renderPageForPdfExport(page, options));
       }
       const pdfBytes = await exportPagesToPdfAccelerated(rendered, options);
@@ -1612,6 +1847,7 @@ exportForm.addEventListener('submit', async (e) => {
         const rendered = await renderPageToImageBlob(snap.pages[i], format, {
           maxDim: 1800,
           quality,
+          layout,
           watermark,
         });
         entries.push({
@@ -1627,19 +1863,20 @@ exportForm.addEventListener('submit', async (e) => {
 
     if (snap.pages.length > 1 && scope === 'long') {
       manager.setLoading(`Stitching ${snap.pages.length} pages into ${label}...`);
-      const longBlob = await renderPagesToLongImageBlob(snap.pages, format, {
+      const longRes = await renderPagesToLongImageBlob(snap.pages, format, {
         quality,
+        layout,
         watermark,
       });
-      await triggerDownload(longBlob, filename, saveMode, prePickedHandle);
+      await triggerDownload(longRes.blob, filename, saveMode, prePickedHandle);
       return;
     }
 
-    const active = snap.pages.find((p) => p.id === snap.activePageId) ?? snap.pages[0];
     manager.setLoading(`Preparing ${label} file...`);
     const single = await renderPageToImageBlob(active, format, {
       maxDim: 1800,
       quality,
+      layout,
       watermark,
     });
     const outBlob = single.blob.type ? single.blob : new Blob([single.blob], { type: getFormatMime(format) });
@@ -1651,13 +1888,37 @@ exportForm.addEventListener('submit', async (e) => {
   }
 });
 
+function getStagePreviewMaxDim(): number {
+  return typeof window !== 'undefined' && window.innerWidth < 680 ? 880 : 1200;
+}
+
+function getCropSourceMaxDim(): number {
+  return typeof window !== 'undefined' && window.innerWidth < 680 ? 960 : 1280;
+}
+
 function renderPageList(snap: WorkspaceSnapshot): void {
   const listKey = `${snap.activePageId ?? ''}|${snap.pages
-    .map((p) => `${p.id}:${p.thumbnailDataUrl || ''}`)
+    .map((p) => `${p.id}:${p.thumbnailDataUrl?.length ?? 0}:${p.thumbnailDataUrl?.slice(-24) ?? ''}`)
     .join('|')}`;
   if (listKey === lastPageListKey) return;
   lastPageListKey = listKey;
 
+  const structureKey = snap.pages.map((p) => p.id).join('|');
+  if (structureKey === lastPageStructureKey && pageList.children.length === snap.pages.length) {
+    snap.pages.forEach((page, index) => {
+      const li = pageList.children[index] as HTMLLIElement;
+      li.dataset.active = page.id === snap.activePageId ? 'true' : 'false';
+      const img = li.querySelector<HTMLImageElement>('.page-thumb');
+      const nextSrc = page.thumbnailDataUrl || page.sourceDataUrl;
+      if (img && img.dataset.thumbKey !== `${nextSrc.length}:${nextSrc.slice(-32)}`) {
+        img.dataset.thumbKey = `${nextSrc.length}:${nextSrc.slice(-32)}`;
+        img.src = nextSrc;
+      }
+    });
+    return;
+  }
+
+  lastPageStructureKey = structureKey;
   pageList.innerHTML = '';
   snap.pages.forEach((page, index) => {
     const li = document.createElement('li');
@@ -1674,7 +1935,9 @@ function renderPageList(snap: WorkspaceSnapshot): void {
     img.width = 140;
     img.height = 186;
     img.alt = `Page ${index + 1} preview`;
-    img.src = page.thumbnailDataUrl || page.sourceDataUrl;
+    const initialSrc = page.thumbnailDataUrl || page.sourceDataUrl;
+    img.dataset.thumbKey = `${initialSrc.length}:${initialSrc.slice(-32)}`;
+    img.src = initialSrc;
 
     const metaPill = document.createElement('span');
     metaPill.className = 'page-num-pill';
@@ -1786,7 +2049,6 @@ function renderAnnotationList(page: ScanPage): void {
     delBtn.setAttribute('aria-label', `Delete ${label}`);
     delBtn.addEventListener('click', () => {
       manager.removeAnnotation(page.id, ann.id);
-      void refreshThumbnail(page.id);
     });
 
     li.appendChild(delBtn);
@@ -1855,12 +2117,13 @@ async function renderActiveStage(snap: WorkspaceSnapshot): Promise<void> {
     baseStageCanvas.height = 0;
     const cropSourceKey = `${active.id}:${active.rotation}:${active.sourceDataUrl.length}`;
     if (cropSourceKey !== lastCropSourceKey || stageCanvas.width === 0) {
-      await renderSourcePreview(active, stageCanvas, active.rotation);
+      await renderSourcePreview(active, stageCanvas, active.rotation, getCropSourceMaxDim());
       if (seq !== renderSeq) return;
       lastCropSourceKey = cropSourceKey;
     }
     cropOverlay.update(active.corners, stageCanvas, true, active.rotation);
   } else {
+    const stageMaxDim = getStagePreviewMaxDim();
     const baseKey = JSON.stringify({
       id: active.id,
       cmp: snap.compareOriginal,
@@ -1868,10 +2131,11 @@ async function renderActiveStage(snap: WorkspaceSnapshot): Promise<void> {
       pre: active.preset,
       adj: active.adjustments,
       crn: active.corners,
+      dim: stageMaxDim,
     });
     if (baseKey !== lastBaseStageKey || baseStageCanvas.width === 0) {
       await renderProcessedPage(active, baseStageCanvas, {
-        maxDim: 1200,
+        maxDim: stageMaxDim,
         compareOriginal: snap.compareOriginal,
         skipAnnotations: true,
       });
@@ -1892,6 +2156,23 @@ async function renderActiveStage(snap: WorkspaceSnapshot): Promise<void> {
     const textItems = active.annotations.filter((a): a is TextAnnotation => a.kind === 'text');
     annotOverlay.syncTextItems(isAnnotate ? textItems : []);
     annotOverlay.setVisible(isAnnotate);
+
+    if (!snap.compareOriginal && stageCanvas.width > 0 && stageCanvas.height > 0) {
+      const liveThumb = generateThumbnailFromCanvas(stageCanvas, 180);
+      if (liveThumb && liveThumb !== active.thumbnailDataUrl) {
+        manager.updatePage(active.id, () => ({ thumbnailDataUrl: liveThumb }));
+      }
+    }
+
+    if (snap.mode === 'filter') {
+      requestAnimationFrame(() => {
+        const latest = manager.getSnapshot();
+        const latestActive = latest.pages.find((p) => p.id === latest.activePageId);
+        if (latest.view === 'workspace' && latest.mode === 'filter' && latestActive) {
+          void refreshFilterPreviews(latestActive);
+        }
+      });
+    }
   }
 }
 
@@ -1899,17 +2180,19 @@ manager.subscribe((snap) => {
   if (document.activeElement !== docTitleInput && docTitleInput.value !== snap.documentTitle) {
     docTitleInput.value = snap.documentTitle;
   }
-  const isDark = snap.theme === 'dark';
-  btnTheme.setAttribute('aria-pressed', isDark ? 'true' : 'false');
-  btnTheme.setAttribute('aria-label', isDark ? 'Switch to light mode' : 'Switch to dark mode');
-  themeIcon.innerHTML = isDark
-    ? '<circle cx="10" cy="10" r="3.2"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"/>'
-    : '<path d="M14.8 12.6A5.8 5.8 0 0 1 7.4 5.2a6 6 0 1 0 7.4 7.4z"/>';
+  if (lastRenderedTheme !== snap.theme) {
+    lastRenderedTheme = snap.theme;
+    const isDark = snap.theme === 'dark';
+    btnTheme.setAttribute('aria-pressed', isDark ? 'true' : 'false');
+    btnTheme.setAttribute('aria-label', isDark ? 'Switch to light mode' : 'Switch to dark mode');
+    themeIcon.innerHTML = isDark
+      ? '<circle cx="10" cy="10" r="3.2"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"/>'
+      : '<path d="M14.8 12.6A5.8 5.8 0 0 1 7.4 5.2a6 6 0 1 0 7.4 7.4z"/>';
+  }
 
   const hasPages = snap.pages.length > 0;
   const inWorkspace = hasPages && snap.view === 'workspace';
   const installedApp = isInstalledApp();
-  syncRuntimeMode();
   document.body.dataset.view = inWorkspace ? 'workspace' : 'home';
   docTitleField.hidden = !inWorkspace;
   btnGetApp.hidden = inWorkspace || installedApp;
@@ -1972,9 +2255,6 @@ manager.subscribe((snap) => {
       for (const [presetId, btn] of filterButtons.entries()) {
         btn.setAttribute('aria-pressed', active.preset === presetId ? 'true' : 'false');
       }
-      if (snap.mode === 'filter') {
-        void refreshFilterPreviews(active);
-      }
       sliderBrightness.value = String(active.adjustments.brightness);
       valBrightness.textContent = String(active.adjustments.brightness);
       sliderContrast.value = String(active.adjustments.contrast);
@@ -1993,7 +2273,7 @@ manager.subscribe((snap) => {
     persistTimer = window.setTimeout(() => {
       persistTimer = null;
       void persistSnapshotNow(snap);
-    }, 250);
+    }, 800);
   }
 });
 

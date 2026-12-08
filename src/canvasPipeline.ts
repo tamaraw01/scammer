@@ -1,11 +1,20 @@
-import { applyFilterPipeline } from './filters';
 import { getFormatMime } from './exportFormats';
-import { dataUrlToUint8Array, type RenderedPdfPage } from './pdfExporter';
-import { processPageAccelerated } from './rustEngine';
+import {
+  computeExportSheetLayout,
+  dataUrlToUint8Array,
+  type ExportSheetLayout,
+  type RenderedPdfPage,
+} from './pdfExporter';
+import {
+  clearEngineCaches,
+  generateFilterPreviewsAccelerated,
+  processPageAccelerated,
+} from './rustEngine';
 import {
   DEFAULT_ADJUSTMENTS,
   FILTER_META,
   type AnnotationItem,
+  type ExportLayoutOptions,
   type FilterPreset,
   type ImageExportFormat,
   type PdfExportOptions,
@@ -21,11 +30,32 @@ interface DecodedSourceCacheEntry {
   img: HTMLImageElement;
 }
 
-const sourceCache = new Map<string, DecodedSourceCacheEntry>();
+const imageCache = new Map<string, HTMLImageElement>();
+const rgbaCache = new Map<string, DecodedSourceCacheEntry>();
 
-export async function getDecodedSource(page: ScanPage): Promise<DecodedSourceCacheEntry> {
-  const cached = sourceCache.get(page.sourceDataUrl);
-  if (cached) return cached;
+function touchLru<K, V>(map: Map<K, V>, key: K, val: V, limit: number): void {
+  if (map.has(key)) map.delete(key);
+  while (map.size >= limit) {
+    const firstKey = map.keys().next().value;
+    if (firstKey !== undefined) map.delete(firstKey);
+    else break;
+  }
+  map.set(key, val);
+}
+
+/**
+ * Decodes and caches only the HTMLImageElement so Crop previews avoid 12 MB getImageData CPU readbacks.
+ */
+export async function getDecodedSourceImage(page: ScanPage): Promise<{
+  width: number;
+  height: number;
+  img: HTMLImageElement;
+}> {
+  const existing = imageCache.get(page.sourceDataUrl);
+  if (existing) {
+    touchLru(imageCache, page.sourceDataUrl, existing, 4);
+    return { width: page.sourceWidth, height: page.sourceHeight, img: existing };
+  }
 
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image();
@@ -34,6 +64,18 @@ export async function getDecodedSource(page: ScanPage): Promise<DecodedSourceCac
     el.src = page.sourceDataUrl;
   });
 
+  touchLru(imageCache, page.sourceDataUrl, img, 4);
+  return { width: page.sourceWidth, height: page.sourceHeight, img };
+}
+
+export async function getDecodedSource(page: ScanPage): Promise<DecodedSourceCacheEntry> {
+  const cached = rgbaCache.get(page.sourceDataUrl);
+  if (cached) {
+    touchLru(rgbaCache, page.sourceDataUrl, cached, 2);
+    return cached;
+  }
+
+  const { img } = await getDecodedSourceImage(page);
   const offscreen = document.createElement('canvas');
   offscreen.width = page.sourceWidth;
   offscreen.height = page.sourceHeight;
@@ -44,30 +86,30 @@ export async function getDecodedSource(page: ScanPage): Promise<DecodedSourceCac
   offscreen.width = 0;
   offscreen.height = 0;
 
-  if (sourceCache.size >= 2) {
-    const firstKey = sourceCache.keys().next().value;
-    if (firstKey !== undefined) sourceCache.delete(firstKey);
-  }
   const entry: DecodedSourceCacheEntry = {
     width: page.sourceWidth,
     height: page.sourceHeight,
     data: imageData.data,
     img,
   };
-  sourceCache.set(page.sourceDataUrl, entry);
+  touchLru(rgbaCache, page.sourceDataUrl, entry, 2);
   return entry;
 }
 
 export function clearDecodedSourceCache(keepUrls?: ReadonlySet<string>): void {
   if (!keepUrls || keepUrls.size === 0) {
-    sourceCache.clear();
+    imageCache.clear();
+    rgbaCache.clear();
+    clearEngineCaches();
     return;
   }
-  for (const key of sourceCache.keys()) {
-    if (!keepUrls.has(key)) {
-      sourceCache.delete(key);
-    }
+  for (const key of imageCache.keys()) {
+    if (!keepUrls.has(key)) imageCache.delete(key);
   }
+  for (const key of rgbaCache.keys()) {
+    if (!keepUrls.has(key)) rgbaCache.delete(key);
+  }
+  clearEngineCaches(keepUrls);
 }
 
 function wrapCanvasLines(
@@ -203,7 +245,7 @@ export async function renderSourcePreview(
   rotation: Rotation = 0,
   maxDim = 1400,
 ): Promise<void> {
-  const decoded = await getDecodedSource(page);
+  const decoded = await getDecodedSourceImage(page);
   const scale = Math.min(1, maxDim / Math.max(decoded.width, decoded.height));
   const baseW = Math.max(1, Math.round(decoded.width * scale));
   const baseH = Math.max(1, Math.round(decoded.height * scale));
@@ -250,6 +292,7 @@ export async function renderProcessedPage(
     preset,
     adjustments,
     page.rotation,
+    page.sourceDataUrl,
   );
 
   canvas.width = rotated.width;
@@ -277,6 +320,30 @@ export async function renderProcessedPage(
   return { width: rotated.width, height: rotated.height };
 }
 
+/**
+ * Downscales an already-rendered stage canvas into a 180px sidebar/history thumbnail in < 1 ms.
+ */
+export function generateThumbnailFromCanvas(sourceCanvas: HTMLCanvasElement, maxDim = 180): string {
+  if (sourceCanvas.width === 0 || sourceCanvas.height === 0) return '';
+  const scale = Math.min(1, maxDim / Math.max(sourceCanvas.width, sourceCanvas.height));
+  const outW = Math.max(1, Math.round(sourceCanvas.width * scale));
+  const outH = Math.max(1, Math.round(sourceCanvas.height * scale));
+  const thumbCanvas = document.createElement('canvas');
+  thumbCanvas.width = outW;
+  thumbCanvas.height = outH;
+  try {
+    const ctx = thumbCanvas.getContext('2d');
+    if (!ctx) return '';
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(sourceCanvas, 0, 0, outW, outH);
+    return thumbCanvas.toDataURL('image/jpeg', 0.72);
+  } finally {
+    thumbCanvas.width = 0;
+    thumbCanvas.height = 0;
+  }
+}
+
 export async function generatePageThumbnail(page: ScanPage, maxDim = 180): Promise<string> {
   const canvas = document.createElement('canvas');
   try {
@@ -291,30 +358,26 @@ export async function generatePageThumbnail(page: ScanPage, maxDim = 180): Promi
 export async function generateFilterPreviews(page: ScanPage, maxDim = 96): Promise<Map<FilterPreset, string>> {
   const results = new Map<FilterPreset, string>();
   const decoded = await getDecodedSource(page);
-  // Warp and rotate once at preview size, then style each filter locally without redundant IPC.
-  const base = await processPageAccelerated(
+  const accelerated = await generateFilterPreviewsAccelerated(
     decoded.data,
     decoded.width,
     decoded.height,
     page.corners,
-    maxDim,
-    'original',
-    DEFAULT_ADJUSTMENTS,
     page.rotation,
+    maxDim,
+    page.sourceDataUrl,
   );
   const canvas = document.createElement('canvas');
-  canvas.width = base.width;
-  canvas.height = base.height;
+  canvas.width = accelerated.width;
+  canvas.height = accelerated.height;
   try {
     const ctx = canvas.getContext('2d');
     if (!ctx) return results;
     for (const meta of FILTER_META) {
-      const styled =
-        meta.id === 'original'
-          ? base.data
-          : applyFilterPipeline(base.data, base.width, base.height, meta.id, DEFAULT_ADJUSTMENTS);
+      const styled = accelerated.frames.get(meta.id);
+      if (!styled) continue;
       ctx.putImageData(
-        new ImageData(new Uint8ClampedArray(styled), base.width, base.height),
+        new ImageData(new Uint8ClampedArray(styled), accelerated.width, accelerated.height),
         0,
         0,
       );
@@ -337,6 +400,49 @@ async function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality?: n
   return new Blob([new Uint8Array(bytes)], { type: mime });
 }
 
+/**
+ * Draws a rendered page canvas onto a white paper sheet matching PDF size, orientation, margin, and watermark rules.
+ */
+export function composePageOnSheetCanvas(
+  contentCanvas: HTMLCanvasElement,
+  targetCanvas: HTMLCanvasElement,
+  layout: ExportLayoutOptions,
+  targetMaxDim: number,
+  watermark?: WatermarkOptions,
+): ExportSheetLayout {
+  const sheet = computeExportSheetLayout(
+    contentCanvas.width,
+    contentCanvas.height,
+    layout,
+    targetMaxDim,
+  );
+  targetCanvas.width = sheet.sheetWidthPx;
+  targetCanvas.height = sheet.sheetHeightPx;
+  const ctx = targetCanvas.getContext('2d');
+  if (!ctx) return sheet;
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, sheet.sheetWidthPx, sheet.sheetHeightPx);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(contentCanvas, sheet.drawX, sheet.drawY, sheet.drawWidth, sheet.drawHeight);
+
+  if (watermark?.watermarkEnabled) {
+    ctx.save();
+    ctx.translate(sheet.drawX, sheet.drawY);
+    drawWatermarkOnContext(
+      ctx,
+      sheet.drawWidth,
+      sheet.drawHeight,
+      watermark.watermarkText,
+      watermark.watermarkOpacity,
+      watermark.watermarkTiled,
+    );
+    ctx.restore();
+  }
+  return sheet;
+}
+
 export async function renderPageForPdfExport(
   page: ScanPage,
   pdfOptions: PdfExportOptions,
@@ -347,9 +453,10 @@ export async function renderPageForPdfExport(
       maxDim: 1800,
       watermark: pdfOptions,
     });
-    const dataUrl = canvas.toDataURL('image/jpeg', pdfOptions.jpegQuality);
+    const blob = await canvasToBlob(canvas, 'image/jpeg', pdfOptions.jpegQuality);
+    const jpegBytes = new Uint8Array(await blob.arrayBuffer());
     return {
-      jpegBytes: dataUrlToUint8Array(dataUrl),
+      jpegBytes,
       pixelWidth: dims.width,
       pixelHeight: dims.height,
     };
@@ -365,28 +472,139 @@ export async function renderPageToImageBlob(
   options: {
     maxDim?: number;
     quality: number;
+    layout: ExportLayoutOptions;
     watermark?: WatermarkOptions;
   },
 ): Promise<{ blob: Blob; bytes: Uint8Array; width: number; height: number }> {
-  const canvas = document.createElement('canvas');
+  const maxDim = options.maxDim ?? 1800;
+  const contentCanvas = document.createElement('canvas');
+  const sheetCanvas = document.createElement('canvas');
   try {
-    const dims = await renderProcessedPage(page, canvas, {
-      maxDim: options.maxDim ?? 1800,
-      watermark: options.watermark,
-    });
+    const contentDims = await renderProcessedPage(page, contentCanvas, { maxDim });
+    const prelim = computeExportSheetLayout(
+      contentDims.width,
+      contentDims.height,
+      options.layout,
+      maxDim,
+    );
     const mime = getFormatMime(format);
     const qualityArg = format === 'png' ? undefined : options.quality;
-    const blob = await canvasToBlob(canvas, mime, qualityArg);
+
+    if (
+      prelim.isIdentity &&
+      prelim.sheetWidthPx === contentDims.width &&
+      prelim.sheetHeightPx === contentDims.height
+    ) {
+      if (options.watermark?.watermarkEnabled) {
+        const ctx = contentCanvas.getContext('2d');
+        if (ctx) {
+          drawWatermarkOnContext(
+            ctx,
+            contentDims.width,
+            contentDims.height,
+            options.watermark.watermarkText,
+            options.watermark.watermarkOpacity,
+            options.watermark.watermarkTiled,
+          );
+        }
+      }
+      const blob = await canvasToBlob(contentCanvas, mime, qualityArg);
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      return { blob, bytes, width: contentDims.width, height: contentDims.height };
+    }
+
+    const composed = composePageOnSheetCanvas(
+      contentCanvas,
+      sheetCanvas,
+      options.layout,
+      maxDim,
+      options.watermark,
+    );
+    const blob = await canvasToBlob(sheetCanvas, mime, qualityArg);
     const bytes = new Uint8Array(await blob.arrayBuffer());
     return {
       blob,
       bytes,
-      width: dims.width,
-      height: dims.height,
+      width: composed.sheetWidthPx,
+      height: composed.sheetHeightPx,
     };
   } finally {
-    canvas.width = 0;
-    canvas.height = 0;
+    contentCanvas.width = 0;
+    contentCanvas.height = 0;
+    sheetCanvas.width = 0;
+    sheetCanvas.height = 0;
+  }
+}
+
+/**
+ * Stitches pre-rendered content canvases onto configured paper sheets in one vertical preview canvas.
+ */
+export function renderStitchedPreviewCanvas(
+  contentCanvases: ReadonlyArray<HTMLCanvasElement>,
+  targetCanvas: HTMLCanvasElement,
+  layout: ExportLayoutOptions,
+  watermark?: WatermarkOptions,
+  perPageMaxDim = 360,
+): { width: number; height: number } {
+  if (contentCanvases.length === 0) {
+    targetCanvas.width = 0;
+    targetCanvas.height = 0;
+    return { width: 0, height: 0 };
+  }
+
+  const sheets: Array<{ canvas: HTMLCanvasElement; width: number; height: number }> = [];
+  const gapPx = 8;
+  try {
+    for (const item of contentCanvases) {
+      const sheetCanvas = document.createElement('canvas');
+      const composed = composePageOnSheetCanvas(
+        item,
+        sheetCanvas,
+        layout,
+        perPageMaxDim,
+        watermark,
+      );
+      sheets.push({
+        canvas: sheetCanvas,
+        width: composed.sheetWidthPx,
+        height: composed.sheetHeightPx,
+      });
+    }
+
+    const outWidth = Math.max(...sheets.map((s) => s.width));
+    const scaledHeights = sheets.map((s) =>
+      Math.max(1, Math.round(s.height * (outWidth / Math.max(1, s.width)))),
+    );
+    const outHeight =
+      scaledHeights.reduce((acc, h) => acc + h, 0) + gapPx * Math.max(0, sheets.length - 1);
+
+    targetCanvas.width = outWidth;
+    targetCanvas.height = outHeight;
+    const ctx = targetCanvas.getContext('2d');
+    if (!ctx) return { width: outWidth, height: outHeight };
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, outWidth, outHeight);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    let y = 0;
+    for (let i = 0; i < sheets.length; i++) {
+      const drawH = scaledHeights[i];
+      ctx.drawImage(sheets[i].canvas, 0, y, outWidth, drawH);
+      y += drawH;
+      if (i < sheets.length - 1) {
+        ctx.fillStyle = '#E6D9C2';
+        ctx.fillRect(0, y, outWidth, gapPx);
+        y += gapPx;
+      }
+    }
+    return { width: outWidth, height: outHeight };
+  } finally {
+    for (const s of sheets) {
+      s.canvas.width = 0;
+      s.canvas.height = 0;
+    }
   }
 }
 
@@ -395,10 +613,11 @@ export async function renderPagesToLongImageBlob(
   format: ImageExportFormat,
   options: {
     quality: number;
+    layout: ExportLayoutOptions;
     gapPx?: number;
     watermark?: WatermarkOptions;
   },
-): Promise<Blob> {
+): Promise<{ blob: Blob; width: number; height: number }> {
   if (pages.length === 0) {
     throw new Error('No pages to stitch.');
   }
@@ -409,14 +628,26 @@ export async function renderPagesToLongImageBlob(
 
   try {
     for (const page of pages) {
-      const c = document.createElement('canvas');
-      rendered.push({ canvas: c, width: 0, height: 0 });
-      const dims = await renderProcessedPage(page, c, {
-        maxDim: perPageMaxDim,
-        watermark: options.watermark,
-      });
-      rendered[rendered.length - 1].width = dims.width;
-      rendered[rendered.length - 1].height = dims.height;
+      const contentCanvas = document.createElement('canvas');
+      const sheetCanvas = document.createElement('canvas');
+      rendered.push({ canvas: sheetCanvas, width: 0, height: 0 });
+      try {
+        await renderProcessedPage(page, contentCanvas, {
+          maxDim: perPageMaxDim,
+        });
+        const composed = composePageOnSheetCanvas(
+          contentCanvas,
+          sheetCanvas,
+          options.layout,
+          perPageMaxDim,
+          options.watermark,
+        );
+        rendered[rendered.length - 1].width = composed.sheetWidthPx;
+        rendered[rendered.length - 1].height = composed.sheetHeightPx;
+      } finally {
+        contentCanvas.width = 0;
+        contentCanvas.height = 0;
+      }
     }
 
     const baseWidth = Math.min(1600, Math.max(...rendered.map((item) => item.width)));
@@ -461,7 +692,8 @@ export async function renderPagesToLongImageBlob(
 
       const mime = getFormatMime(format);
       const qualityArg = format === 'png' ? undefined : options.quality;
-      return await canvasToBlob(sheet, mime, qualityArg);
+      const blob = await canvasToBlob(sheet, mime, qualityArg);
+      return { blob, width: outWidth, height: outHeight };
     } finally {
       sheet.width = 0;
       sheet.height = 0;

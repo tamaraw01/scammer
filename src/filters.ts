@@ -19,7 +19,7 @@ interface BgField {
   data: Uint8Array;
   w: number;
   h: number;
-  downsampled: boolean;
+  scale: number;
 }
 
 // Monotonic deque scans a 1D strided line in O(len) time regardless of filter radius.
@@ -83,25 +83,37 @@ function morphExtrema2d(
 }
 
 function estimateBgField(plane: Uint8Array, w: number, h: number, baseRadius: number): BgField {
-  if (w >= 380 && h >= 380) {
-    const dw = Math.ceil(w / 2);
-    const dh = Math.ceil(h / 2);
+  const maxDim = Math.max(w, h);
+  const scale = maxDim < 380 || w < 4 || h < 4 ? 1 : maxDim < 900 ? 2 : maxDim < 1400 ? 3 : 4;
+
+  if (scale > 1) {
+    const dw = Math.ceil(w / scale);
+    const dh = Math.ceil(h / scale);
     const ds = new Uint8Array(dw * dh);
     for (let dy = 0; dy < dh; dy++) {
-      const y0 = dy * 2;
-      const y1 = Math.min(h - 1, y0 + 1);
+      const yStart = dy * scale;
+      const yEnd = Math.min(h, yStart + scale);
       for (let dx = 0; dx < dw; dx++) {
-        const x0 = dx * 2;
-        const x1 = Math.min(w - 1, x0 + 1);
-        ds[dy * dw + dx] = ((plane[y0 * w + x0] + plane[y0 * w + x1] + plane[y1 * w + x0] + plane[y1 * w + x1]) / 4) | 0;
+        const xStart = dx * scale;
+        const xEnd = Math.min(w, xStart + scale);
+        let sum = 0;
+        let count = 0;
+        for (let y = yStart; y < yEnd; y++) {
+          const rowOff = y * w;
+          for (let x = xStart; x < xEnd; x++) {
+            sum += plane[rowOff + x];
+            count++;
+          }
+        }
+        ds[dy * dw + dx] = (sum / Math.max(1, count)) | 0;
       }
     }
     const tmp = new Uint8Array(dw * dh);
     const dq = new Int32Array(Math.max(dw, dh));
-    const rDs = Math.max(4, Math.floor(baseRadius / 2));
+    const rDs = Math.max(4, Math.floor(baseRadius / scale));
     const dilated = morphExtrema2d(ds, dw, dh, rDs, true, tmp, dq);
     const closed = morphExtrema2d(dilated, dw, dh, rDs, false, tmp, dq);
-    return { data: closed, w: dw, h: dh, downsampled: true };
+    return { data: closed, w: dw, h: dh, scale };
   }
 
   const tmp = new Uint8Array(w * h);
@@ -109,15 +121,16 @@ function estimateBgField(plane: Uint8Array, w: number, h: number, baseRadius: nu
   const r = Math.max(4, baseRadius);
   const dilated = morphExtrema2d(plane, w, h, r, true, tmp, dq);
   const closed = morphExtrema2d(dilated, w, h, r, false, tmp, dq);
-  return { data: closed, w, h, downsampled: false };
+  return { data: closed, w, h, scale: 1 };
 }
 
 function sampleBgField(bg: BgField, x: number, y: number): number {
-  if (!bg.downsampled) {
+  if (bg.scale <= 1) {
     return bg.data[y * bg.w + x];
   }
-  const fx = Math.max(0, Math.min(bg.w - 1, (x - 0.5) * 0.5));
-  const fy = Math.max(0, Math.min(bg.h - 1, (y - 0.5) * 0.5));
+  const invScale = 1 / bg.scale;
+  const fx = Math.max(0, Math.min(bg.w - 1, (x + 0.5) * invScale - 0.5));
+  const fy = Math.max(0, Math.min(bg.h - 1, (y + 0.5) * invScale - 0.5));
   const x0 = fx | 0;
   const y0 = fy | 0;
   const x1 = Math.min(bg.w - 1, x0 + 1);
@@ -314,11 +327,15 @@ export function applyFilterPipeline(
     const brightOffset = adj.brightness * 1.4;
     const c = (adj.contrast / 50) * 128;
     const factor = (259 * (c + 255)) / (255 * (259 - c));
+    const lut = new Uint8Array(256);
+    for (let v = 0; v < 256; v++) {
+      lut[v] = clampByte(factor * (v + brightOffset - 128) + 128);
+    }
     for (let i = 0; i < pixelCount; i++) {
       const idx = i * 4;
-      out[idx] = clampByte(factor * (out[idx] + brightOffset - 128) + 128);
-      out[idx + 1] = clampByte(factor * (out[idx + 1] + brightOffset - 128) + 128);
-      out[idx + 2] = clampByte(factor * (out[idx + 2] + brightOffset - 128) + 128);
+      out[idx] = lut[out[idx]];
+      out[idx + 1] = lut[out[idx + 1]];
+      out[idx + 2] = lut[out[idx + 2]];
     }
   }
 

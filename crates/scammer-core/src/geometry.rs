@@ -381,11 +381,15 @@ pub fn warp_perspective(
 
     for dy in 0..out_h {
         let dy_f = dy as f64;
+        let row_x = h[1] * dy_f + h[2];
+        let row_y = h[4] * dy_f + h[5];
+        let row_d = h[7] * dy_f + 1.0;
+        let out_row_base = (dy * out_w) as usize;
         for dx in 0..out_w {
             let dx_f = dx as f64;
-            let denom = h[6] * dx_f + h[7] * dy_f + 1.0;
-            let sx = (h[0] * dx_f + h[1] * dy_f + h[2]) / denom;
-            let sy = (h[3] * dx_f + h[4] * dy_f + h[5]) / denom;
+            let inv_d = 1.0 / (h[6] * dx_f + row_d);
+            let sx = (h[0] * dx_f + row_x) * inv_d;
+            let sy = (h[3] * dx_f + row_y) * inv_d;
 
             let x0 = (sx.floor() as isize).clamp(0, sw_i - 1) as usize;
             let y0 = (sy.floor() as isize).clamp(0, sh_i - 1) as usize;
@@ -404,22 +408,25 @@ pub fn warp_perspective(
             let w01 = (1.0 - fx) * fy;
             let w11 = fx * fy;
 
-            let out_idx = ((dy * out_w + dx) * 4) as usize;
+            let out_idx = (out_row_base + dx as usize) * 4;
             out[out_idx] = (src_rgba[i00] as f32 * w00
                 + src_rgba[i10] as f32 * w10
                 + src_rgba[i01] as f32 * w01
-                + src_rgba[i11] as f32 * w11)
-                .round() as u8;
+                + src_rgba[i11] as f32 * w11
+                + 0.5)
+                .clamp(0.0, 255.0) as u8;
             out[out_idx + 1] = (src_rgba[i00 + 1] as f32 * w00
                 + src_rgba[i10 + 1] as f32 * w10
                 + src_rgba[i01 + 1] as f32 * w01
-                + src_rgba[i11 + 1] as f32 * w11)
-                .round() as u8;
+                + src_rgba[i11 + 1] as f32 * w11
+                + 0.5)
+                .clamp(0.0, 255.0) as u8;
             out[out_idx + 2] = (src_rgba[i00 + 2] as f32 * w00
                 + src_rgba[i10 + 2] as f32 * w10
                 + src_rgba[i01 + 2] as f32 * w01
-                + src_rgba[i11 + 2] as f32 * w11)
-                .round() as u8;
+                + src_rgba[i11 + 2] as f32 * w11
+                + 0.5)
+                .clamp(0.0, 255.0) as u8;
             out[out_idx + 3] = 255;
         }
     }

@@ -22,7 +22,6 @@ function stripWebAssetsForNativeTauri(): Plugin {
         'sw.js',
         'manifest.webmanifest',
         'icons',
-        'wasm',
       ]) {
         const target = resolve(distDir, rel);
         if (existsSync(target)) {

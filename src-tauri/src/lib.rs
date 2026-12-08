@@ -251,7 +251,7 @@ fn format_saved_location(file_path: &FilePath, fallback_name: &str) -> String {
 }
 
 #[tauri::command]
-fn detect_corners_native(request: Request<'_>) -> Result<DetectCornersDto, String> {
+async fn detect_corners_native(request: Request<'_>) -> Result<DetectCornersDto, String> {
     let (rgba, width, height): (Vec<u8>, u32, u32) = match request.body() {
         InvokeBody::Raw(bytes) => {
             let w: u32 = header_str(&request, "x-width")?
@@ -281,18 +281,22 @@ fn detect_corners_native(request: Request<'_>) -> Result<DetectCornersDto, Strin
         }
     };
 
-    let (corners, confidence) = detect_document_corners(&rgba, width, height);
-    Ok(DetectCornersDto {
-        corners: corners.map(|p| PointDto { x: p.x, y: p.y }),
-        confidence: match confidence {
-            DetectionConfidence::Detected => "detected",
-            DetectionConfidence::Fallback => "fallback",
-        },
+    tauri::async_runtime::spawn_blocking(move || {
+        let (corners, confidence) = detect_document_corners(&rgba, width, height);
+        DetectCornersDto {
+            corners: corners.map(|p| PointDto { x: p.x, y: p.y }),
+            confidence: match confidence {
+                DetectionConfidence::Detected => "detected",
+                DetectionConfidence::Fallback => "fallback",
+            },
+        }
     })
+    .await
+    .map_err(|e| format!("Corner detection task failed: {e}"))
 }
 
 #[tauri::command]
-fn process_page_native(request: Request<'_>) -> Result<Response, String> {
+async fn process_page_native(request: Request<'_>) -> Result<Response, String> {
     let (rgba, params): (Vec<u8>, ProcessPageParamsDto) = match request.body() {
         InvokeBody::Raw(bytes) => {
             let raw_params = header_str(&request, "x-params")?;
@@ -315,41 +319,47 @@ fn process_page_native(request: Request<'_>) -> Result<Response, String> {
         }
     };
 
-    let preset = FilterPreset::from_str_id(&params.preset)
-        .ok_or_else(|| format!("Unsupported filter preset: {}", params.preset))?;
-    let quad = [
-        Point::new(params.quad[0].x, params.quad[0].y),
-        Point::new(params.quad[1].x, params.quad[1].y),
-        Point::new(params.quad[2].x, params.quad[2].y),
-        Point::new(params.quad[3].x, params.quad[3].y),
-    ];
-    let adj = Adjustments {
-        brightness: params.adj.brightness,
-        contrast: params.adj.contrast,
-        sharpness: params.adj.sharpness,
-    };
+    let out = tauri::async_runtime::spawn_blocking(move || {
+        let preset = FilterPreset::from_str_id(&params.preset)
+            .ok_or_else(|| format!("Unsupported filter preset: {}", params.preset))?;
+        let quad = [
+            Point::new(params.quad[0].x, params.quad[0].y),
+            Point::new(params.quad[1].x, params.quad[1].y),
+            Point::new(params.quad[2].x, params.quad[2].y),
+            Point::new(params.quad[3].x, params.quad[3].y),
+        ];
+        let adj = Adjustments {
+            brightness: params.adj.brightness,
+            contrast: params.adj.contrast,
+            sharpness: params.adj.sharpness,
+        };
 
-    let res = scammer_core::process_page_rgba(
-        &rgba,
-        params.src_w,
-        params.src_h,
-        quad,
-        params.max_dim,
-        preset,
-        adj,
-        params.rotation,
-    )
-    .map_err(|e| e.to_string())?;
+        let res = scammer_core::process_page_rgba(
+            &rgba,
+            params.src_w,
+            params.src_h,
+            quad,
+            params.max_dim,
+            preset,
+            adj,
+            params.rotation,
+        )
+        .map_err(|e| e.to_string())?;
 
-    let mut out = Vec::with_capacity(8 + res.data.len());
-    out.extend_from_slice(&res.width.to_le_bytes());
-    out.extend_from_slice(&res.height.to_le_bytes());
-    out.extend_from_slice(&res.data);
+        let mut buf = Vec::with_capacity(8 + res.data.len());
+        buf.extend_from_slice(&res.width.to_le_bytes());
+        buf.extend_from_slice(&res.height.to_le_bytes());
+        buf.extend_from_slice(&res.data);
+        Ok::<Vec<u8>, String>(buf)
+    })
+    .await
+    .map_err(|e| format!("Process task failed: {e}"))??;
+
     Ok(Response::new(out))
 }
 
 #[tauri::command]
-fn export_pdf_native(request: Request<'_>) -> Result<Response, String> {
+async fn export_pdf_native(request: Request<'_>) -> Result<Response, String> {
     let pack = match request.body() {
         InvokeBody::Raw(bytes) => bytes.clone(),
         InvokeBody::Json(val) => {
@@ -361,7 +371,12 @@ fn export_pdf_native(request: Request<'_>) -> Result<Response, String> {
         }
     };
 
-    let pdf_bytes = export_pages_to_pdf_from_pack(&pack).map_err(|e| e.to_string())?;
+    let pdf_bytes = tauri::async_runtime::spawn_blocking(move || {
+        export_pages_to_pdf_from_pack(&pack).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("PDF export task failed: {e}"))??;
+
     Ok(Response::new(pdf_bytes))
 }
 

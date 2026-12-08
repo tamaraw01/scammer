@@ -122,6 +122,20 @@ describe('rustEngine (compiled scammer_wasm.wasm)', () => {
       expect(pos).toBeGreaterThan(0);
       expect(text).toContain(`${String(pos).padStart(10, '0')} 00000 n `);
     }
+
+    const f4Pdf = await exportPagesToPdfAccelerated(
+      [{ jpegBytes: fakeJpeg, pixelWidth: 800, pixelHeight: 1200 }],
+      { ...DEFAULT_PDF_OPTIONS, pageSize: 'f4', orientation: 'portrait', marginPt: 0 },
+    );
+    const f4Text = new TextDecoder('latin1').decode(f4Pdf);
+    expect(f4Text).toContain('/MediaBox [0 0 610 935]');
+
+    const legalPdf = await exportPagesToPdfAccelerated(
+      [{ jpegBytes: fakeJpeg, pixelWidth: 800, pixelHeight: 1200 }],
+      { ...DEFAULT_PDF_OPTIONS, pageSize: 'legal', orientation: 'landscape', marginPt: 72 },
+    );
+    const legalText = new TextDecoder('latin1').decode(legalPdf);
+    expect(legalText).toContain('/MediaBox [0 0 1008 612]');
   });
 
   it('measures 1000x1400 Smart HD pipeline timing (WASM vs TS)', async () => {

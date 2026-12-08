@@ -6,6 +6,15 @@ pub enum PdfPageSize {
     Auto = 0,
     A4 = 1,
     Letter = 2,
+    Legal = 3,
+    F4 = 4,
+    A5 = 5,
+    A3 = 6,
+    B5 = 7,
+    Executive = 8,
+    A6 = 9,
+    Photo4x6 = 10,
+    Square = 11,
 }
 
 impl PdfPageSize {
@@ -14,6 +23,15 @@ impl PdfPageSize {
             0 => Some(Self::Auto),
             1 => Some(Self::A4),
             2 => Some(Self::Letter),
+            3 => Some(Self::Legal),
+            4 => Some(Self::F4),
+            5 => Some(Self::A5),
+            6 => Some(Self::A3),
+            7 => Some(Self::B5),
+            8 => Some(Self::Executive),
+            9 => Some(Self::A6),
+            10 => Some(Self::Photo4x6),
+            11 => Some(Self::Square),
             _ => None,
         }
     }
@@ -72,6 +90,15 @@ pub fn resolve_pdf_page_dimensions(pixel_width: u32, pixel_height: u32, options:
     let (base_w, base_h) = match options.page_size {
         PdfPageSize::A4 => (595u32, 842u32),
         PdfPageSize::Letter => (612u32, 792u32),
+        PdfPageSize::Legal => (612u32, 1008u32),
+        PdfPageSize::F4 => (610u32, 935u32),
+        PdfPageSize::A5 => (420u32, 595u32),
+        PdfPageSize::A3 => (842u32, 1191u32),
+        PdfPageSize::B5 => (499u32, 709u32),
+        PdfPageSize::Executive => (522u32, 756u32),
+        PdfPageSize::A6 => (298u32, 420u32),
+        PdfPageSize::Photo4x6 => (288u32, 432u32),
+        PdfPageSize::Square => (600u32, 600u32),
         PdfPageSize::Auto => unreachable!(),
     };
     let use_landscape =
@@ -303,5 +330,70 @@ mod tests {
         let pdf = export_pages_to_pdf_from_pack(&pack).expect("pack valid");
         let text = String::from_utf8_lossy(&pdf);
         assert!(text.contains("/MediaBox [0 0 612 792]"));
+    }
+
+    #[test]
+    fn resolves_all_expanded_page_sizes_and_zero_or_wide_margins() {
+        let cases = [
+            (PdfPageSize::F4, 610, 935),
+            (PdfPageSize::Legal, 612, 1008),
+            (PdfPageSize::A5, 420, 595),
+            (PdfPageSize::A3, 842, 1191),
+            (PdfPageSize::B5, 499, 709),
+            (PdfPageSize::Executive, 522, 756),
+            (PdfPageSize::A6, 298, 420),
+            (PdfPageSize::Photo4x6, 288, 432),
+            (PdfPageSize::Square, 600, 600),
+        ];
+
+        for (size, expected_w, expected_h) in cases {
+            let dims_portrait = resolve_pdf_page_dimensions(
+                800,
+                1200,
+                PdfOptions {
+                    page_size: size,
+                    orientation: PdfOrientation::Auto,
+                    margin_pt: 0,
+                },
+            );
+            assert_eq!(dims_portrait, (expected_w, expected_h));
+
+            let dims_landscape = resolve_pdf_page_dimensions(
+                800,
+                1200,
+                PdfOptions {
+                    page_size: size,
+                    orientation: PdfOrientation::Landscape,
+                    margin_pt: 72,
+                },
+            );
+            assert_eq!(dims_landscape, (expected_h, expected_w));
+        }
+
+        let auto_dims = resolve_pdf_page_dimensions(
+            1500,
+            1000,
+            PdfOptions {
+                page_size: PdfPageSize::Auto,
+                orientation: PdfOrientation::Auto,
+                margin_pt: 0,
+            },
+        );
+        assert_eq!(auto_dims, (720, 480));
+
+        let fake_jpeg = [0xffu8, 0xd8, 0xff, 0xd9];
+        let mut pack = Vec::new();
+        pack.extend_from_slice(&1u32.to_le_bytes());
+        pack.push(PdfPageSize::F4 as u8);
+        pack.push(PdfOrientation::Auto as u8);
+        pack.extend_from_slice(&72u16.to_le_bytes());
+        pack.extend_from_slice(&800u32.to_le_bytes());
+        pack.extend_from_slice(&1200u32.to_le_bytes());
+        pack.extend_from_slice(&(fake_jpeg.len() as u32).to_le_bytes());
+        pack.extend_from_slice(&fake_jpeg);
+
+        let f4_pdf = export_pages_to_pdf_from_pack(&pack).expect("f4 pack valid");
+        let f4_text = String::from_utf8_lossy(&f4_pdf);
+        assert!(f4_text.contains("/MediaBox [0 0 610 935]"));
     }
 }

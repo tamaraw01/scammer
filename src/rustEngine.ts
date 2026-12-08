@@ -1,7 +1,17 @@
 import { applyFilterPipeline, rotateRgba } from './filters';
 import { computeOutputDimensions, detectDocumentCorners, warpPerspective } from './geometry';
 import { exportPagesToPdf, type RenderedPdfPage } from './pdfExporter';
-import type { Adjustments, FilterPreset, PdfExportOptions, Point, Quad, Rotation } from './types';
+import {
+  DEFAULT_ADJUSTMENTS,
+  FILTER_META,
+  type Adjustments,
+  type FilterPreset,
+  type PdfExportOptions,
+  type PdfPageSize,
+  type Point,
+  type Quad,
+  type Rotation,
+} from './types';
 
 export type RustEngineKind = 'rust-native' | 'rust-wasm' | 'ts-fallback';
 
@@ -34,6 +44,30 @@ interface WasmExports {
     sharpness: number,
     rotation: number,
   ): number;
+  warp_rotate_rgba(
+    ptr: number,
+    srcW: number,
+    srcH: number,
+    tlX: number,
+    tlY: number,
+    trX: number,
+    trY: number,
+    brX: number,
+    brY: number,
+    blX: number,
+    blY: number,
+    maxDim: number,
+    rotation: number,
+  ): number;
+  apply_preset_rgba(ptr: number, width: number, height: number, preset: number): number;
+  apply_adjustments_rgba(
+    ptr: number,
+    width: number,
+    height: number,
+    brightness: number,
+    contrast: number,
+    sharpness: number,
+  ): number;
   export_pdf_pack(ptr: number, len: number): number;
 }
 
@@ -57,12 +91,36 @@ const PRESET_TO_CODE: Record<FilterPreset, number> = {
   sharpen: 8,
 };
 
-const PAGE_SIZE_CODE = { auto: 0, a4: 1, letter: 2 } as const;
+const PAGE_SIZE_CODE: Record<PdfPageSize, number> = {
+  auto: 0,
+  a4: 1,
+  letter: 2,
+  legal: 3,
+  f4: 4,
+  a5: 5,
+  a3: 6,
+  b5: 7,
+  executive: 8,
+  a6: 9,
+  photo_4x6: 10,
+  square: 11,
+};
 const ORIENTATION_CODE = { auto: 0, portrait: 1, landscape: 2 } as const;
 
 let activeKind: RustEngineKind = 'ts-fallback';
 let wasmExports: WasmExports | null = null;
 let initPromise: Promise<RustEngineKind> | null = null;
+
+interface WorkerPendingCall {
+  resolve: (value: unknown) => void;
+  reject: (reason: Error) => void;
+}
+
+let worker: Worker | null = null;
+let workerReady = false;
+let workerSeq = 0;
+const pendingWorkerCalls = new Map<number, WorkerPendingCall>();
+const workerKnownSources: string[] = [];
 
 export type NativeSaveMode = 'pick' | 'quick';
 
@@ -126,44 +184,136 @@ function toUint8ArrayResponse(resp: unknown): Uint8Array {
   throw new Error('Unexpected binary IPC response format');
 }
 
-async function loadWasmModule(): Promise<WasmExports | null> {
-  if (typeof WebAssembly === 'undefined') return null;
+function markWorkerSourceKnown(key?: string): void {
+  if (!key) return;
+  const idx = workerKnownSources.indexOf(key);
+  if (idx >= 0) workerKnownSources.splice(idx, 1);
+  workerKnownSources.push(key);
+  while (workerKnownSources.length > 2) {
+    workerKnownSources.shift();
+  }
+}
+
+function forgetWorkerSource(key?: string): void {
+  if (!key) return;
+  const idx = workerKnownSources.indexOf(key);
+  if (idx >= 0) workerKnownSources.splice(idx, 1);
+}
+
+function isWorkerSourceKnown(key?: string): key is string {
+  return Boolean(key && workerKnownSources.includes(key));
+}
+
+function teardownWorker(reason?: string): void {
+  const err = new Error(reason || 'WASM worker terminated');
+  for (const pending of pendingWorkerCalls.values()) {
+    pending.reject(err);
+  }
+  pendingWorkerCalls.clear();
+  workerKnownSources.length = 0;
+  workerReady = false;
+  if (worker) {
+    worker.terminate();
+    worker = null;
+  }
+}
+
+function callWorker<T>(payload: Record<string, unknown>, transfer: Transferable[] = []): Promise<T> {
+  if (!worker) {
+    return Promise.reject(new Error('Worker unavailable'));
+  }
+  const id = ++workerSeq;
+  return new Promise<T>((resolve, reject) => {
+    pendingWorkerCalls.set(id, {
+      resolve: resolve as (v: unknown) => void,
+      reject,
+    });
+    try {
+      worker!.postMessage({ ...payload, id }, transfer);
+    } catch (err) {
+      pendingWorkerCalls.delete(id);
+      reject(err instanceof Error ? err : new Error(String(err)));
+    }
+  });
+}
+
+async function startWasmWorker(wasmBytes: ArrayBuffer): Promise<boolean> {
+  if (typeof window === 'undefined' || typeof Worker === 'undefined') {
+    return false;
+  }
+
+  let candidate: Worker;
+  try {
+    candidate = new Worker(new URL('./engineWorker.ts', import.meta.url), { type: 'module' });
+  } catch {
+    return false;
+  }
+
+  worker = candidate;
+  workerReady = false;
+
+  candidate.addEventListener('message', (event: MessageEvent<{ id: number; ok: boolean; error?: string }>) => {
+    const data = event.data;
+    const pending = pendingWorkerCalls.get(data.id);
+    if (!pending) return;
+    pendingWorkerCalls.delete(data.id);
+    if (data.ok) {
+      pending.resolve(data);
+    } else {
+      pending.reject(new Error(data.error || 'Worker operation failed'));
+    }
+  });
+
+  candidate.addEventListener('error', (e) => {
+    teardownWorker(e.message || 'Worker error');
+  });
+
+  candidate.addEventListener('messageerror', () => {
+    teardownWorker('Worker message serialization error');
+  });
 
   try {
-    const nodeProc = (globalThis as unknown as { process?: { versions?: { node?: string }; cwd(): string } }).process;
-    if (typeof window === 'undefined' && nodeProc?.versions?.node) {
-      const nodeFsMod = 'node:fs/promises';
-      const nodePathMod = 'node:path';
-      const fs = await import(/* @vite-ignore */ nodeFsMod);
-      const path = await import(/* @vite-ignore */ nodePathMod);
-      const wasmPath = path.resolve(nodeProc.cwd(), 'public', 'wasm', 'scammer_wasm.wasm');
-      const wasmBytes = await fs.readFile(wasmPath);
-      const instantiated = await WebAssembly.instantiate(wasmBytes);
-      return instantiated.instance.exports as unknown as WasmExports;
-    }
+    const copy = wasmBytes.slice(0);
+    await Promise.race([
+      callWorker({ op: 'init', wasmBytes: copy }, [copy]),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Worker init timeout')), 5000)),
+    ]);
+    workerReady = true;
+    return true;
+  } catch {
+    teardownWorker('Worker init failed');
+    return false;
+  }
+}
 
-    if (typeof fetch !== 'function') return null;
-    const envBase =
-      typeof import.meta !== 'undefined' && (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL;
-    const base = envBase || './';
-    const wasmUrl = `${base.endsWith('/') ? base : `${base}/`}wasm/scammer_wasm.wasm`;
-
-    if (typeof WebAssembly.instantiateStreaming === 'function') {
-      try {
-        const res = await fetch(wasmUrl);
-        if (res.ok) {
-          const instantiated = await WebAssembly.instantiateStreaming(res);
-          return instantiated.instance.exports as unknown as WasmExports;
-        }
-      } catch {
-        // Retry with ArrayBuffer instantiation when response lacks application/wasm MIME.
-      }
-    }
-
+async function fetchBrowserWasmBytes(): Promise<ArrayBuffer | null> {
+  if (typeof fetch !== 'function') return null;
+  const envBase =
+    typeof import.meta !== 'undefined' && (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL;
+  const base = envBase || './';
+  const wasmUrl = `${base.endsWith('/') ? base : `${base}/`}wasm/scammer_wasm.wasm`;
+  try {
     const res = await fetch(wasmUrl);
     if (!res.ok) return null;
-    const bytes = await res.arrayBuffer();
-    const instantiated = await WebAssembly.instantiate(bytes);
+    return await res.arrayBuffer();
+  } catch {
+    return null;
+  }
+}
+
+async function loadWasmInNode(): Promise<WasmExports | null> {
+  if (typeof WebAssembly === 'undefined') return null;
+  const nodeProc = (globalThis as unknown as { process?: { versions?: { node?: string }; cwd(): string } }).process;
+  if (typeof window !== 'undefined' || !nodeProc?.versions?.node) return null;
+
+  try {
+    const nodeFsMod = 'node:fs/promises';
+    const nodePathMod = 'node:path';
+    const fs = await import(/* @vite-ignore */ nodeFsMod);
+    const path = await import(/* @vite-ignore */ nodePathMod);
+    const wasmPath = path.resolve(nodeProc.cwd(), 'public', 'wasm', 'scammer_wasm.wasm');
+    const wasmBytes = await fs.readFile(wasmPath);
+    const instantiated = await WebAssembly.instantiate(wasmBytes);
     return instantiated.instance.exports as unknown as WasmExports;
   } catch {
     return null;
@@ -174,16 +324,40 @@ export async function initRustEngine(): Promise<RustEngineKind> {
   if (initPromise) return initPromise;
 
   initPromise = (async () => {
+    const nodeExports = await loadWasmInNode();
+    if (nodeExports && typeof nodeExports.process_page_rgba === 'function') {
+      wasmExports = nodeExports;
+      activeKind = 'rust-wasm';
+      return activeKind;
+    }
+
+    if (typeof WebAssembly !== 'undefined') {
+      const bytes = await fetchBrowserWasmBytes();
+      if (bytes) {
+        const started = await startWasmWorker(bytes);
+        if (started) {
+          activeKind = 'rust-wasm';
+          return activeKind;
+        }
+        try {
+          const instantiated = await WebAssembly.instantiate(bytes);
+          const exports = instantiated.instance.exports as unknown as WasmExports;
+          if (typeof exports.process_page_rgba === 'function') {
+            wasmExports = exports;
+            activeKind = 'rust-wasm';
+            return activeKind;
+          }
+        } catch {
+          // Fall through cleanly below.
+        }
+      }
+    }
+
     if (getTauriInternals()) {
       activeKind = 'rust-native';
       return activeKind;
     }
-    const exports = await loadWasmModule();
-    if (exports && typeof exports.process_page_rgba === 'function') {
-      wasmExports = exports;
-      activeKind = 'rust-wasm';
-      return activeKind;
-    }
+
     activeKind = 'ts-fallback';
     return activeKind;
   })();
@@ -195,7 +369,33 @@ export function getActiveEngineKind(): RustEngineKind {
   return activeKind;
 }
 
+export function clearEngineCaches(keepKeys?: ReadonlySet<string>): void {
+  if (!keepKeys || keepKeys.size === 0) {
+    workerKnownSources.length = 0;
+  } else {
+    for (let i = workerKnownSources.length - 1; i >= 0; i--) {
+      if (!keepKeys.has(workerKnownSources[i])) {
+        workerKnownSources.splice(i, 1);
+      }
+    }
+  }
+
+  if (worker && workerReady) {
+    const id = ++workerSeq;
+    try {
+      worker.postMessage({
+        id,
+        op: 'clearCache',
+        keepKeys: keepKeys ? Array.from(keepKeys) : undefined,
+      });
+    } catch {
+      // Ignore closed worker state.
+    }
+  }
+}
+
 export function resetRustEngineForTest(): void {
+  teardownWorker('Reset for test');
   activeKind = 'ts-fallback';
   wasmExports = null;
   initPromise = null;
@@ -227,6 +427,21 @@ export async function detectDocumentCornersAccelerated(
 ): Promise<{ corners: Quad; confidence: 'detected' | 'fallback' }> {
   await initRustEngine();
   const raw = new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength);
+
+  if (activeKind === 'rust-wasm' && worker && workerReady) {
+    try {
+      const copy = raw.slice();
+      const res = await callWorker<{ corners: Quad; confidence: 'detected' | 'fallback' }>(
+        { op: 'detectCorners', buffer: copy.buffer, width, height },
+        [copy.buffer],
+      );
+      if (res?.corners?.length === 4) {
+        return { corners: res.corners, confidence: res.confidence };
+      }
+    } catch {
+      // Fall back to main-thread WASM or TS detector cleanly.
+    }
+  }
 
   const tauri = getTauriInternals();
   if (activeKind === 'rust-native' && tauri) {
@@ -284,6 +499,39 @@ export async function detectDocumentCornersAccelerated(
   return detectDocumentCorners(rgba, width, height);
 }
 
+async function runWorkerWithSourceCache<T>(
+  op: 'processPage' | 'filterPreviews',
+  raw: Uint8Array,
+  sourceKey: string | undefined,
+  extra: Record<string, unknown>,
+): Promise<T | null> {
+  if (activeKind !== 'rust-wasm' || !worker || !workerReady) return null;
+
+  const attempt = async (sendBytes: boolean): Promise<T> => {
+    const copy = sendBytes ? raw.slice() : null;
+    if (copy && sourceKey) markWorkerSourceKnown(sourceKey);
+    return callWorker<T>(
+      {
+        op,
+        sourceKey,
+        buffer: copy ? copy.buffer : null,
+        ...extra,
+      },
+      copy ? [copy.buffer] : [],
+    );
+  };
+
+  try {
+    return await attempt(!isWorkerSourceKnown(sourceKey));
+  } catch (err) {
+    if (err instanceof Error && err.message === 'SOURCE_CACHE_MISS') {
+      forgetWorkerSource(sourceKey);
+      return await attempt(true);
+    }
+    throw err;
+  }
+}
+
 export async function processPageAccelerated(
   srcRgba: Uint8ClampedArray,
   srcW: number,
@@ -293,9 +541,30 @@ export async function processPageAccelerated(
   preset: FilterPreset,
   adj: Adjustments,
   rotation: Rotation,
+  sourceKey?: string,
 ): Promise<{ data: Uint8ClampedArray<ArrayBuffer>; width: number; height: number }> {
   await initRustEngine();
   const raw = new Uint8Array(srcRgba.buffer, srcRgba.byteOffset, srcRgba.byteLength);
+
+  if (activeKind === 'rust-wasm' && worker && workerReady) {
+    try {
+      const res = await runWorkerWithSourceCache<{ width: number; height: number; buffer: ArrayBuffer }>(
+        'processPage',
+        raw,
+        sourceKey,
+        { srcW, srcH, quad, maxDim, preset, adj, rotation },
+      );
+      if (res && res.buffer) {
+        return {
+          data: new Uint8ClampedArray(res.buffer),
+          width: res.width,
+          height: res.height,
+        };
+      }
+    } catch {
+      // Fall back cleanly if Worker crashes or rejects.
+    }
+  }
 
   const tauri = getTauriInternals();
   if (activeKind === 'rust-native' && tauri) {
@@ -376,6 +645,116 @@ export async function processPageAccelerated(
   return rotateRgba(filtered, dims.width, dims.height, rotation);
 }
 
+/**
+ * Generates all 9 filter preset thumbnails from a single warp+rotation pass inside the Worker when available.
+ */
+export async function generateFilterPreviewsAccelerated(
+  srcRgba: Uint8ClampedArray,
+  srcW: number,
+  srcH: number,
+  quad: Quad,
+  rotation: Rotation,
+  maxDim: number,
+  sourceKey?: string,
+): Promise<{ width: number; height: number; frames: Map<FilterPreset, Uint8ClampedArray<ArrayBuffer>> }> {
+  await initRustEngine();
+  const raw = new Uint8Array(srcRgba.buffer, srcRgba.byteOffset, srcRgba.byteLength);
+  const frames = new Map<FilterPreset, Uint8ClampedArray<ArrayBuffer>>();
+
+  if (activeKind === 'rust-wasm' && worker && workerReady) {
+    try {
+      const res = await runWorkerWithSourceCache<{
+        width: number;
+        height: number;
+        frames: Array<{ preset: FilterPreset; buffer: ArrayBuffer }>;
+      }>('filterPreviews', raw, sourceKey, { srcW, srcH, quad, rotation, maxDim });
+      if (res && Array.isArray(res.frames)) {
+        for (const entry of res.frames) {
+          frames.set(entry.preset, new Uint8ClampedArray(entry.buffer));
+        }
+        return { width: res.width, height: res.height, frames };
+      }
+    } catch {
+      // Fall through cleanly below.
+    }
+  }
+
+  if (wasmExports && typeof wasmExports.warp_rotate_rgba === 'function') {
+    const srcPtr = copyIntoWasm(wasmExports, raw);
+    let base: { data: Uint8Array; width: number; height: number } | null = null;
+    try {
+      const ok = wasmExports.warp_rotate_rgba(
+        srcPtr,
+        srcW,
+        srcH,
+        quad[0].x,
+        quad[0].y,
+        quad[1].x,
+        quad[1].y,
+        quad[2].x,
+        quad[2].y,
+        quad[3].x,
+        quad[3].y,
+        maxDim,
+        rotation,
+      );
+      if (ok === 1) {
+        base = takeWasmResultBytes(wasmExports);
+      } else {
+        wasmExports.free_result();
+      }
+    } finally {
+      wasmExports.dealloc(srcPtr, raw.byteLength);
+    }
+
+    if (base && base.data.byteLength > 0) {
+      const workPtr = wasmExports.alloc(base.data.byteLength);
+      if (workPtr) {
+        try {
+          for (const meta of FILTER_META) {
+            if (meta.id === 'original') {
+              frames.set(meta.id, new Uint8ClampedArray(base.data));
+              continue;
+            }
+            new Uint8Array(wasmExports.memory.buffer, workPtr, base.data.byteLength).set(base.data);
+            const ok = wasmExports.apply_preset_rgba(
+              workPtr,
+              base.width,
+              base.height,
+              PRESET_TO_CODE[meta.id],
+            );
+            if (ok === 1) {
+              frames.set(
+                meta.id,
+                new Uint8ClampedArray(
+                  new Uint8Array(wasmExports.memory.buffer, workPtr, base.data.byteLength),
+                ),
+              );
+            }
+          }
+          if (frames.size === FILTER_META.length) {
+            return { width: base.width, height: base.height, frames };
+          }
+        } finally {
+          wasmExports.dealloc(workPtr, base.data.byteLength);
+        }
+      }
+    }
+  }
+
+  const dims = computeOutputDimensions(srcW, srcH, quad, maxDim);
+  const warped = warpPerspective(srcRgba, srcW, srcH, quad, dims.width, dims.height);
+  const base = rotateRgba(warped, dims.width, dims.height, rotation);
+  for (const meta of FILTER_META) {
+    const styled =
+      meta.id === 'original'
+        ? base.data
+        : applyFilterPipeline(base.data, base.width, base.height, meta.id, DEFAULT_ADJUSTMENTS);
+    frames.set(meta.id, styled);
+  }
+  return { width: base.width, height: base.height, frames };
+}
+
 export function packPdfPagesBinary(pages: RenderedPdfPage[], options: PdfExportOptions): Uint8Array {
   let totalSize = 8;
   for (const page of pages) {
@@ -409,6 +788,21 @@ export async function exportPagesToPdfAccelerated(
   }
   await initRustEngine();
   const pack = packPdfPagesBinary(pages, options);
+
+  if (activeKind === 'rust-wasm' && worker && workerReady) {
+    try {
+      const copy = pack.slice();
+      const res = await callWorker<{ buffer: ArrayBuffer }>(
+        { op: 'exportPdf', packBuffer: copy.buffer },
+        [copy.buffer],
+      );
+      if (res?.buffer && res.buffer.byteLength > 16) {
+        return new Uint8Array(res.buffer);
+      }
+    } catch {
+      // Fall back cleanly below.
+    }
+  }
 
   const tauri = getTauriInternals();
   if (activeKind === 'rust-native' && tauri) {

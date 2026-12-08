@@ -241,4 +241,29 @@ describe('DocumentManager', () => {
     expect(leftPage.corners[0].y).toBeCloseTo(0.5, 5);
     expect(rightPage.corners[3].y).toBeCloseTo(0.5, 5);
   });
+
+  it('increments contentVersion only on document edits, not UI-only transitions', () => {
+    const dm = new DocumentManager();
+    const v0 = dm.getSnapshot().contentVersion;
+
+    dm.setTheme('dark');
+    dm.setLoading('Loading...');
+    dm.setLoading(null);
+    dm.setError('Oops');
+    dm.setError(null);
+    expect(dm.getSnapshot().contentVersion).toBe(v0);
+
+    dm.startNewDocument('doc-ver', [makePage('p1')], 'Contract');
+    const v1 = dm.getSnapshot().contentVersion;
+    expect(v1).toBeGreaterThan(v0);
+
+    dm.setMode('filter');
+    dm.setCompareOriginal(true);
+    dm.goHome();
+    dm.openWorkspace();
+    expect(dm.getSnapshot().contentVersion).toBe(v1);
+
+    dm.setDocumentTitle('Contract v2');
+    expect(dm.getSnapshot().contentVersion).toBeGreaterThan(v1);
+  });
 });
