@@ -97,11 +97,32 @@ export interface ScanPage {
   thumbnailDataUrl?: string;
 }
 
-export type PdfPageSize = 'auto' | 'a4' | 'letter';
+export type PdfPageSize =
+  | 'auto'
+  | 'a4'
+  | 'f4'
+  | 'letter'
+  | 'legal'
+  | 'a3'
+  | 'a5'
+  | 'a6'
+  | 'b5'
+  | 'executive'
+  | 'photo_4x6'
+  | 'square';
+export type ExportPageSize = PdfPageSize;
 export type PdfOrientation = 'auto' | 'portrait' | 'landscape';
 export type ExportFormat = 'pdf' | 'jpeg' | 'png' | 'webp';
 export type ImageExportFormat = 'jpeg' | 'png' | 'webp';
+export type PdfExportScope = 'all' | 'active';
 export type ImageExportScope = 'active' | 'zip' | 'long';
+export type ExportScope = PdfExportScope | ImageExportScope;
+
+export interface ExportLayoutOptions {
+  pageSize: PdfPageSize;
+  orientation: PdfOrientation;
+  marginPt: number;
+}
 
 export interface WatermarkOptions {
   watermarkEnabled: boolean;
@@ -110,19 +131,16 @@ export interface WatermarkOptions {
   watermarkTiled: boolean;
 }
 
-export interface PdfExportOptions extends WatermarkOptions {
+export interface PdfExportOptions extends WatermarkOptions, ExportLayoutOptions {
   filename: string;
-  pageSize: PdfPageSize;
-  orientation: PdfOrientation;
-  marginPt: 0 | 18 | 36;
   jpegQuality: number;
 }
 
 export const DEFAULT_PDF_OPTIONS: PdfExportOptions = {
   filename: 'scanned-document.pdf',
-  pageSize: 'a4',
+  pageSize: 'auto',
   orientation: 'auto',
-  marginPt: 18,
+  marginPt: 0,
   jpegQuality: 0.88,
   watermarkEnabled: false,
   watermarkText: 'COPY',

@@ -103,15 +103,13 @@ pub struct ProcessPageResult {
     pub height: u32,
 }
 
-/// Runs perspective warp, in-place enhancement filters, and rotation in one pass.
-pub fn process_page_rgba(
+/// Runs perspective warp and rotation in one pass without applying filters.
+pub fn warp_and_rotate_rgba(
     src_rgba: &[u8],
     src_w: u32,
     src_h: u32,
     quad: Quad,
     max_dim: u32,
-    preset: FilterPreset,
-    adj: Adjustments,
     rotation: u16,
 ) -> Result<ProcessPageResult, &'static str> {
     let expected = (src_w as usize)
@@ -124,8 +122,7 @@ pub fn process_page_rgba(
 
     let rot = Rotation::from_u16(rotation).ok_or("Unsupported rotation angle")?;
     let (out_w, out_h) = geometry::compute_output_dimensions(src_w, src_h, quad, max_dim);
-    let mut warped = geometry::warp_perspective(src_rgba, src_w, src_h, quad, out_w, out_h)?;
-    filters::apply_filter_in_place(&mut warped, out_w, out_h, preset, adj)?;
+    let warped = geometry::warp_perspective(src_rgba, src_w, src_h, quad, out_w, out_h)?;
 
     if rot == Rotation::Deg0 {
         return Ok(ProcessPageResult {
@@ -141,6 +138,22 @@ pub fn process_page_rgba(
         width: rw,
         height: rh,
     })
+}
+
+/// Runs perspective warp, in-place enhancement filters, and rotation in one pass.
+pub fn process_page_rgba(
+    src_rgba: &[u8],
+    src_w: u32,
+    src_h: u32,
+    quad: Quad,
+    max_dim: u32,
+    preset: FilterPreset,
+    adj: Adjustments,
+    rotation: u16,
+) -> Result<ProcessPageResult, &'static str> {
+    let mut res = warp_and_rotate_rgba(src_rgba, src_w, src_h, quad, max_dim, rotation)?;
+    filters::apply_filter_in_place(&mut res.data, res.width, res.height, preset, adj)?;
+    Ok(res)
 }
 
 #[cfg(test)]

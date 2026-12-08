@@ -104,7 +104,7 @@ struct BgField {
     data: Vec<u8>,
     w: usize,
     h: usize,
-    downsampled: bool,
+    scale: usize,
 }
 
 impl BgField {
@@ -115,40 +115,57 @@ impl BgField {
         base_radius: usize,
         scratch: &mut MorphScratch,
     ) -> Self {
-        if w >= 380 && h >= 380 {
-            let dw = w.div_ceil(2);
-            let dh = h.div_ceil(2);
+        let max_dim = w.max(h);
+        let scale = if max_dim < 380 || w < 4 || h < 4 {
+            1
+        } else if max_dim < 900 {
+            2
+        } else if max_dim < 1400 {
+            3
+        } else {
+            4
+        };
+
+        if scale > 1 {
+            let dw = w.div_ceil(scale);
+            let dh = h.div_ceil(scale);
             let mut ds = Vec::with_capacity(dw * dh);
             for dy in 0..dh {
-                let y0 = dy * 2;
-                let y1 = (y0 + 1).min(h - 1);
+                let y_start = dy * scale;
+                let y_end = (y_start + scale).min(h);
                 for dx in 0..dw {
-                    let x0 = dx * 2;
-                    let x1 = (x0 + 1).min(w - 1);
-                    let sum = plane[y0 * w + x0] as u16
-                        + plane[y0 * w + x1] as u16
-                        + plane[y1 * w + x0] as u16
-                        + plane[y1 * w + x1] as u16;
-                    ds.push((sum / 4) as u8);
+                    let x_start = dx * scale;
+                    let x_end = (x_start + scale).min(w);
+                    let mut sum = 0u32;
+                    let mut count = 0u32;
+                    for y in y_start..y_end {
+                        let row_off = y * w;
+                        for x in x_start..x_end {
+                            sum += plane[row_off + x] as u32;
+                            count += 1;
+                        }
+                    }
+                    ds.push((sum / count.max(1)) as u8);
                 }
             }
-            let r_ds = (base_radius / 2).max(4);
+            let r_ds = (base_radius / scale).max(4);
             let data = morph_close_plane(&ds, dw, dh, r_ds, scratch);
-            Self { data, w: dw, h: dh, downsampled: true }
+            Self { data, w: dw, h: dh, scale }
         } else {
             let r = base_radius.max(4);
             let data = morph_close_plane(plane, w, h, r, scratch);
-            Self { data, w, h, downsampled: false }
+            Self { data, w, h, scale: 1 }
         }
     }
 
     #[inline]
     fn sample(&self, x: usize, y: usize) -> f32 {
-        if !self.downsampled {
+        if self.scale <= 1 {
             return self.data[y * self.w + x] as f32;
         }
-        let fx = ((x as f32 - 0.5) * 0.5).clamp(0.0, (self.w - 1) as f32);
-        let fy = ((y as f32 - 0.5) * 0.5).clamp(0.0, (self.h - 1) as f32);
+        let inv_scale = 1.0 / self.scale as f32;
+        let fx = ((x as f32 + 0.5) * inv_scale - 0.5).clamp(0.0, (self.w - 1) as f32);
+        let fy = ((y as f32 + 0.5) * inv_scale - 0.5).clamp(0.0, (self.h - 1) as f32);
         let x0 = fx as usize;
         let y0 = fy as usize;
         let x1 = (x0 + 1).min(self.w - 1);
@@ -236,12 +253,12 @@ fn stretch_channel_bounds(lum: &[u8]) -> (f32, f32) {
     }
 }
 
-pub fn apply_filter_in_place(
+/// Applies one preset filter pass to `rgba` without brightness/contrast/sharpness adjustments.
+pub fn apply_preset_in_place(
     rgba: &mut [u8],
     width: u32,
     height: u32,
     preset: FilterPreset,
-    adj: Adjustments,
 ) -> Result<(), &'static str> {
     let w = width as usize;
     let h = height as usize;
@@ -385,14 +402,38 @@ pub fn apply_filter_in_place(
         }
     }
 
+    Ok(())
+}
+
+/// Applies brightness/contrast via a 256-entry lookup table and optional unsharp sharpening.
+pub fn apply_adjustments_in_place(
+    rgba: &mut [u8],
+    width: u32,
+    height: u32,
+    adj: Adjustments,
+) -> Result<(), &'static str> {
+    let w = width as usize;
+    let h = height as usize;
+    let byte_len = w
+        .checked_mul(h)
+        .and_then(|p| p.checked_mul(4))
+        .ok_or("Byte length overflow")?;
+    if width == 0 || height == 0 || rgba.len() < byte_len {
+        return Err("Invalid RGBA buffer");
+    }
+
     if adj.brightness != 0.0 || adj.contrast != 0.0 {
         let bright_offset = adj.brightness * 1.4;
         let c = (adj.contrast / 50.0) * 128.0;
         let factor = (259.0 * (c + 255.0)) / (255.0 * (259.0 - c));
+        let mut lut = [0u8; 256];
+        for (v, slot) in lut.iter_mut().enumerate() {
+            *slot = clamp_byte_f32(factor * (v as f32 + bright_offset - 128.0) + 128.0);
+        }
         for px in rgba[..byte_len].chunks_exact_mut(4) {
-            px[0] = clamp_byte_f32(factor * (px[0] as f32 + bright_offset - 128.0) + 128.0);
-            px[1] = clamp_byte_f32(factor * (px[1] as f32 + bright_offset - 128.0) + 128.0);
-            px[2] = clamp_byte_f32(factor * (px[2] as f32 + bright_offset - 128.0) + 128.0);
+            px[0] = lut[px[0] as usize];
+            px[1] = lut[px[1] as usize];
+            px[2] = lut[px[2] as usize];
         }
     }
 
@@ -401,6 +442,17 @@ pub fn apply_filter_in_place(
     }
 
     Ok(())
+}
+
+pub fn apply_filter_in_place(
+    rgba: &mut [u8],
+    width: u32,
+    height: u32,
+    preset: FilterPreset,
+    adj: Adjustments,
+) -> Result<(), &'static str> {
+    apply_preset_in_place(rgba, width, height, preset)?;
+    apply_adjustments_in_place(rgba, width, height, adj)
 }
 
 pub fn rotate_rgba(

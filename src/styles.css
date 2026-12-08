@@ -1080,6 +1080,7 @@ html[data-runtime='standalone'] .empty-stage {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  contain: layout style;
   scrollbar-width: thin;
   scrollbar-color: var(--border-control) transparent;
   display: flex;
@@ -1264,6 +1265,7 @@ html[data-runtime='standalone'] .empty-stage {
   position: absolute;
   inset: 0;
   z-index: 2;
+  contain: layout style;
   touch-action: none;
 }
 
@@ -1905,6 +1907,193 @@ html[data-runtime='standalone'] .empty-stage {
 
 .modal-dialog-compact {
   width: min(380px, calc(100vw - 24px));
+}
+
+.export-dialog {
+  width: min(94vw, 620px);
+  max-height: 90dvh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.export-dialog:not([open]) {
+  display: none;
+}
+
+.export-form {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0;
+  gap: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.export-workspace {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.export-preview-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.export-preview-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 10px;
+}
+
+.export-preview-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.export-preview-heading {
+  font-size: 0.875rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.export-preview-meta {
+  font-size: 0.78125rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.export-preview-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.export-preview-page-num {
+  font-size: 0.8125rem;
+  padding: 0 4px;
+}
+
+.export-preview-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 200px;
+  max-height: 290px;
+  padding: 14px;
+  background: var(--bg-stage-well);
+  border: 2px solid var(--border-ink);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.export-preview-stage[data-stitched='true'] {
+  align-items: flex-start;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.export-preview-canvas {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  background: #FFFFFF;
+  border: 1.5px solid var(--border-ink);
+  box-shadow: var(--shadow-stamp);
+}
+
+.export-preview-stage[data-stitched='true'] .export-preview-canvas {
+  max-width: min(100%, 340px);
+  max-height: none;
+}
+
+.export-preview-status {
+  position: absolute;
+  inset: auto 12px 12px 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg-surface);
+  border: 1.5px solid var(--border-ink);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.export-preview-error {
+  margin: 0;
+  width: 100%;
+}
+
+.export-controls-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.export-form .modal-footer {
+  flex-shrink: 0;
+  padding: 12px 16px;
+  border-top: 2px solid var(--border-ink);
+  background: var(--bg-surface);
+}
+
+.slider-row.is-lossless .slider-header label,
+.slider-row.is-lossless .tabular-val {
+  color: var(--text-primary);
+}
+
+@media (min-width: 860px) {
+  .export-dialog {
+    width: min(94vw, 900px);
+  }
+
+  .export-workspace {
+    display: grid;
+    grid-template-columns: minmax(280px, 1fr) 360px;
+    gap: 18px;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .export-preview-pane {
+    padding: 16px 0 16px 18px;
+    min-height: 0;
+  }
+
+  .export-preview-stage {
+    flex: 1 1 auto;
+    min-height: 360px;
+    max-height: 56dvh;
+  }
+
+  .export-controls-pane {
+    padding: 16px 18px 16px 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-control) transparent;
+  }
 }
 
 .install-options {
@@ -2709,6 +2898,26 @@ html[data-runtime='standalone'] .empty-stage {
 
   .form-grid-2 {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .export-dialog {
+    width: min(96vw, 520px);
+    max-height: 92dvh;
+  }
+
+  .export-workspace {
+    padding: 12px;
+    gap: 12px;
+  }
+
+  .export-preview-stage {
+    min-height: 150px;
+    max-height: 210px;
+    padding: 10px;
+  }
+
+  .export-form .modal-footer {
+    padding: 10px 12px;
   }
 
   .export-done-actions .btn,

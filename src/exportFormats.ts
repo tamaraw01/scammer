@@ -1,4 +1,4 @@
-import type { ExportFormat, ImageExportFormat, ImageExportScope } from './types';
+import type { ExportFormat, ExportScope, ImageExportFormat } from './types';
 
 export interface ZipEntryInput {
   name: string;
@@ -173,7 +173,7 @@ export function stripExportExtension(rawName: string): string {
 export function swapExportExtension(
   rawName: string,
   format: ExportFormat,
-  scope: ImageExportScope,
+  scope: ExportScope,
   pageCount: number,
 ): string {
   const stem = stripExportExtension(rawName);

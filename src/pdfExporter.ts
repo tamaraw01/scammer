@@ -1,4 +1,4 @@
-import type { PdfExportOptions, PdfPageSize } from './types';
+import type { ExportLayoutOptions, PdfExportOptions, PdfPageSize } from './types';
 
 export interface RenderedPdfPage {
   jpegBytes: Uint8Array;
@@ -6,9 +6,30 @@ export interface RenderedPdfPage {
   pixelHeight: number;
 }
 
+export interface ExportSheetLayout {
+  sheetWidthPt: number;
+  sheetHeightPt: number;
+  sheetWidthPx: number;
+  sheetHeightPx: number;
+  drawX: number;
+  drawY: number;
+  drawWidth: number;
+  drawHeight: number;
+  isIdentity: boolean;
+}
+
 const PAGE_DIMS_PT: Record<Exclude<PdfPageSize, 'auto'>, { width: number; height: number }> = {
   a4: { width: 595, height: 842 },
+  f4: { width: 610, height: 935 },
   letter: { width: 612, height: 792 },
+  legal: { width: 612, height: 1008 },
+  a3: { width: 842, height: 1191 },
+  a5: { width: 420, height: 595 },
+  a6: { width: 298, height: 420 },
+  b5: { width: 499, height: 709 },
+  executive: { width: 522, height: 756 },
+  photo_4x6: { width: 288, height: 432 },
+  square: { width: 600, height: 600 },
 };
 
 export function resolvePdfPageDimensions(
@@ -41,7 +62,86 @@ export function resolvePdfPageDimensions(
     : { pageWidth: base.width, pageHeight: base.height };
 }
 
-const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+/**
+ * Computes pixel and point sheet geometry shared identically by PDF, raster exports, and live previews.
+ */
+export function computeExportSheetLayout(
+  contentWidth: number,
+  contentHeight: number,
+  options: ExportLayoutOptions,
+  targetMaxDim: number,
+): ExportSheetLayout {
+  const safeW = Math.max(1, contentWidth);
+  const safeH = Math.max(1, contentHeight);
+  const safeMaxDim = Math.max(64, targetMaxDim);
+  const marginPt = Math.max(0, options.marginPt);
+  const { pageWidth: sheetWidthPt, pageHeight: sheetHeightPt } = resolvePdfPageDimensions(
+    safeW,
+    safeH,
+    options,
+  );
+
+  const orientMatches =
+    options.orientation === 'auto' ||
+    (options.orientation === 'portrait' && safeH >= safeW) ||
+    (options.orientation === 'landscape' && safeW >= safeH);
+  const isIdentity = options.pageSize === 'auto' && marginPt === 0 && orientMatches;
+
+  if (isIdentity) {
+    const capScale = Math.min(1, safeMaxDim / Math.max(safeW, safeH));
+    const outW = Math.max(1, Math.round(safeW * capScale));
+    const outH = Math.max(1, Math.round(safeH * capScale));
+    return {
+      sheetWidthPt,
+      sheetHeightPt,
+      sheetWidthPx: outW,
+      sheetHeightPx: outH,
+      drawX: 0,
+      drawY: 0,
+      drawWidth: outW,
+      drawHeight: outH,
+      isIdentity: true,
+    };
+  }
+
+  const availWPt = Math.max(36, sheetWidthPt - marginPt * 2);
+  const availHPt = Math.max(36, sheetHeightPt - marginPt * 2);
+  const fitScalePt = Math.min(availWPt / safeW, availHPt / safeH);
+  const drawWPt = safeW * fitScalePt;
+  const drawHPt = safeH * fitScalePt;
+  const drawXPt = marginPt + (availWPt - drawWPt) * 0.5;
+  const drawYPt = marginPt + (availHPt - drawHPt) * 0.5;
+
+  const maxSheetPt = Math.max(sheetWidthPt, sheetHeightPt);
+  const pxPerPt =
+    options.pageSize === 'auto'
+      ? Math.min(
+          safeMaxDim / maxSheetPt,
+          Math.max(safeW / Math.max(1, drawWPt), safeH / Math.max(1, drawHPt)),
+        )
+      : safeMaxDim / maxSheetPt;
+
+  return {
+    sheetWidthPt,
+    sheetHeightPt,
+    sheetWidthPx: Math.max(1, Math.round(sheetWidthPt * pxPerPt)),
+    sheetHeightPx: Math.max(1, Math.round(sheetHeightPt * pxPerPt)),
+    drawX: Math.max(0, Math.round(drawXPt * pxPerPt)),
+    drawY: Math.max(0, Math.round(drawYPt * pxPerPt)),
+    drawWidth: Math.max(1, Math.round(drawWPt * pxPerPt)),
+    drawHeight: Math.max(1, Math.round(drawHPt * pxPerPt)),
+    isIdentity: false,
+  };
+}
+
+const BASE64_LUT = (() => {
+  const lut = new Int8Array(128).fill(-1);
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  for (let i = 0; i < alphabet.length; i++) {
+    lut[alphabet.charCodeAt(i)] = i;
+  }
+  return lut;
+})();
 
 export function dataUrlToUint8Array(dataUrl: string): Uint8Array {
   const comma = dataUrl.indexOf(',');
@@ -51,10 +151,14 @@ export function dataUrlToUint8Array(dataUrl: string): Uint8Array {
   let byteIdx = 0;
 
   for (let i = 0; i < base64.length; i += 4) {
-    const c0 = BASE64_ALPHABET.indexOf(base64[i] ?? 'A');
-    const c1 = BASE64_ALPHABET.indexOf(base64[i + 1] ?? 'A');
-    const c2 = i + 2 < base64.length ? BASE64_ALPHABET.indexOf(base64[i + 2]) : 0;
-    const c3 = i + 3 < base64.length ? BASE64_ALPHABET.indexOf(base64[i + 3]) : 0;
+    const code0 = base64.charCodeAt(i);
+    const code1 = base64.charCodeAt(i + 1);
+    const code2 = i + 2 < base64.length ? base64.charCodeAt(i + 2) : 65;
+    const code3 = i + 3 < base64.length ? base64.charCodeAt(i + 3) : 65;
+    const c0 = code0 < 128 && BASE64_LUT[code0] >= 0 ? BASE64_LUT[code0] : 0;
+    const c1 = code1 < 128 && BASE64_LUT[code1] >= 0 ? BASE64_LUT[code1] : 0;
+    const c2 = code2 < 128 && BASE64_LUT[code2] >= 0 ? BASE64_LUT[code2] : 0;
+    const c3 = code3 < 128 && BASE64_LUT[code3] >= 0 ? BASE64_LUT[code3] : 0;
     const triple = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
     if (byteIdx < outLen) bytes[byteIdx++] = (triple >> 16) & 0xff;
     if (byteIdx < outLen) bytes[byteIdx++] = (triple >> 8) & 0xff;

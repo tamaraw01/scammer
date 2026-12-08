@@ -90,6 +90,7 @@ export function createCropOverlay(
   loupe.hidden = true;
   loupe.setAttribute('aria-hidden', 'true');
   layer.appendChild(loupe);
+  const loupeCtx = loupe.getContext('2d');
 
   let currentCorners: Quad = [
     { x: 0.06, y: 0.06 },
@@ -100,6 +101,9 @@ export function createCropOverlay(
   let activeSourceCanvas: HTMLCanvasElement | null = null;
   let activeEdgeDrag: EdgeIndex | null = null;
   let activeRotation: Rotation = 0;
+  let cachedRect: DOMRect | null = null;
+  let pendingRaf = 0;
+  let pendingLoupe: { pt: Point; edgeAngleRad?: number } | null = null;
 
   const displayCorners = (corners: Quad): Quad =>
     corners.map((p) => toDisplay(p, activeRotation)) as Quad;
@@ -107,10 +111,17 @@ export function createCropOverlay(
   const edgeHandles: HTMLButtonElement[] = [];
   const cornerHandles: HTMLButtonElement[] = [];
 
-  const getLayerAspect = (): number => {
+  const measureLayerRect = (): DOMRect => {
     const rect = layer.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) {
-      return rect.width / rect.height;
+      cachedRect = rect;
+    }
+    return rect;
+  };
+
+  const getLayerAspect = (): number => {
+    if (cachedRect && cachedRect.width > 0 && cachedRect.height > 0) {
+      return cachedRect.width / cachedRect.height;
     }
     if (activeSourceCanvas && activeSourceCanvas.width > 0 && activeSourceCanvas.height > 0) {
       return activeSourceCanvas.width / activeSourceCanvas.height;
@@ -119,18 +130,16 @@ export function createCropOverlay(
   };
 
   const drawLoupeAt = (pt: Point, edgeAngleRad?: number) => {
-    if (!activeSourceCanvas) return;
-    const ctx = loupe.getContext('2d');
-    if (!ctx) return;
+    if (!activeSourceCanvas || !loupeCtx) return;
     const sw = activeSourceCanvas.width;
     const sh = activeSourceCanvas.height;
     const regionSize = Math.max(40, Math.round(Math.min(sw, sh) * 0.14));
     const cx = pt.x * sw;
     const cy = pt.y * sh;
 
-    ctx.fillStyle = '#181A19';
-    ctx.fillRect(0, 0, loupe.width, loupe.height);
-    ctx.drawImage(
+    loupeCtx.fillStyle = '#181A19';
+    loupeCtx.fillRect(0, 0, loupe.width, loupe.height);
+    loupeCtx.drawImage(
       activeSourceCanvas,
       cx - regionSize / 2,
       cy - regionSize / 2,
@@ -143,26 +152,26 @@ export function createCropOverlay(
     );
 
     const mid = loupe.width / 2;
-    ctx.beginPath();
+    loupeCtx.beginPath();
     if (edgeAngleRad !== undefined) {
       const cos = Math.cos(edgeAngleRad);
       const sin = Math.sin(edgeAngleRad);
-      ctx.moveTo(mid - cos * 28, mid - sin * 28);
-      ctx.lineTo(mid + cos * 28, mid + sin * 28);
-      ctx.moveTo(mid + sin * 7, mid - cos * 7);
-      ctx.lineTo(mid - sin * 7, mid + cos * 7);
+      loupeCtx.moveTo(mid - cos * 28, mid - sin * 28);
+      loupeCtx.lineTo(mid + cos * 28, mid + sin * 28);
+      loupeCtx.moveTo(mid + sin * 7, mid - cos * 7);
+      loupeCtx.lineTo(mid - sin * 7, mid + cos * 7);
     } else {
-      ctx.moveTo(mid - 14, mid);
-      ctx.lineTo(mid + 14, mid);
-      ctx.moveTo(mid, mid - 14);
-      ctx.lineTo(mid, mid + 14);
+      loupeCtx.moveTo(mid - 14, mid);
+      loupeCtx.lineTo(mid + 14, mid);
+      loupeCtx.moveTo(mid, mid - 14);
+      loupeCtx.lineTo(mid, mid + 14);
     }
-    ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = 4;
-    ctx.stroke();
-    ctx.strokeStyle = '#EE3C30';
-    ctx.lineWidth = 2;
-    ctx.stroke();
+    loupeCtx.strokeStyle = '#FFFFFF';
+    loupeCtx.lineWidth = 4;
+    loupeCtx.stroke();
+    loupeCtx.strokeStyle = '#EE3C30';
+    loupeCtx.lineWidth = 2;
+    loupeCtx.stroke();
 
     loupe.style.left = pt.x > 0.5 ? '12px' : 'auto';
     loupe.style.right = pt.x > 0.5 ? 'auto' : '12px';
@@ -225,17 +234,45 @@ export function createCropOverlay(
     });
   };
 
-  const applyCorners = (nextCorners: Quad) => {
+  const cancelScheduledFrame = () => {
+    if (pendingRaf !== 0) {
+      cancelAnimationFrame(pendingRaf);
+      pendingRaf = 0;
+    }
+    pendingLoupe = null;
+  };
+
+  const scheduleDragVisuals = (loupeSpec?: { pt: Point; edgeAngleRad?: number }) => {
+    pendingLoupe = loupeSpec ?? null;
+    if (pendingRaf !== 0) return;
+    pendingRaf = requestAnimationFrame(() => {
+      pendingRaf = 0;
+      syncVisuals();
+      if (pendingLoupe && !loupe.hidden) {
+        drawLoupeAt(pendingLoupe.pt, pendingLoupe.edgeAngleRad);
+      }
+      pendingLoupe = null;
+    });
+  };
+
+  const applyCorners = (nextCorners: Quad, commit = true) => {
     currentCorners = nextCorners;
-    syncVisuals();
-    onChange(nextCorners);
+    if (commit) {
+      cancelScheduledFrame();
+      syncVisuals();
+      onChange(nextCorners);
+    }
+  };
+
+  const setCornerPreview = (idx: number, nextX: number, nextY: number) => {
+    currentCorners = currentCorners.map((p, i) =>
+      i === idx ? { x: clamp01(nextX), y: clamp01(nextY) } : { ...p },
+    ) as Quad;
   };
 
   const updateCorner = (idx: number, nextX: number, nextY: number) => {
-    const updated = currentCorners.map((p, i) =>
-      i === idx ? { x: clamp01(nextX), y: clamp01(nextY) } : { ...p },
-    ) as Quad;
-    applyCorners(updated);
+    setCornerPreview(idx, nextX, nextY);
+    applyCorners(currentCorners, true);
   };
 
   const edgeFocusPoint = (corners: Quad, edgeIndex: EdgeIndex, u: number): { pt: Point; angleRad: number } => {
@@ -254,6 +291,7 @@ export function createCropOverlay(
 
   const wireEdgeInteractions = (target: Element, edgeIndex: EdgeIndex, useMidpointForLoupe: boolean) => {
     let dragging = false;
+    let dirty = false;
     let startCorners: Quad | null = null;
     let startPointer: Point | null = null;
     let loupeFraction = 0.5;
@@ -273,7 +311,7 @@ export function createCropOverlay(
     target.addEventListener('pointerdown', (ev) => {
       const e = ev as PointerEvent;
       if (e.button !== 0 && e.pointerType === 'mouse') return;
-      const rect = layer.getBoundingClientRect();
+      const rect = measureLayerRect();
       if (rect.width <= 0 || rect.height <= 0) return;
 
       e.preventDefault();
@@ -282,6 +320,7 @@ export function createCropOverlay(
       const ny = (e.clientY - rect.top) / rect.height;
 
       dragging = true;
+      dirty = false;
       activeEdgeDrag = edgeIndex;
       startCorners = currentCorners.map((p) => ({ ...p })) as Quad;
       startPointer = { x: nx, y: ny };
@@ -309,9 +348,9 @@ export function createCropOverlay(
 
     target.addEventListener('pointermove', (ev) => {
       if (!dragging || !startCorners || !startPointer) return;
+      const rect = cachedRect;
+      if (!rect || rect.width <= 0 || rect.height <= 0) return;
       const e = ev as PointerEvent;
-      const rect = layer.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
 
       const nx = (e.clientX - rect.left) / rect.width;
       const ny = (e.clientY - rect.top) / rect.height;
@@ -323,10 +362,10 @@ export function createCropOverlay(
         ny - startPointer.y,
         rect.width / rect.height,
       );
-      const updated = moved.map((p) => fromDisplay(p, activeRotation)) as Quad;
-      applyCorners(updated);
-      const { pt, angleRad } = edgeFocusPoint(updated, edgeIndex, loupeFraction);
-      drawLoupeAt(pt, angleRad);
+      currentCorners = moved.map((p) => fromDisplay(p, activeRotation)) as Quad;
+      dirty = true;
+      const { pt, angleRad } = edgeFocusPoint(currentCorners, edgeIndex, loupeFraction);
+      scheduleDragVisuals({ pt, edgeAngleRad: angleRad });
     });
 
     const stopEdgeDrag = () => {
@@ -340,6 +379,12 @@ export function createCropOverlay(
       delete layer.dataset.dragging;
       delete layer.dataset.activeEdge;
       loupe.hidden = true;
+      cancelScheduledFrame();
+      syncVisuals();
+      if (dirty) {
+        dirty = false;
+        onChange(currentCorners);
+      }
     };
 
     target.addEventListener('pointerup', stopEdgeDrag);
@@ -369,8 +414,9 @@ export function createCropOverlay(
       else return;
 
       e.preventDefault();
+      measureLayerRect();
       const moved = translateQuadEdge(displayCorners(currentCorners), edgeIdx, dx, dy, getLayerAspect());
-      applyCorners(moved.map((p) => fromDisplay(p, activeRotation)) as Quad);
+      applyCorners(moved.map((p) => fromDisplay(p, activeRotation)) as Quad, true);
     });
 
     edgeHandles.push(btn);
@@ -386,12 +432,16 @@ export function createCropOverlay(
     btn.innerHTML = '<span class="crop-handle-dot" aria-hidden="true"></span>';
 
     let dragging = false;
+    let dirty = false;
 
     btn.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
+      const rect = measureLayerRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
       e.preventDefault();
       e.stopPropagation();
       dragging = true;
+      dirty = false;
       btn.setPointerCapture(e.pointerId);
       loupe.hidden = false;
       drawLoupeAt(toDisplay(currentCorners[i], activeRotation));
@@ -399,19 +449,26 @@ export function createCropOverlay(
 
     btn.addEventListener('pointermove', (e) => {
       if (!dragging) return;
-      const rect = layer.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
+      const rect = cachedRect;
+      if (!rect || rect.width <= 0 || rect.height <= 0) return;
       const nx = (e.clientX - rect.left) / rect.width;
       const ny = (e.clientY - rect.top) / rect.height;
       const source = fromDisplay({ x: nx, y: ny }, activeRotation);
-      updateCorner(i, source.x, source.y);
-      drawLoupeAt({ x: nx, y: ny });
+      setCornerPreview(i, source.x, source.y);
+      dirty = true;
+      scheduleDragVisuals({ pt: { x: nx, y: ny } });
     });
 
     const stopDrag = () => {
       if (!dragging) return;
       dragging = false;
       loupe.hidden = true;
+      cancelScheduledFrame();
+      syncVisuals();
+      if (dirty) {
+        dirty = false;
+        onChange(currentCorners);
+      }
     };
     btn.addEventListener('pointerup', stopDrag);
     btn.addEventListener('pointercancel', stopDrag);
@@ -437,6 +494,7 @@ export function createCropOverlay(
   let resizeObserver: ResizeObserver | null = null;
   if (typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(() => {
+      measureLayerRect();
       if (!layer.hidden) {
         syncVisuals();
       }
@@ -453,8 +511,10 @@ export function createCropOverlay(
       activeRotation = rotation;
       layer.hidden = !visible;
       if (visible) {
+        measureLayerRect();
         syncVisuals();
       } else {
+        cancelScheduledFrame();
         activeEdgeDrag = null;
         delete layer.dataset.dragging;
         delete layer.dataset.activeEdge;
@@ -462,6 +522,7 @@ export function createCropOverlay(
       }
     },
     destroy() {
+      cancelScheduledFrame();
       resizeObserver?.disconnect();
       layer.remove();
     },

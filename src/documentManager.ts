@@ -53,6 +53,7 @@ export interface WorkspaceSnapshot {
   documentTitle: string;
   pages: ScanPage[];
   activePageId: string | null;
+  contentVersion: number;
   view: 'home' | 'workspace';
   mode: WorkspaceMode;
   compareOriginal: boolean;
@@ -79,6 +80,7 @@ export class DocumentManager {
       documentTitle: initial?.documentTitle || 'Scanned Document',
       pages,
       activePageId,
+      contentVersion: initial?.contentVersion ?? 0,
       view: initial?.view ?? (pages.length > 0 ? 'workspace' : 'home'),
       mode: initial?.mode ?? 'crop',
       compareOriginal: initial?.compareOriginal ?? false,
@@ -129,6 +131,7 @@ export class DocumentManager {
 
   setDocumentTitle(title: string) {
     this.state.documentTitle = title;
+    this.state.contentVersion += 1;
     this.emit();
   }
 
@@ -155,6 +158,7 @@ export class DocumentManager {
     this.state.documentTitle = title?.trim() || 'Scanned Document';
     this.state.pages = cloned;
     this.state.activePageId = cloned[cloned.length - 1]?.id ?? null;
+    this.state.contentVersion += 1;
     this.state.view = cloned.length > 0 ? 'workspace' : 'home';
     this.state.mode = 'crop';
     this.state.compareOriginal = false;
@@ -178,6 +182,7 @@ export class DocumentManager {
     this.state.documentTitle = doc.title.trim() || 'Scanned Document';
     this.state.pages = cloned;
     this.state.activePageId = activePageId;
+    this.state.contentVersion += 1;
     this.state.view = 'workspace';
     this.state.mode = 'crop';
     this.state.compareOriginal = false;
@@ -211,6 +216,7 @@ export class DocumentManager {
   selectPage(pageId: string) {
     if (this.state.pages.some((p) => p.id === pageId)) {
       this.state.activePageId = pageId;
+      this.state.contentVersion += 1;
       this.emit();
     }
   }
@@ -220,6 +226,7 @@ export class DocumentManager {
     const cloned = newPages.map((p) => this.clonePage(p));
     this.state.pages = [...this.state.pages, ...cloned];
     this.state.activePageId = cloned[cloned.length - 1].id;
+    this.state.contentVersion += 1;
     this.state.view = 'workspace';
     this.state.errorMessage = null;
     this.emit();
@@ -231,6 +238,7 @@ export class DocumentManager {
     const current = this.clonePage(this.state.pages[idx]);
     const patch = updater(current);
     this.state.pages[idx] = this.clonePage({ ...current, ...patch });
+    this.state.contentVersion += 1;
     this.emit();
   }
 
@@ -245,6 +253,7 @@ export class DocumentManager {
     if (this.state.pages.length === 0) {
       this.state.view = 'home';
     }
+    this.state.contentVersion += 1;
     this.emit();
   }
 
@@ -262,6 +271,7 @@ export class DocumentManager {
     nextPages.splice(idx + 1, 0, copy);
     this.state.pages = nextPages;
     this.state.activePageId = copyId;
+    this.state.contentVersion += 1;
     this.emit();
     return copyId;
   }
@@ -274,6 +284,7 @@ export class DocumentManager {
     const nextPages = [...this.state.pages];
     [nextPages[idx], nextPages[targetIdx]] = [nextPages[targetIdx], nextPages[idx]];
     this.state.pages = nextPages;
+    this.state.contentVersion += 1;
     this.emit();
   }
 
@@ -293,6 +304,7 @@ export class DocumentManager {
     this.state.pages = this.state.pages.map((p) =>
       this.clonePage({ ...p, preset, adjustments: { ...adj } }),
     );
+    this.state.contentVersion += 1;
     this.emit();
   }
 
@@ -320,6 +332,7 @@ export class DocumentManager {
     nextPages.splice(idx, 1, leftPage, rightPage);
     this.state.pages = nextPages;
     this.state.activePageId = leftPage.id;
+    this.state.contentVersion += 1;
     this.emit();
   }
 
@@ -360,6 +373,7 @@ export class DocumentManager {
     this.state.documentTitle = 'Scanned Document';
     this.state.pages = [];
     this.state.activePageId = null;
+    this.state.contentVersion += 1;
     this.state.view = 'home';
     this.state.mode = 'crop';
     this.state.compareOriginal = false;

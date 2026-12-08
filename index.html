@@ -666,106 +666,146 @@
       </div>
     </dialog>
 
-    <dialog id="export-dialog" class="modal-dialog" aria-labelledby="export-dialog-title">
+    <dialog id="export-dialog" class="modal-dialog export-dialog" aria-labelledby="export-dialog-title">
       <div class="modal-header">
         <h2 id="export-dialog-title" class="panel-heading">Download / Export</h2>
         <button type="button" id="btn-cancel-export" class="btn btn-small btn-secondary" aria-label="Close export dialog">Close</button>
       </div>
-      <form id="export-form" class="modal-body" method="dialog">
-        <p id="export-summary" class="inspector-meta"></p>
+      <form id="export-form" class="modal-body export-form" method="dialog">
+        <div class="export-workspace">
+          <section class="export-preview-pane" aria-label="Export preview">
+            <div class="export-preview-header">
+              <div class="export-preview-title-row">
+                <span id="export-preview-label" class="export-preview-heading">Preview</span>
+                <span id="export-preview-meta" class="export-preview-meta tabular-val">Original · 0 pt</span>
+              </div>
+              <div id="export-preview-nav" class="export-preview-nav" hidden>
+                <button type="button" id="btn-export-prev" class="btn btn-small btn-secondary" aria-label="Previous preview page">Prev</button>
+                <span id="export-preview-page-num" class="export-preview-page-num tabular-val">1 / 1</span>
+                <button type="button" id="btn-export-next" class="btn btn-small btn-secondary" aria-label="Next preview page">Next</button>
+              </div>
+            </div>
 
-        <div class="field-group">
-          <span id="export-format-label">File format</span>
-          <div class="format-selector" role="group" aria-labelledby="export-format-label">
-            <button type="button" class="btn btn-small btn-secondary format-btn" data-export-format="pdf" aria-pressed="true">PDF</button>
-            <button type="button" class="btn btn-small btn-secondary format-btn" data-export-format="jpeg" aria-pressed="false">JPEG</button>
-            <button type="button" class="btn btn-small btn-secondary format-btn" data-export-format="png" aria-pressed="false">PNG</button>
-            <button type="button" class="btn btn-small btn-secondary format-btn" data-export-format="webp" aria-pressed="false">WebP</button>
-          </div>
-        </div>
+            <div id="export-preview-stage" class="export-preview-stage" data-stitched="false">
+              <canvas id="export-preview-canvas" class="export-preview-canvas" aria-label="Export layout preview"></canvas>
+              <div id="export-preview-loading" class="export-preview-status" role="status" aria-live="polite" hidden>
+                <span class="spinner" aria-hidden="true"></span>
+                <span>Rendering preview...</span>
+              </div>
+              <p id="export-preview-error" class="status-banner status-error export-preview-error" role="alert" hidden></p>
+            </div>
+          </section>
 
-        <div id="export-scope-group" class="field-group" hidden>
-          <label for="export-scope">Pages</label>
-          <select id="export-scope" class="text-input">
-            <option value="active">Active page only</option>
-            <option value="zip">All pages (ZIP)</option>
-            <option value="long">Stitch into 1 long image</option>
-          </select>
-        </div>
+          <div class="export-controls-pane">
+            <p id="export-summary" class="inspector-meta"></p>
 
-        <div class="field-group">
-          <label for="export-filename">File name</label>
-          <input id="export-filename" type="text" class="text-input" value="scanned-document.pdf" placeholder="scanned-document.pdf" />
-        </div>
-
-        <div id="export-save-mode-group" class="field-group" hidden>
-          <label for="export-save-mode">Save location</label>
-          <select id="export-save-mode" class="text-input">
-            <option value="quick">Downloads folder</option>
-            <option value="pick">Choose folder</option>
-          </select>
-        </div>
-        <p id="export-location-hint" class="export-location-hint" hidden></p>
-
-        <div id="export-pdf-options" class="control-stack">
-          <div class="form-grid-2">
             <div class="field-group">
-              <label for="export-page-size">Size</label>
-              <select id="export-page-size" class="text-input">
-                <option value="a4">A4</option>
-                <option value="letter">Letter</option>
-                <option value="auto">Original</option>
+              <span id="export-format-label">File format</span>
+              <div class="format-selector" role="group" aria-labelledby="export-format-label">
+                <button type="button" class="btn btn-small btn-secondary format-btn" data-export-format="pdf" aria-pressed="true">PDF</button>
+                <button type="button" class="btn btn-small btn-secondary format-btn" data-export-format="jpeg" aria-pressed="false">JPEG</button>
+                <button type="button" class="btn btn-small btn-secondary format-btn" data-export-format="png" aria-pressed="false">PNG</button>
+                <button type="button" class="btn btn-small btn-secondary format-btn" data-export-format="webp" aria-pressed="false">WebP</button>
+              </div>
+            </div>
+
+            <div id="export-scope-group" class="field-group" hidden>
+              <label for="export-scope">Pages</label>
+              <select id="export-scope" class="text-input">
+                <option value="all">All pages</option>
+                <option value="active">Active page only</option>
               </select>
             </div>
 
             <div class="field-group">
-              <label for="export-orientation">Orientation</label>
-              <select id="export-orientation" class="text-input">
-                <option value="auto">Auto</option>
-                <option value="portrait">Portrait</option>
-                <option value="landscape">Landscape</option>
+              <label for="export-filename">File name</label>
+              <input id="export-filename" type="text" class="text-input" value="scanned-document.pdf" placeholder="scanned-document.pdf" />
+            </div>
+
+            <div id="export-save-mode-group" class="field-group" hidden>
+              <label for="export-save-mode">Save location</label>
+              <select id="export-save-mode" class="text-input">
+                <option value="quick">Downloads folder</option>
+                <option value="pick">Choose folder</option>
               </select>
             </div>
-          </div>
+            <p id="export-location-hint" class="export-location-hint" hidden></p>
 
-          <div class="field-group">
-            <label for="export-margin">Margin</label>
-            <select id="export-margin" class="text-input">
-              <option value="0">0 pt</option>
-              <option value="18" selected>18 pt</option>
-              <option value="36">36 pt</option>
-            </select>
-          </div>
-        </div>
+            <div id="export-pdf-options" class="control-stack">
+              <div class="form-grid-2">
+                <div class="field-group">
+                  <label for="export-page-size">Size</label>
+                  <select id="export-page-size" class="text-input">
+                    <option value="auto" selected>Original</option>
+                    <option value="a4">A4 (210 x 297 mm)</option>
+                    <option value="f4">F4 / Folio (215 x 330 mm)</option>
+                    <option value="letter">Letter (8.5 x 11 in)</option>
+                    <option value="legal">Legal (8.5 x 14 in)</option>
+                    <option value="a3">A3 (297 x 420 mm)</option>
+                    <option value="a5">A5 (148 x 210 mm)</option>
+                    <option value="a6">A6 (105 x 148 mm)</option>
+                    <option value="b5">B5 (176 x 250 mm)</option>
+                    <option value="executive">Executive (7.25 x 10.5 in)</option>
+                    <option value="photo_4x6">4x6 Photo (102 x 152 mm)</option>
+                    <option value="square">Square (1:1)</option>
+                  </select>
+                </div>
 
-        <div id="export-quality-group" class="slider-row">
-          <div class="slider-header">
-            <label for="export-quality">Quality</label>
-            <span id="export-quality-val" class="tabular-val">88%</span>
-          </div>
-          <input id="export-quality" type="range" min="50" max="98" value="88" />
-        </div>
+                <div class="field-group">
+                  <label for="export-orientation">Orientation</label>
+                  <select id="export-orientation" class="text-input">
+                    <option value="auto" selected>Auto</option>
+                    <option value="portrait">Portrait</option>
+                    <option value="landscape">Landscape</option>
+                  </select>
+                </div>
+              </div>
 
-        <div class="checkbox-row">
-          <input id="export-watermark-enabled" type="checkbox" />
-          <label for="export-watermark-enabled">Text watermark</label>
-        </div>
-
-        <div id="export-watermark-fields" class="watermark-box" hidden>
-          <div class="field-group">
-            <label for="export-watermark-text">Watermark text</label>
-            <input id="export-watermark-text" type="text" class="text-input" value="COPY" maxlength="48" />
-          </div>
-          <div class="slider-row">
-            <div class="slider-header">
-              <label for="export-watermark-opacity">Opacity</label>
-              <span id="export-watermark-opacity-val" class="tabular-val">18%</span>
+              <div class="field-group">
+                <label for="export-margin">Margin</label>
+                <select id="export-margin" class="text-input">
+                  <option value="0" selected>0 pt (None)</option>
+                  <option value="6">6 pt (2 mm)</option>
+                  <option value="12">12 pt (4 mm)</option>
+                  <option value="18">18 pt (6 mm)</option>
+                  <option value="24">24 pt (8 mm)</option>
+                  <option value="36">36 pt (13 mm)</option>
+                  <option value="48">48 pt (17 mm)</option>
+                  <option value="72">72 pt (25 mm)</option>
+                </select>
+              </div>
             </div>
-            <input id="export-watermark-opacity" type="range" min="8" max="45" value="18" />
-          </div>
-          <div class="checkbox-row">
-            <input id="export-watermark-tiled" type="checkbox" />
-            <label for="export-watermark-tiled">Tile across page</label>
+
+            <div id="export-quality-group" class="slider-row">
+              <div class="slider-header">
+                <label for="export-quality">Quality</label>
+                <span id="export-quality-val" class="tabular-val">88%</span>
+              </div>
+              <input id="export-quality" type="range" min="50" max="98" value="88" />
+            </div>
+
+            <div class="checkbox-row">
+              <input id="export-watermark-enabled" type="checkbox" />
+              <label for="export-watermark-enabled">Text watermark</label>
+            </div>
+
+            <div id="export-watermark-fields" class="watermark-box" hidden>
+              <div class="field-group">
+                <label for="export-watermark-text">Watermark text</label>
+                <input id="export-watermark-text" type="text" class="text-input" value="COPY" maxlength="48" />
+              </div>
+              <div class="slider-row">
+                <div class="slider-header">
+                  <label for="export-watermark-opacity">Opacity</label>
+                  <span id="export-watermark-opacity-val" class="tabular-val">18%</span>
+                </div>
+                <input id="export-watermark-opacity" type="range" min="8" max="45" value="18" />
+              </div>
+              <div class="checkbox-row">
+                <input id="export-watermark-tiled" type="checkbox" />
+                <label for="export-watermark-tiled">Tile across page</label>
+              </div>
+            </div>
           </div>
         </div>
 

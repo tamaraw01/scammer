@@ -133,8 +133,11 @@ export function createAnnotOverlay(
     layerEl.dataset.previewActive = 'false';
   };
 
-  const computeFontMetrics = (fontSize: number): { fontPx: number; lineHeight: number } => {
-    const rect = layerEl.getBoundingClientRect();
+  const computeFontMetrics = (
+    fontSize: number,
+    layerRect?: DOMRect,
+  ): { fontPx: number; lineHeight: number } => {
+    const rect = layerRect ?? layerEl.getBoundingClientRect();
     const w = Math.max(1, rect.width);
     const h = Math.max(1, rect.height);
     const baseScale = Math.max(w, h) / 1000;
@@ -147,10 +150,11 @@ export function createAnnotOverlay(
     box: HTMLDivElement,
     item: TextAnnotation,
     currentText: string,
+    layerRect?: DOMRect,
   ): void => {
-    const rect = layerEl.getBoundingClientRect();
+    const rect = layerRect ?? layerEl.getBoundingClientRect();
     const layerW = Math.max(120, rect.width);
-    const { fontPx, lineHeight } = computeFontMetrics(item.fontSize);
+    const { fontPx, lineHeight } = computeFontMetrics(item.fontSize, rect);
 
     const displayEl = box.querySelector<HTMLDivElement>('.annot-text-display');
     const inputEl = box.querySelector<HTMLTextAreaElement>('.annot-text-input');
@@ -510,6 +514,7 @@ export function createAnnotOverlay(
   };
 
   const refreshTextBoxStates = () => {
+    const layerRect = layerEl.getBoundingClientRect();
     for (const item of latestTextItems) {
       const box = textBoxes.get(item.id);
       if (!box) continue;
@@ -525,7 +530,7 @@ export function createAnnotOverlay(
       if (ta) ta.hidden = !isEditing;
       if (doneBtn) doneBtn.hidden = !isEditing;
 
-      sizeTextBox(box, item, ta && isEditing ? ta.value : item.text);
+      sizeTextBox(box, item, ta && isEditing ? ta.value : item.text, layerRect);
     }
   };
 

@@ -72,6 +72,8 @@ describe('exportFormats', () => {
     expect(swapExportExtension('nota.webp', 'jpeg', 'zip', 2)).toBe('nota.zip');
     expect(swapExportExtension('nota.webp', 'jpeg', 'zip', 1)).toBe('nota.jpg');
     expect(swapExportExtension('nota.zip', 'pdf', 'zip', 3)).toBe('nota.pdf');
+    expect(swapExportExtension('nota.jpg', 'pdf', 'all', 3)).toBe('nota.pdf');
+    expect(swapExportExtension('nota.pdf', 'png', 'active', 3)).toBe('nota.png');
 
     expect(getFormatMime('jpeg')).toBe('image/jpeg');
     expect(getFormatMime('png')).toBe('image/png');
