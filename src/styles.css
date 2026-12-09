@@ -2199,11 +2199,6 @@ html[data-runtime='standalone'] .empty-stage {
   font-weight: 600;
 }
 
-.field-optional {
-  font-weight: 500;
-  opacity: 0.7;
-}
-
 .export-done-heading {
   display: flex;
   align-items: center;

@@ -1030,11 +1030,13 @@ async function run() {
     assert.ok(pdfText.includes('/Count 2'));
     assert.ok(pdfText.includes('/MediaBox [0 0 610 935]'));
 
-    // 8f-custom. Optional page range narrows any pages scope, while the scope itself stays "All pages"
+    // 8f-custom. Page range lives inside the Pages dropdown; the input appears only for that option
     await dismissExportDone();
     await page.click('#btn-export');
-    assert.equal(await page.isVisible('#export-page-range-group'), true, 'Page range field must be visible for multi-page docs');
     assert.equal(await page.inputValue('#export-scope'), 'all', 'Base scope must stay All pages');
+    assert.equal(await page.isVisible('#export-page-range-group'), false, 'Page range input must stay hidden until Page range is picked');
+    await page.selectOption('#export-scope', 'custom');
+    assert.equal(await page.isVisible('#export-page-range-group'), true);
     await page.fill('#export-page-range', 'abc');
     assert.equal(await page.isVisible('#export-page-range-error'), true);
     assert.equal(await page.isDisabled('#btn-confirm-export'), true, 'Invalid page range must disable export button');

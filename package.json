@@ -1,6 +1,6 @@
 {
   "name": "scammer-web",
-  "version": "1.5.6",
+  "version": "1.5.7",
   "private": true,
   "description": "Free offline open-source document scanner for Web, Android, and iOS powered by Rust and WebAssembly.",
   "homepage": "https://tamaraw01.github.io/scammer/",
