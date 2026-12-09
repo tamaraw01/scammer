@@ -114,8 +114,8 @@ export type ExportPageSize = PdfPageSize;
 export type PdfOrientation = 'auto' | 'portrait' | 'landscape';
 export type ExportFormat = 'pdf' | 'jpeg' | 'png' | 'webp';
 export type ImageExportFormat = 'jpeg' | 'png' | 'webp';
-export type PdfExportScope = 'all' | 'active';
-export type ImageExportScope = 'active' | 'zip' | 'long';
+export type PdfExportScope = 'all' | 'active' | 'custom';
+export type ImageExportScope = 'active' | 'zip' | 'long' | 'custom';
 export type ExportScope = PdfExportScope | ImageExportScope;
 
 export interface ExportLayoutOptions {

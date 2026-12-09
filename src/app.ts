@@ -1430,11 +1430,13 @@ function populateExportScopeOptions(isPdf: boolean, pageCount: number): void {
       ? [
           { value: 'all', label: `All pages (${pageCount})` },
           { value: 'active', label: 'Active page only' },
+          { value: 'custom', label: 'Page range…' },
         ]
       : [
           { value: 'zip', label: `All pages (ZIP)` },
           { value: 'active', label: 'Active page only' },
           { value: 'long', label: 'Stitch into 1 long image' },
+          { value: 'custom', label: 'Page range…' },
         ];
     for (const item of choices) {
       const opt = document.createElement('option');
@@ -1454,7 +1456,9 @@ function currentExportScope(): ExportScope {
 /** Single source of truth for the pages an export covers, shared by the live preview and the submit flow. */
 function resolveExportPages(snap: WorkspaceSnapshot): { pages: ScanPage[]; error: string | null } {
   const active = snap.pages.find((p) => p.id === snap.activePageId) ?? snap.pages[0];
-  if (currentExportScope() === 'active') return { pages: [active], error: null };
+  const scope = currentExportScope();
+  if (scope === 'active') return { pages: [active], error: null };
+  if (scope !== 'custom') return { pages: snap.pages, error: null };
   const parsed = parsePageRange(selectedPageRange, snap.pages.length);
   if (parsed.error) return { pages: [], error: parsed.error };
   return { pages: parsed.pages.map((i) => snap.pages[i]), error: null };
@@ -1470,7 +1474,7 @@ async function renderExportPreviewNow(): Promise<void> {
   const resolved = resolveExportPages(snap);
   const pageRangeError = exportPageRangeGroup.hidden ? null : resolved.error;
   const isStitched = !isPdf && selectedExportScope === 'long' && resolved.pages.length > 1;
-  const rangeTyped = selectedPageRange.trim().length > 0 && currentExportScope() !== 'active';
+  const rangeTyped = currentExportScope() === 'custom';
   const targetPages = resolved.pages.length > 0 ? resolved.pages : snap.pages.slice(0, 1);
 
   exportPreviewPageIdx = Math.max(0, Math.min(targetPages.length - 1, exportPreviewPageIdx));
@@ -1604,21 +1608,23 @@ function syncExportDialog(snap: WorkspaceSnapshot, resetFilename = false): void 
     selectedPageRange = '';
     exportPageRangeInput.value = '';
   }
-  const rangeTyped = selectedPageRange.trim().length > 0 && effectiveScope !== 'active';
-  exportPageRangeGroup.hidden = pageCount <= 1 || effectiveScope === 'active';
-  if (rangeTyped) exportPageRangeInput.value = selectedPageRange;
+  const isCustom = effectiveScope === 'custom';
+  exportPageRangeGroup.hidden = !isCustom || pageCount <= 1;
+  if (isCustom && document.activeElement !== exportPageRangeInput) {
+    exportPageRangeInput.value = selectedPageRange;
+  }
 
   const resolved = resolveExportPages(snap);
   const rangeOk = !resolved.error;
-  exportPageRangeError.hidden = rangeOk;
-  exportPageRangeError.textContent = rangeOk ? '' : (resolved.error ?? '');
-  exportPageRangeInput.setAttribute('aria-invalid', rangeOk ? 'false' : 'true');
+  exportPageRangeError.hidden = !isCustom || rangeOk;
+  exportPageRangeError.textContent = isCustom && !rangeOk ? (resolved.error ?? '') : '';
+  exportPageRangeInput.setAttribute('aria-invalid', isCustom && !rangeOk ? 'true' : 'false');
 
   const selectedCount = resolved.pages.length;
 
-  if (!rangeOk) {
+  if (isCustom && !rangeOk) {
     exportSummary.textContent = 'Fix the page range to continue';
-  } else if (rangeTyped) {
+  } else if (isCustom) {
     exportSummary.textContent = `${selectedCount} of ${pageCount} pages selected as ${isPdf ? 'PDF' : label}`;
   } else if (isPdf) {
     if (pageCount > 1 && selectedPdfScope === 'active') {
@@ -1638,7 +1644,7 @@ function syncExportDialog(snap: WorkspaceSnapshot, resetFilename = false): void 
   const zipOutput =
     isPdf || selectedExportScope === 'long' ? false : selectedCount > 1;
   syncConfirmExportLabel(isPdf, zipOutput, label, saveMode);
-  btnConfirmExport.disabled = !rangeOk;
+  btnConfirmExport.disabled = isCustom && !rangeOk;
   scheduleExportPreview();
 }
 
