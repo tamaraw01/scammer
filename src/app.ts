@@ -21,6 +21,7 @@ import {
   buildZipPageFilename,
   getFormatLabel,
   getFormatMime,
+  parsePageRange,
   stripExportExtension,
   swapExportExtension,
 } from './exportFormats';
@@ -66,6 +67,7 @@ import {
   type AppTheme,
   type ExportFormat,
   type ExportLayoutOptions,
+  type ExportScope,
   type FilterPreset,
   type ImageExportScope,
   type PdfExportOptions,
@@ -362,6 +364,9 @@ const exportPreviewError = byId<HTMLParagraphElement>('export-preview-error');
 const exportFormatButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-export-format]'));
 const exportScopeGroup = byId<HTMLDivElement>('export-scope-group');
 const exportScopeSelect = byId<HTMLSelectElement>('export-scope');
+const exportPageRangeGroup = byId<HTMLDivElement>('export-page-range-group');
+const exportPageRangeInput = byId<HTMLInputElement>('export-page-range');
+const exportPageRangeError = byId<HTMLParagraphElement>('export-page-range-error');
 const exportFilenameInput = byId<HTMLInputElement>('export-filename');
 const exportSaveModeGroup = byId<HTMLDivElement>('export-save-mode-group');
 const exportSaveModeSelect = byId<HTMLSelectElement>('export-save-mode');
@@ -412,7 +417,9 @@ let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
 
 let selectedExportFormat: ExportFormat = 'pdf';
 let selectedPdfScope: PdfExportScope = 'all';
-let selectedExportScope: ImageExportScope = 'active';
+let selectedExportScope: ImageExportScope = 'zip';
+let selectedPageRange = '';
+let lastExportPageCount = 0;
 let exportScopeKindKey = '';
 let exportPreviewPageIdx = 0;
 let exportPreviewSeq = 0;
@@ -1305,11 +1312,11 @@ function syncExportSaveLocationUi(): SaveModeChoice {
 
 function syncConfirmExportLabel(
   isPdf: boolean,
-  multiImage: boolean,
+  zipOutput: boolean,
   label: string,
   saveMode: SaveModeChoice,
 ): void {
-  const target = isPdf ? 'PDF' : multiImage && selectedExportScope === 'zip' ? 'ZIP' : label;
+  const target = isPdf ? 'PDF' : zipOutput ? 'ZIP' : label;
   if (saveMode === 'pick') {
     btnConfirmExport.textContent = `Save ${target}`;
     return;
@@ -1419,14 +1426,14 @@ function populateExportScopeOptions(isPdf: boolean, pageCount: number): void {
   if (key !== exportScopeKindKey) {
     exportScopeKindKey = key;
     exportScopeSelect.innerHTML = '';
-    const choices = isPdf
+    const choices: Array<{ value: ExportScope; label: string }> = isPdf
       ? [
           { value: 'all', label: `All pages (${pageCount})` },
           { value: 'active', label: 'Active page only' },
         ]
       : [
+          { value: 'zip', label: `All pages (ZIP)` },
           { value: 'active', label: 'Active page only' },
-          { value: 'zip', label: 'All pages (ZIP)' },
           { value: 'long', label: 'Stitch into 1 long image' },
         ];
     for (const item of choices) {
@@ -1440,6 +1447,19 @@ function populateExportScopeOptions(isPdf: boolean, pageCount: number): void {
   exportScopeGroup.hidden = pageCount <= 1;
 }
 
+function currentExportScope(): ExportScope {
+  return selectedExportFormat === 'pdf' ? selectedPdfScope : selectedExportScope;
+}
+
+/** Single source of truth for the pages an export covers, shared by the live preview and the submit flow. */
+function resolveExportPages(snap: WorkspaceSnapshot): { pages: ScanPage[]; error: string | null } {
+  const active = snap.pages.find((p) => p.id === snap.activePageId) ?? snap.pages[0];
+  if (currentExportScope() === 'active') return { pages: [active], error: null };
+  const parsed = parsePageRange(selectedPageRange, snap.pages.length);
+  if (parsed.error) return { pages: [], error: parsed.error };
+  return { pages: parsed.pages.map((i) => snap.pages[i]), error: null };
+}
+
 async function renderExportPreviewNow(): Promise<void> {
   if (!exportDialog.open) return;
   const snap = manager.getSnapshot();
@@ -1447,12 +1467,11 @@ async function renderExportPreviewNow(): Promise<void> {
 
   const seq = ++exportPreviewSeq;
   const isPdf = selectedExportFormat === 'pdf';
-  const activePage = snap.pages.find((p) => p.id === snap.activePageId) ?? snap.pages[0];
-  const isStitched = !isPdf && snap.pages.length > 1 && selectedExportScope === 'long';
-  const isSingleOnly =
-    snap.pages.length === 1 ||
-    (isPdf ? selectedPdfScope === 'active' : selectedExportScope === 'active');
-  const targetPages = isSingleOnly ? [activePage] : snap.pages;
+  const resolved = resolveExportPages(snap);
+  const pageRangeError = exportPageRangeGroup.hidden ? null : resolved.error;
+  const isStitched = !isPdf && selectedExportScope === 'long' && resolved.pages.length > 1;
+  const rangeTyped = selectedPageRange.trim().length > 0 && currentExportScope() !== 'active';
+  const targetPages = resolved.pages.length > 0 ? resolved.pages : snap.pages.slice(0, 1);
 
   exportPreviewPageIdx = Math.max(0, Math.min(targetPages.length - 1, exportPreviewPageIdx));
   exportPreviewStage.dataset.stitched = isStitched ? 'true' : 'false';
@@ -1468,8 +1487,15 @@ async function renderExportPreviewNow(): Promise<void> {
 
   exportPreviewError.hidden = true;
   exportPreviewError.textContent = '';
+  if (pageRangeError) {
+    exportPreviewError.textContent = pageRangeError;
+    exportPreviewError.hidden = false;
+    exportPreviewLoading.hidden = true;
+    exportPreviewMeta.textContent = 'No valid pages selected';
+    return;
+  }
 
-  const pagesNeeded = isStitched ? targetPages : [targetPages[exportPreviewPageIdx]];
+  const pagesNeeded = isStitched || rangeTyped ? targetPages : [targetPages[exportPreviewPageIdx]];
   const needsAsyncRender = pagesNeeded.some((p) => {
     const k = getExportPageContentKey(p);
     if (exportPreviewCache.has(k)) return false;
@@ -1572,7 +1598,29 @@ function syncExportDialog(snap: WorkspaceSnapshot, resetFilename = false): void 
   }
 
   const label = getFormatLabel(selectedExportFormat);
-  if (isPdf) {
+  if (pageCount !== lastExportPageCount) {
+    // A range typed for another document must not silently filter this one.
+    lastExportPageCount = pageCount;
+    selectedPageRange = '';
+    exportPageRangeInput.value = '';
+  }
+  const rangeTyped = selectedPageRange.trim().length > 0 && effectiveScope !== 'active';
+  exportPageRangeGroup.hidden = pageCount <= 1 || effectiveScope === 'active';
+  if (rangeTyped) exportPageRangeInput.value = selectedPageRange;
+
+  const resolved = resolveExportPages(snap);
+  const rangeOk = !resolved.error;
+  exportPageRangeError.hidden = rangeOk;
+  exportPageRangeError.textContent = rangeOk ? '' : (resolved.error ?? '');
+  exportPageRangeInput.setAttribute('aria-invalid', rangeOk ? 'false' : 'true');
+
+  const selectedCount = resolved.pages.length;
+
+  if (!rangeOk) {
+    exportSummary.textContent = 'Fix the page range to continue';
+  } else if (rangeTyped) {
+    exportSummary.textContent = `${selectedCount} of ${pageCount} pages selected as ${isPdf ? 'PDF' : label}`;
+  } else if (isPdf) {
     if (pageCount > 1 && selectedPdfScope === 'active') {
       exportSummary.textContent = `Page ${activeIdx + 1} as PDF locally`;
     } else {
@@ -1587,7 +1635,10 @@ function syncExportDialog(snap: WorkspaceSnapshot, resetFilename = false): void 
   }
 
   const saveMode = syncExportSaveLocationUi();
-  syncConfirmExportLabel(isPdf, multiImage, label, saveMode);
+  const zipOutput =
+    isPdf || selectedExportScope === 'long' ? false : selectedCount > 1;
+  syncConfirmExportLabel(isPdf, zipOutput, label, saveMode);
+  btnConfirmExport.disabled = !rangeOk;
   scheduleExportPreview();
 }
 
@@ -1732,6 +1783,12 @@ exportScopeSelect.addEventListener('change', () => {
   syncExportDialog(manager.getSnapshot(), false);
 });
 
+exportPageRangeInput.addEventListener('input', () => {
+  selectedPageRange = exportPageRangeInput.value;
+  exportPreviewPageIdx = 0;
+  syncExportDialog(manager.getSnapshot(), false);
+});
+
 exportPageSizeSelect.addEventListener('change', scheduleExportPreview);
 exportOrientationSelect.addEventListener('change', scheduleExportPreview);
 exportMarginSelect.addEventListener('change', scheduleExportPreview);
@@ -1776,13 +1833,21 @@ exportForm.addEventListener('submit', async (e) => {
   if (snap.pages.length === 0) return;
 
   const format = selectedExportFormat;
-  const scope = format === 'pdf' ? selectedPdfScope : selectedExportScope;
+  const scope = currentExportScope();
+  const resolved = resolveExportPages(snap);
+  if (resolved.error || resolved.pages.length === 0) {
+    manager.setError(resolved.error ?? 'No pages selected to export.');
+    return;
+  }
+  const exportPages = resolved.pages;
+  // Any multi-page image export packs into a ZIP, unless one stitched image was requested.
+  const isZipMulti = format !== 'pdf' && scope !== 'long' && exportPages.length > 1;
   const saveMode = resolveActiveSaveMode();
   const filename = swapExportExtension(
     exportFilenameInput.value.trim() || slugifyFilename(snap.documentTitle),
     format,
-    scope,
-    snap.pages.length,
+    isZipMulti ? 'zip' : scope,
+    exportPages.length,
   );
   const layout = getExportLayoutOptions();
   const quality = Number(exportQualitySlider.value) / 100;
@@ -1795,7 +1860,7 @@ exportForm.addEventListener('submit', async (e) => {
       const targetMime =
         format === 'pdf'
           ? 'application/pdf'
-          : snap.pages.length > 1 && scope === 'zip'
+          : isZipMulti
             ? 'application/zip'
             : getFormatMime(format);
       try {
@@ -1816,10 +1881,8 @@ exportForm.addEventListener('submit', async (e) => {
   closeExportModal();
 
   try {
-    const active = snap.pages.find((p) => p.id === snap.activePageId) ?? snap.pages[0];
-
     if (format === 'pdf') {
-      const pdfPages = snap.pages.length > 1 && selectedPdfScope === 'active' ? [active] : snap.pages;
+      const pdfPages = exportPages;
       manager.setLoading(`Building PDF (${pdfPages.length} ${pdfPages.length === 1 ? 'page' : 'pages'})...`);
       const options: PdfExportOptions = {
         ...DEFAULT_PDF_OPTIONS,
@@ -1839,19 +1902,19 @@ exportForm.addEventListener('submit', async (e) => {
     }
 
     const label = getFormatLabel(format);
-    if (snap.pages.length > 1 && scope === 'zip') {
-      manager.setLoading(`Preparing ${label} ZIP (${snap.pages.length} pages)...`);
+    if (isZipMulti) {
+      manager.setLoading(`Preparing ${label} ZIP (${exportPages.length} pages)...`);
       const stem = stripExportExtension(filename);
       const entries = [];
-      for (let i = 0; i < snap.pages.length; i++) {
-        const rendered = await renderPageToImageBlob(snap.pages[i], format, {
+      for (let i = 0; i < exportPages.length; i++) {
+        const rendered = await renderPageToImageBlob(exportPages[i], format, {
           maxDim: 1800,
           quality,
           layout,
           watermark,
         });
         entries.push({
-          name: buildZipPageFilename(stem, i + 1, snap.pages.length, format),
+          name: buildZipPageFilename(stem, i + 1, exportPages.length, format),
           data: rendered.bytes,
         });
       }
@@ -1861,9 +1924,9 @@ exportForm.addEventListener('submit', async (e) => {
       return;
     }
 
-    if (snap.pages.length > 1 && scope === 'long') {
-      manager.setLoading(`Stitching ${snap.pages.length} pages into ${label}...`);
-      const longRes = await renderPagesToLongImageBlob(snap.pages, format, {
+    if (scope === 'long' && exportPages.length > 1) {
+      manager.setLoading(`Stitching ${exportPages.length} pages into ${label}...`);
+      const longRes = await renderPagesToLongImageBlob(exportPages, format, {
         quality,
         layout,
         watermark,
@@ -1873,7 +1936,7 @@ exportForm.addEventListener('submit', async (e) => {
     }
 
     manager.setLoading(`Preparing ${label} file...`);
-    const single = await renderPageToImageBlob(active, format, {
+    const single = await renderPageToImageBlob(exportPages[0], format, {
       maxDim: 1800,
       quality,
       layout,

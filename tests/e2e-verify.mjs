@@ -140,7 +140,7 @@ async function run() {
     assert.ok(pwaCheck.robotsTxt.includes('Sitemap: https://tamaraw01.github.io/scammer/sitemap.xml'));
     assert.equal(pwaCheck.sitemapOk, true);
     assert.ok(pwaCheck.sitemapXml.includes('<loc>https://tamaraw01.github.io/scammer/</loc>'));
-    assert.ok(pwaCheck.sitemapXml.includes('<lastmod>2026-12-07</lastmod>'));
+    assert.ok(pwaCheck.sitemapXml.includes('<lastmod>2026-12-09</lastmod>'));
     assert.equal(pwaCheck.ogOk, true);
     assert.deepEqual(pwaCheck.ogSig, [0x89, 0x50, 0x4e, 0x47]);
     assert.equal(pwaCheck.notFoundOk, true);
@@ -185,7 +185,7 @@ async function run() {
     assert.ok(seoAudit.twImgAlt.includes('Scammer'));
     assert.ok(Array.isArray(seoAudit.ldJson['@graph']) && seoAudit.ldJson['@graph'].length === 2);
     assert.equal(seoAudit.ldJson['@graph'][0]['@type'], 'SoftwareApplication');
-    assert.equal(seoAudit.ldJson['@graph'][0].dateModified, '2026-12-07');
+    assert.equal(seoAudit.ldJson['@graph'][0].dateModified, '2026-12-09');
     assert.equal(seoAudit.ldJson['@graph'][0].screenshot, 'https://tamaraw01.github.io/scammer/og-image.png');
     assert.ok(Array.isArray(seoAudit.ldJson['@graph'][0].sameAs) && seoAudit.ldJson['@graph'][0].sameAs[0].includes('github.com/tamaraw01/scammer'));
     assert.equal(seoAudit.ldJson['@graph'][1]['@type'], 'FAQPage');
@@ -224,7 +224,7 @@ async function run() {
     assert.ok(installAudit.androidHref.includes('.apk'));
     assert.ok(installAudit.iosHref.includes('.ipa'));
     assert.ok(installAudit.androidText.includes('3.4 MB'));
-    assert.ok(installAudit.iosText.includes('1.8 MB'));
+    assert.ok(installAudit.iosText.includes('1.9 MB'));
     assert.equal(installAudit.sameClass, true, 'Android and iOS install buttons must use identical classes');
     assert.equal(installAudit.sameHeight, true, 'Android and iOS install tiles must have identical height');
     assert.equal(installAudit.sameCtaBg, true, 'Android and iOS Download CTAs must have identical styling');
@@ -468,6 +468,11 @@ async function run() {
     await page.click('#btn-full-frame');
     assert.ok((await page.textContent('#crop-status-text'))?.includes('Manual'));
     await page.click('#btn-auto-detect');
+    await page.waitForFunction(
+      () => document.getElementById('crop-status-text')?.textContent?.includes('Auto edges'),
+      null,
+      { timeout: 15000 },
+    );
     assert.ok((await page.textContent('#crop-status-text'))?.includes('Auto edges'));
 
     const cropHandleAudit = await page.evaluate(() => ({
@@ -898,8 +903,9 @@ async function run() {
     assert.equal(await page.isVisible('#export-scope-group'), true);
     assert.equal(await page.isVisible('#export-pdf-options'), true, 'Size/Orientation/Margin must remain unified across JPEG');
     assert.equal(await page.isVisible('#export-quality-group'), true);
-    assert.ok((await page.inputValue('#export-filename')).endsWith('.jpg'));
+    assert.ok((await page.inputValue('#export-filename')).endsWith('.zip'), 'Default image scope is All pages, so the filename must be .zip');
     await page.selectOption('#export-scope', 'active');
+    assert.ok((await page.inputValue('#export-filename')).endsWith('.jpg'), 'Active page only must name a single .jpg');
     await saveShot('shot-export-dialog.png');
 
     const dismissExportDone = async () => {
@@ -1023,7 +1029,25 @@ async function run() {
     assert.ok(pdfText.startsWith('%PDF-1.4'));
     assert.ok(pdfText.includes('/Count 2'));
     assert.ok(pdfText.includes('/MediaBox [0 0 610 935]'));
-    evidence.push('Unified #btn-export dialog & live preview verified: Original/0pt defaults, 12 sizes, 8 margins, PNG Lossless state, A4 framed JPEG, ZIP, stitched long JPEG, single-page PDF, and 2-page F4 PDF with watermark.');
+
+    // 8f-custom. Optional page range narrows any pages scope, while the scope itself stays "All pages"
+    await dismissExportDone();
+    await page.click('#btn-export');
+    assert.equal(await page.isVisible('#export-page-range-group'), true, 'Page range field must be visible for multi-page docs');
+    assert.equal(await page.inputValue('#export-scope'), 'all', 'Base scope must stay All pages');
+    await page.fill('#export-page-range', 'abc');
+    assert.equal(await page.isVisible('#export-page-range-error'), true);
+    assert.equal(await page.isDisabled('#btn-confirm-export'), true, 'Invalid page range must disable export button');
+    await page.fill('#export-page-range', '2');
+    assert.equal(await page.isVisible('#export-page-range-error'), false);
+    assert.equal(await page.isDisabled('#btn-confirm-export'), false);
+    assert.ok((await page.textContent('#export-summary'))?.includes('1 of 2 pages selected'));
+    const customPdfPromise = page.waitForEvent('download');
+    await page.click('#btn-confirm-export');
+    const customPdfText = (await fs.readFile(await (await customPdfPromise).path())).toString('latin1');
+    assert.ok(customPdfText.includes('/Count 1'), 'Page range "2" must produce 1-page PDF');
+
+    evidence.push('Unified #btn-export dialog & live preview verified: Original/0pt defaults, 12 sizes, 8 margins, optional page range (1,3,5-8) on top of All pages, PNG Lossless state, A4 framed JPEG, ZIP, stitched long JPEG, single-page PDF, and 2-page F4 PDF with watermark.');
 
     // 8g. Dedicated #export-done-dialog pop-up (no inline main banner shift), History cards, Back stack
     assert.equal(await page.locator('#export-done-banner').count(), 0, 'Inline #export-done-banner must be removed in favor of dedicated pop-up');

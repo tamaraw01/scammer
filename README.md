@@ -2,7 +2,7 @@
 
 # Scammer
 
-[![Release v1.5.5](https://img.shields.io/github/v/release/tamaraw01/scammer?color=B82218)](https://github.com/tamaraw01/scammer/releases/latest)
+[![Release v1.5.6](https://img.shields.io/github/v/release/tamaraw01/scammer?color=B82218)](https://github.com/tamaraw01/scammer/releases/latest)
 [![Web App](https://img.shields.io/badge/Web_App-tamaraw01.github.io-0D5E0A)](https://tamaraw01.github.io/scammer/)
 [![Android APK](https://img.shields.io/badge/Android_APK-3.4_MB-181A19)](https://github.com/tamaraw01/scammer/releases/latest/download/scammer-android-arm64.apk)
 [![iOS IPA](https://img.shields.io/badge/iOS_IPA-1.9_MB-181A19)](https://github.com/tamaraw01/scammer/releases/latest/download/scammer-ios-unsigned.ipa)
@@ -36,7 +36,7 @@ Scammer turns photos of receipts, IDs, contracts, or book pages into clean PDF, 
 - **Corner & Edge Crop + 90-Degree Rotation:** Detects paper edges automatically, lets you drag either individual corner points or entire edge lines with a zoom loupe and keyboard arrows, keeps crops, book splits, and annotations aligned across 90-degree rotations, and splits two-page open books (`Split 2`).
 - **9 Document Filters:** Switch between `Original`, `Smart HD`, `Enhance`, `Brighten`, `Deshadow`, `Grayscale`, `B&W`, `Ink Save`, and `Sharpen` to clear hand shadows and sharpen text, plus fine brightness, contrast, and sharpness sliders.
 - **Built-In Camera & Markup:** Capture pages in a full-screen camera view with framing guides and flash toggle, then add solid redactions, draw ink signatures, or place draggable multi-line text notes directly on the page.
-- **One Export Setup with Live Preview:** Preview the page on its sheet before saving, then export PDF, JPEG, PNG, WebP, ZIP, or one stitched long image from the same 12 paper sizes, orientation, 0–72 pt margin, quality, and optional watermark controls. Defaults are Original size and 0 pt margin.
+- **One Export Setup with Live Preview:** Preview the page on its sheet before saving, then export PDF, JPEG, PNG, WebP, ZIP, or one stitched long image from the same 12 paper sizes, orientation, 0–72 pt margin, quality, and optional watermark controls. Defaults are Original size, 0 pt margin, and All pages. Type an optional page range such as `1,3,5-8` when you only need some pages; the Pages scope stays as-is and the preview follows your selection.
 - **Local History & Light/Dark Themes:** Stores recent documents locally in IndexedDB with lightweight home thumbnails, accessible high-contrast Light and Dark themes, and optional update alerts for newer GitHub releases.
 
 ## Frequently Asked Questions
