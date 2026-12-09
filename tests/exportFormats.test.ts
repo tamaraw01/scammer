@@ -5,6 +5,7 @@ import {
   crc32,
   getFormatExtension,
   getFormatMime,
+  parsePageRange,
   stripExportExtension,
   swapExportExtension,
 } from '../src/exportFormats';
@@ -84,5 +85,18 @@ describe('exportFormats', () => {
   it('builds padded page filenames for ZIP entries', () => {
     expect(buildZipPageFilename('kontrak.zip', 1, 5, 'jpeg')).toBe('kontrak-01.jpg');
     expect(buildZipPageFilename('kontrak', 12, 120, 'webp')).toBe('kontrak-012.webp');
+  });
+
+  it('parses custom page ranges into sorted, de-duplicated 0-based indices', () => {
+    expect(parsePageRange('', 4)).toEqual({ pages: [0, 1, 2, 3], error: null });
+    expect(parsePageRange('1,3,5-8', 10).pages).toEqual([0, 2, 4, 5, 6, 7]);
+    expect(parsePageRange('8-5', 10).pages).toEqual([4, 5, 6, 7]);
+    expect(parsePageRange('2,2,1', 3).pages).toEqual([0, 1]);
+    expect(parsePageRange('3, 1 , 2', 3).pages).toEqual([0, 1, 2]);
+    expect(parsePageRange('1-100', 5).pages).toEqual([0, 1, 2, 3, 4]);
+    expect(parsePageRange('9', 3).error).toMatch(/No pages/);
+    expect(parsePageRange('abc', 3).error).toMatch(/Could not read/);
+    expect(parsePageRange('0', 3).error).toMatch(/start at 1/);
+    expect(parsePageRange('1,,2', 3).pages).toEqual([0, 1]);
   });
 });

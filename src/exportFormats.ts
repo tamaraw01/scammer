@@ -153,6 +153,49 @@ export function buildStoreZip(entries: ReadonlyArray<ZipEntryInput>, now = new D
   return out;
 }
 
+export interface ParsedPageRange {
+  pages: number[];
+  error: string | null;
+}
+
+/**
+ * Parses a 1-based page selection string like "1,3,5-8" into a sorted, de-duplicated,
+ * clamped list of 0-based indices. Empty input means "all pages".
+ */
+export function parsePageRange(raw: string, pageCount: number): ParsedPageRange {
+  const text = raw.trim();
+  if (!text) {
+    return { pages: Array.from({ length: pageCount }, (_, i) => i), error: null };
+  }
+  if (pageCount < 1) return { pages: [], error: 'No pages to export.' };
+
+  const seen = new Set<number>();
+  for (const part of text.split(',')) {
+    const chunk = part.trim();
+    if (!chunk) continue;
+    const range = chunk.match(/^(\d+)\s*(?:-|–|—|\bto\b)\s*(\d+)$/i);
+    if (range) {
+      const a = Number(range[1]);
+      const b = Number(range[2]);
+      if (a < 1 || b < 1) return { pages: [], error: `Page numbers start at 1: "${chunk}".` };
+      const lo = Math.min(a, b);
+      const hi = Math.max(a, b);
+      for (let n = lo; n <= hi && n <= pageCount; n++) seen.add(n);
+      continue;
+    }
+    if (/^\d+$/.test(chunk)) {
+      const n = Number(chunk);
+      if (n < 1) return { pages: [], error: `Page numbers start at 1: "${chunk}".` };
+      if (n <= pageCount) seen.add(n);
+      continue;
+    }
+    return { pages: [], error: `Could not read "${chunk}". Use numbers like 1,3,5-8.` };
+  }
+
+  if (seen.size === 0) return { pages: [], error: 'No pages in that range.' };
+  return { pages: [...seen].sort((x, y) => x - y).map((n) => n - 1), error: null };
+}
+
 export function getFormatMime(format: ImageExportFormat): string {
   return FORMAT_MIME[format];
 }
