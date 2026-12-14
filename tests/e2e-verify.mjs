@@ -95,6 +95,14 @@ async function verifyOffline(browser) {
         return candidate.state;
       }, name);
       assert.equal(state, broken ? 'redundant' : 'installed');
+      if (broken) {
+        await context.setOffline(true);
+        const recovery = await context.newPage();
+        assert.ok((await recovery.goto(PREVIEW_URL)).fromServiceWorker());
+        await recovery.waitForFunction(() => document.documentElement.dataset.engine === 'rust-wasm');
+        await recovery.close();
+        await context.setOffline(false);
+      }
       assert.ok(await page.evaluate(() => navigator.serviceWorker.controller.scriptURL.endsWith('/sw.js')));
       assert.equal(await page.locator('#page-list li').count(), 1);
     } finally {
@@ -304,6 +312,9 @@ async function run() {
       await client.keyboard.press('Escape');
       await dialog.waitFor({ state: 'hidden' });
       assert.equal(await client.evaluate(() => document.activeElement.id), 'btn-get-app');
+      await client.evaluate(() => window.dispatchEvent(new Event('appinstalled')));
+      await client.click('#btn-theme');
+      assert.equal(await client.isVisible('#btn-get-app'), false, 'Get App returned after installation');
       await client.close();
     }
     evidence.push('Platform install guidance, dismissed prompt, keyboard focus and 320px dialog verified.');

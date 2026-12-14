@@ -74,7 +74,7 @@ export function extractReleaseInfo(payload: unknown): ReleaseUpdateInfo | null {
       const asset = entry as Record<string, unknown>;
       const name = typeof asset.name === 'string' ? asset.name : '';
       if (!isSafeRepoUrl(asset.browser_download_url)) continue;
-      if (/\.apk$/i.test(name) && !/x86|universal/i.test(name)) {
+      if (name === 'scammer-android-arm64.apk' && asset.browser_download_url.endsWith(`/${name}`)) {
         apkUrl = asset.browser_download_url;
       }
     }
