@@ -103,6 +103,24 @@ async function loadImageElement(file: Blob): Promise<{ img: CanvasImageSource; w
   }
 }
 
+async function encodeSourceJpeg(canvas: HTMLCanvasElement): Promise<string> {
+  const quality = 0.84;
+  try {
+    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+    if (blob?.size && blob.type === 'image/jpeg') {
+      const reader = new FileReader();
+      const url = await new Promise<string | ArrayBuffer | null>(resolve => {
+        reader.onloadend = () => resolve(reader.result);
+        reader.readAsDataURL(blob);
+      });
+      if (typeof url === 'string' && url) return url;
+    }
+  } catch {
+    // Older WebViews may lack toBlob or fail to read the encoded file.
+  }
+  return canvas.toDataURL('image/jpeg', quality);
+}
+
 export async function decodeImageFile(file: File, maxDim = 1800): Promise<DecodedPageInput> {
   const hasValidMime = file.type ? ALLOWED_MIME.has(file.type.toLowerCase()) : false;
   const hasValidExt = ALLOWED_EXT.test(file.name);
@@ -147,8 +165,7 @@ export async function decodeImageFile(file: File, maxDim = 1800): Promise<Decode
       throw new Error('Browser 2D canvas is unavailable.');
     }
     ctx.drawImage(loaded.img, 0, 0, targetW, targetH);
-    const sourceDataUrl = canvas.toDataURL('image/jpeg', 0.84);
-    const detection = await detectionPromise;
+    const [sourceDataUrl, detection] = await Promise.all([encodeSourceJpeg(canvas), detectionPromise]);
 
     return {
       name: file.name.replace(/\.[^.]+$/, '') || 'Page',

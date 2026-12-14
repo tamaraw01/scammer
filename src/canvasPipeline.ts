@@ -23,7 +23,10 @@ import {
   type WatermarkOptions,
 } from './types';
 
+let nextSourceId = 0;
+
 interface DecodedSourceCacheEntry {
+  workerKey: string;
   width: number;
   height: number;
   data: Uint8ClampedArray;
@@ -87,6 +90,7 @@ export async function getDecodedSource(page: ScanPage): Promise<DecodedSourceCac
   offscreen.height = 0;
 
   const entry: DecodedSourceCacheEntry = {
+    workerKey: String(++nextSourceId),
     width: page.sourceWidth,
     height: page.sourceHeight,
     data: imageData.data,
@@ -109,7 +113,7 @@ export function clearDecodedSourceCache(keepUrls?: ReadonlySet<string>): void {
   for (const key of rgbaCache.keys()) {
     if (!keepUrls.has(key)) rgbaCache.delete(key);
   }
-  clearEngineCaches(keepUrls);
+  clearEngineCaches(new Set(Array.from(rgbaCache.values(), entry => entry.workerKey)));
 }
 
 function wrapCanvasLines(
@@ -292,7 +296,7 @@ export async function renderProcessedPage(
     preset,
     adjustments,
     page.rotation,
-    page.sourceDataUrl,
+    decoded.workerKey,
   );
 
   canvas.width = rotated.width;
@@ -300,7 +304,7 @@ export async function renderProcessedPage(
   const ctx = canvas.getContext('2d');
   if (!ctx) return { width: rotated.width, height: rotated.height };
 
-  const outImageData = new ImageData(new Uint8ClampedArray(rotated.data), rotated.width, rotated.height);
+  const outImageData = new ImageData(rotated.data, rotated.width, rotated.height);
   ctx.putImageData(outImageData, 0, 0);
   if (!options?.skipAnnotations) {
     drawAnnotationsOnContext(ctx, page.annotations, rotated.width, rotated.height);
@@ -365,7 +369,7 @@ export async function generateFilterPreviews(page: ScanPage, maxDim = 96): Promi
     page.corners,
     page.rotation,
     maxDim,
-    page.sourceDataUrl,
+    decoded.workerKey,
   );
   const canvas = document.createElement('canvas');
   canvas.width = accelerated.width;
@@ -377,7 +381,7 @@ export async function generateFilterPreviews(page: ScanPage, maxDim = 96): Promi
       const styled = accelerated.frames.get(meta.id);
       if (!styled) continue;
       ctx.putImageData(
-        new ImageData(new Uint8ClampedArray(styled), accelerated.width, accelerated.height),
+        new ImageData(styled, accelerated.width, accelerated.height),
         0,
         0,
       );

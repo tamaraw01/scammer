@@ -120,6 +120,71 @@ async function verifyOffline(browser) {
   await context.close();
 }
 
+async function verifyScanPipeline(browser) {
+  const page = await browser.newPage();
+  await page.goto(PREVIEW_URL);
+  await page.waitForFunction(() => document.documentElement.dataset.engine === 'rust-wasm');
+  const images = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    const files = ['red', 'blue'].map(color => {
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL().split(',')[1];
+    });
+    window.jobs = [];
+    window.pixelCopies = 0;
+    window.Uint8ClampedArray = new Proxy(Uint8ClampedArray, {
+      construct(target, args) {
+        if (args[0] instanceof target) window.pixelCopies++;
+        return Reflect.construct(target, args);
+      },
+    });
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (message, ...args) {
+      const { op, sourceKey, keepKeys, buffer } = message;
+      window.jobs.push({ op, sourceKey, keepKeys, bytes: buffer?.byteLength ?? 0 });
+      return post.call(this, message, ...args);
+    };
+    window.encodes = [];
+    const proto = HTMLCanvasElement.prototype;
+    const { toBlob, toDataURL } = proto;
+    proto.toBlob = function (callback, type, quality) {
+      window.encodes.push(['async', type, quality]);
+      if (window.encodes.length === 2) return callback(null);
+      return toBlob.call(this, callback, type, quality);
+    };
+    proto.toDataURL = function (type, quality) {
+      if (this.width === canvas.width && this.height === canvas.height) window.encodes.push(['sync', type, quality]);
+      return toDataURL.call(this, type, quality);
+    };
+    return files;
+  });
+  await page.setInputFiles('#file-input', images.map((data, i) => ({
+    name: `page-${i}.png`, mimeType: 'image/png', buffer: Buffer.from(data, 'base64'),
+  })));
+  await page.waitForSelector('#page-list li:nth-child(2)');
+  assert.deepEqual(await page.evaluate(() => window.encodes), [
+    ['async', 'image/jpeg', 0.84], ['async', 'image/jpeg', 0.84], ['sync', 'image/jpeg', 0.84],
+  ]);
+  const sources = await page.evaluate(() => window.jobs.filter(j => j.op === 'processPage').map(j => j.sourceKey));
+  assert.equal(new Set(sources).size, 2);
+  assert.ok(sources.every(key => key && key.length <= 32), 'Worker keys must not contain photo data');
+  await page.click('[aria-label="Delete page 2"]');
+  await page.click('#btn-apply-crop');
+  await page.waitForFunction(() => document.querySelectorAll('.filter-thumb[src]').length === 9);
+  const jobs = await page.evaluate(() => window.jobs);
+  const clear = jobs.findLastIndex(j => j.op === 'clearCache');
+  assert.deepEqual(jobs[clear]?.keepKeys, [sources[0]]);
+  for (const op of ['processPage', 'filterPreviews']) {
+    const job = jobs.slice(clear + 1).find(j => j.op === op);
+    assert.equal(job?.sourceKey, sources[0]);
+    assert.equal(job.bytes, 0, `${op} must reuse the retained source`);
+  }
+  assert.equal(await page.evaluate(() => window.pixelCopies), 0, 'Rendered buffers must reach ImageData without a copy');
+  await page.close();
+}
+
 async function run() {
   const viteBin = path.join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js');
   const previewProc = spawn(
@@ -142,6 +207,8 @@ async function run() {
       headless: true,
       args: ['--no-sandbox', '--disable-dev-shm-usage', '--use-fake-device-for-media-stream'],
     });
+    await verifyScanPipeline(browser);
+    evidence.push('Verified asynchronous JPEG import, fallback and worker cache reuse.');
     await verifyOffline(browser);
     evidence.push('First offline reopen, simulated camera, PDF, failed and waiting updates, history and cache isolation verified.');
 
