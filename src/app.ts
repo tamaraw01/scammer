@@ -2478,6 +2478,7 @@ if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
 
 if (
   typeof window !== 'undefined' &&
+  import.meta.env.PROD &&
   !isTauriRuntime() &&
   'serviceWorker' in navigator &&
   window.location.protocol.startsWith('http')
