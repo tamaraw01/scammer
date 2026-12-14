@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import process from 'node:process';
 import type { Plugin } from 'vite';
@@ -8,12 +9,27 @@ const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 
   version: string;
 };
 
-function stripWebAssetsForNativeTauri(): Plugin {
+function prepareWebAssets(): Plugin {
   return {
-    name: 'strip-web-assets-for-native-tauri',
+    name: 'prepare-web-assets',
+    apply: 'build',
     closeBundle() {
-      if (!process.env.TAURI_ENV_PLATFORM) return;
       const distDir = resolve(process.cwd(), 'dist');
+      if (!process.env.TAURI_ENV_PLATFORM) {
+        const files = [
+          'index.html', 'logo.png', 'manifest.webmanifest', 'wasm/scammer_wasm.wasm',
+          'icons/icon-192.png', 'icons/icon-512.png',
+          ...readdirSync(resolve(distDir, 'assets')).sort().map(name => `assets/${name}`),
+        ];
+        const manifest = JSON.stringify(Object.fromEntries(files.map(file => {
+          const digest = createHash('sha256').update(readFileSync(resolve(distDir, file))).digest('base64');
+          return [file, `sha256-${digest}`];
+        })));
+        const worker = readFileSync(resolve(distDir, 'sw.js'), 'utf8').replace('__PRECACHE__', manifest);
+        const revision = createHash('sha256').update(worker).digest('hex');
+        writeFileSync(resolve(distDir, 'sw.js'), worker.replace('__REVISION__', revision));
+        return;
+      }
       for (const rel of [
         '404.html',
         'og-image.png',
@@ -37,7 +53,7 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
   },
-  plugins: [stripWebAssetsForNativeTauri()],
+  plugins: [prepareWebAssets()],
   test: {
     include: ['tests/**/*.test.ts'],
     environment: 'node',

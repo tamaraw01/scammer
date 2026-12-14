@@ -6,7 +6,7 @@ import path from 'node:path';
 import { chromium } from 'playwright-core';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const PREVIEW_URL = 'http://127.0.0.1:4173';
+const PREVIEW_URL = new URL(process.env.VITE_BASE || '/', 'http://127.0.0.1:4173').href;
 
 function readJpegDimensions(buf) {
   let offset = 2;
@@ -48,6 +48,70 @@ function waitForServer(url, timeoutMs = 15000) {
   });
 }
 
+async function verifyOffline(browser) {
+  const context = await browser.newContext({ permissions: ['camera'] });
+  const first = await context.newPage();
+  await first.goto(`${PREVIEW_URL}404.html`);
+  await first.evaluate(async () => { await caches.open('other-app'); });
+  await first.goto(PREVIEW_URL);
+  await first.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 10000 });
+  const paths = await first.evaluate(async () => {
+    const key = (await caches.keys()).find(k => k.startsWith('scammer-offline-'));
+    return (await (await caches.open(key)).keys()).map(r => new URL(r.url).pathname);
+  });
+  for (const pattern of [/index-.*\.js$/, /\.css$/, /engineWorker-.*\.js$/, /scammer_wasm\.wasm$/]) {
+    assert.ok(paths.some(p => pattern.test(p)), `Missing ${pattern} in ${paths}`);
+  }
+  assert.ok(await first.evaluate(() => caches.has('other-app')));
+  await first.close();
+  await context.setOffline(true);
+  const page = await context.newPage();
+  const response = await page.goto(PREVIEW_URL);
+  assert.equal(response.fromServiceWorker(), true);
+  await page.waitForFunction(() => document.documentElement.dataset.engine === 'rust-wasm');
+  await page.click('#btn-empty-camera');
+  await page.click('#btn-capture-frame');
+  await page.click('#btn-export');
+  const download = page.waitForEvent('download');
+  await page.click('#btn-confirm-export');
+  const bytes = await fs.readFile(await (await download).path());
+  assert.equal(bytes.subarray(0, 5).toString(), '%PDF-');
+  await context.setOffline(false);
+
+  const worker = await fs.readFile(path.join(ROOT, 'dist/sw.js'), 'utf8');
+  for (const broken of [true, false]) {
+    const name = broken ? 'broken-sw.js' : 'next-sw.js';
+    const fixture = path.join(ROOT, 'dist', name);
+    const source = worker.replace(/[a-f0-9]{64}/, name);
+    await fs.writeFile(fixture, broken ? source.replace('logo.png', 'missing.png') : source);
+    try {
+      const state = await page.evaluate(async name => {
+        const reg = await navigator.serviceWorker.register(name);
+        const candidate = reg.installing || reg.waiting;
+        if (!candidate) return 'missing';
+        if (candidate.state === 'installing') {
+          await new Promise(resolve => candidate.addEventListener('statechange', resolve, { once: true }));
+        }
+        return candidate.state;
+      }, name);
+      assert.equal(state, broken ? 'redundant' : 'installed');
+      assert.ok(await page.evaluate(() => navigator.serviceWorker.controller.scriptURL.endsWith('/sw.js')));
+      assert.equal(await page.locator('#page-list li').count(), 1);
+    } finally {
+      await fs.unlink(fixture);
+    }
+  }
+  await page.close();
+  await context.setOffline(true);
+  const reopened = await context.newPage();
+  await reopened.goto(PREVIEW_URL);
+  await reopened.click('.history-open-btn');
+  await reopened.waitForSelector('#workspace-shell:not([hidden])');
+  assert.ok(await reopened.evaluate(() => navigator.serviceWorker.controller.scriptURL.endsWith('/next-sw.js')));
+  assert.ok(await reopened.evaluate(() => caches.has('other-app')));
+  await context.close();
+}
+
 async function run() {
   const viteBin = path.join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js');
   const previewProc = spawn(
@@ -68,8 +132,10 @@ async function run() {
     browser = await chromium.launch({
       executablePath: '/usr/bin/google-chrome',
       headless: true,
-      args: ['--no-sandbox', '--disable-dev-shm-usage'],
+      args: ['--no-sandbox', '--disable-dev-shm-usage', '--use-fake-device-for-media-stream'],
     });
+    await verifyOffline(browser);
+    evidence.push('First offline reopen, simulated camera, PDF, failed and waiting updates, history and cache isolation verified.');
 
     const context = await browser.newContext({
       viewport: { width: 1280, height: 800 },
@@ -1466,7 +1532,7 @@ async function run() {
       if (msg.type() === 'error') consoleErrors.push(msg.text());
     });
     nfPage.on('pageerror', (err) => pageErrors.push(err.message));
-    await nfPage.goto(`${PREVIEW_URL}/404.html`, { waitUntil: 'networkidle' });
+    await nfPage.goto(`${PREVIEW_URL}404.html`, { waitUntil: 'networkidle' });
     const nfAudit = await nfPage.evaluate(() => {
       const robots = document.querySelector('meta[name="robots"]')?.getAttribute('content') || '';
       const canonical = document.querySelector('link[rel="canonical"]')?.getAttribute('href') || '';
