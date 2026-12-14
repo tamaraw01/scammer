@@ -2100,6 +2100,25 @@ html[data-runtime='standalone'] .empty-stage {
   gap: 10px;
 }
 
+.install-guide {
+  margin: 0;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+ol.install-guide {
+  padding-left: 1.4em;
+}
+
+.install-guide li + li {
+  margin-top: 8px;
+}
+
+#btn-close-install {
+  min-height: 44px;
+}
+
 .install-tile {
   width: 100%;
   min-height: 64px;

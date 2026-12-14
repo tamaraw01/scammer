@@ -200,35 +200,47 @@ async function run() {
 
     await page.click('#btn-get-app');
     assert.equal(await page.evaluate(() => document.getElementById('install-dialog').open), true);
-    const installAudit = await page.evaluate(() => {
-      const dialog = document.getElementById('install-dialog');
-      const androidBtn = document.getElementById('btn-install-android');
-      const iosBtn = document.getElementById('btn-install-ios-ipa');
-      const aRect = androidBtn.getBoundingClientRect();
-      const iRect = iosBtn.getBoundingClientRect();
-      const aCta = androidBtn.querySelector('.install-tile-cta');
-      const iCta = iosBtn.querySelector('.install-tile-cta');
-      return {
-        pCount: dialog.querySelectorAll('p').length,
-        androidHref: androidBtn.getAttribute('href') || '',
-        iosHref: iosBtn.getAttribute('href') || '',
-        androidText: androidBtn.textContent?.replace(/\s+/g, ' ').trim() || '',
-        iosText: iosBtn.textContent?.replace(/\s+/g, ' ').trim() || '',
-        sameClass: androidBtn.className === iosBtn.className,
-        sameHeight: Math.abs(aRect.height - iRect.height) <= 1,
-        sameCtaBg: getComputedStyle(aCta).backgroundColor === getComputedStyle(iCta).backgroundColor,
-        minTapOk: aRect.height >= 44 && iRect.height >= 44,
-      };
+    assert.equal(await page.locator('a[href$=".ipa"]').count(), 0);
+    assert.doesNotMatch(await page.content(), /\.ipa\b|1\.9 MB/);
+    assert.equal(await page.isVisible('#btn-install-android'), false);
+    await page.evaluate(() => {
+      const event = new Event('beforeinstallprompt', { cancelable: true });
+      event.prompt = async () => { window.prompted = true; };
+      event.userChoice = Promise.resolve({ outcome: 'dismissed' });
+      window.dispatchEvent(event);
     });
-    assert.equal(installAudit.pCount, 0, '#install-dialog must have no explanatory description paragraphs');
-    assert.ok(installAudit.androidHref.includes('.apk'));
-    assert.ok(installAudit.iosHref.includes('.ipa'));
-    assert.ok(installAudit.androidText.includes('3.4 MB'));
-    assert.ok(installAudit.iosText.includes('1.9 MB'));
-    assert.equal(installAudit.sameClass, true, 'Android and iOS install buttons must use identical classes');
-    assert.equal(installAudit.sameHeight, true, 'Android and iOS install tiles must have identical height');
-    assert.equal(installAudit.sameCtaBg, true, 'Android and iOS Download CTAs must have identical styling');
-    assert.equal(installAudit.minTapOk, true, 'Android and iOS install tiles must be >= 44px tall');
+    await page.click('#btn-install-pwa');
+    assert.equal(await page.evaluate(() => window.prompted), true);
+    assert.match(await page.innerText('#install-dialog'), /browser menu/i);
+    for (const [userAgent, touch, guide] of [
+      ['iPhone Mobile Safari', true, /Safari.*Share.*Add to Home Screen.*Open as Web App.*Add/s],
+      ['Macintosh Version/17 Safari', true, /Add to Home Screen/],
+      ['Macintosh Version/17 Safari', false, /Add to Dock/],
+      ['Android Chrome', true, /ARM64.*Add to Home Screen/s],
+      ['Windows Firefox', false, /browser/i],
+    ]) {
+      const client = await browser.newPage({ userAgent, viewport: { width: 320, height: 720 } });
+      await client.addInitScript((touch) => {
+        Object.defineProperty(navigator, 'platform', { value: 'MacIntel' });
+        Object.defineProperty(navigator, 'maxTouchPoints', { value: touch && navigator.userAgent.includes('Macintosh') ? 5 : 0 });
+      }, touch);
+      await client.goto(PREVIEW_URL);
+      if (touch) await client.click('#btn-theme');
+      await client.click('#btn-get-app');
+      const dialog = client.locator('#install-dialog');
+      assert.match(await dialog.innerText(), guide);
+      assert.equal(await client.isVisible('#btn-install-android'), userAgent.includes('Android'));
+      if (userAgent.includes('Android')) {
+        assert.match(await client.getAttribute('#btn-install-android', 'href'), /arm64\.apk$/);
+        assert.ok((await client.locator('#btn-install-android').boundingBox()).height >= 44);
+      }
+      assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.offsetWidth <= innerWidth));
+      await client.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'hidden' });
+      assert.equal(await client.evaluate(() => document.activeElement.id), 'btn-get-app');
+      await client.close();
+    }
+    evidence.push('Platform install guidance, dismissed prompt, keyboard focus and 320px dialog verified.');
     await saveShot('shot-install-dialog.png');
     await page.goBack();
     await page.waitForFunction(() => !document.getElementById('install-dialog').open);
@@ -1270,6 +1282,7 @@ async function run() {
       const c = document.getElementById('export-preview-canvas');
       return c && c.width > 40 && c.height > 40;
     });
+    await page.locator('#export-dialog').evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
     const mobileModalCheck = await page.evaluate(() => {
       const dialog = document.getElementById('export-dialog');
       const rect = dialog.getBoundingClientRect();

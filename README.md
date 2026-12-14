@@ -4,8 +4,7 @@
 
 [![Release v1.5.7](https://img.shields.io/github/v/release/tamaraw01/scammer?color=B82218)](https://github.com/tamaraw01/scammer/releases/latest)
 [![Web App](https://img.shields.io/badge/Web_App-tamaraw01.github.io-0D5E0A)](https://tamaraw01.github.io/scammer/)
-[![Android APK](https://img.shields.io/badge/Android_APK-3.4_MB-181A19)](https://github.com/tamaraw01/scammer/releases/latest/download/scammer-android-arm64.apk)
-[![iOS IPA](https://img.shields.io/badge/iOS_IPA-1.9_MB-181A19)](https://github.com/tamaraw01/scammer/releases/latest/download/scammer-ios-unsigned.ipa)
+[![Android APK](https://img.shields.io/badge/Android_APK-ARM64-181A19)](https://github.com/tamaraw01/scammer/releases/latest/download/scammer-android-arm64.apk)
 [![License: MIT](https://img.shields.io/badge/License-MIT-181A19.svg)](LICENSE)
 
 **Free, offline, open-source document scanner for Web, Android, and iPhone/iPad. An open CamScanner alternative with no watermarks, no accounts, and no ads.**
@@ -14,12 +13,17 @@ Scammer turns photos of receipts, IDs, contracts, or book pages into clean PDF, 
 
 ![Scammer: offline PDF document scanner with corner crop guides and shadow removal](public/og-image.png)
 
-## Download & Use
+## Install or use in a browser
 
-- **Web App & Offline PWA (Desktop, Android, iPhone & iPad):** Open [https://tamaraw01.github.io/scammer/](https://tamaraw01.github.io/scammer/) in your browser, or install it to your home screen to scan offline.
-- **Android (`3.4 MB` signed ARM64 APK):** [Download scammer-android-arm64.apk](https://github.com/tamaraw01/scammer/releases/latest/download/scammer-android-arm64.apk)
-- **iPhone & iPad (`1.9 MB` unsigned ARM64 IPA):** [Download scammer-ios-unsigned.ipa](https://github.com/tamaraw01/scammer/releases/latest/download/scammer-ios-unsigned.ipa) (install via AltStore, SideStore, or Sideloadly)
-- **All releases:** [GitHub Releases](https://github.com/tamaraw01/scammer/releases/latest)
+[Open Scammer](https://tamaraw01.github.io/scammer/) and select **Get App** for instructions on your device.
+
+- **iPhone and iPad:** In Safari, tap **Share**, then **Add to Home Screen**. Turn on **Open as Web App** if available and tap **Add**.
+- **Android:** [Download the signed ARM64 APK](https://github.com/tamaraw01/scammer/releases/latest/download/scammer-android-arm64.apk) or choose **Install app** or **Add to Home Screen** in a supporting browser.
+- **Windows, macOS and Linux:** Use the browser's install option if available. In Safari on Mac, look for **File > Add to Dock**. Otherwise, keep using the browser tab.
+
+For offline use, open Scammer online in the browser or from the installed icon and let it finish loading. Browser updates take effect after you close all Scammer windows and tabs and reopen the app. Clearing site data removes offline files and local scan history. Export important scans first.
+
+**Advanced iOS builds:** The unsigned IPA in [GitHub Releases](https://github.com/tamaraw01/scammer/releases/latest) requires separate signing. You cannot install it directly from Safari.
 
 ## Scammer vs Typical Cloud Scanners
 
@@ -28,7 +32,6 @@ Scammer turns photos of receipts, IDs, contracts, or book pages into clean PDF, 
 | Watermark on saved files | None (optional yours) | Locked behind paid plans |
 | File privacy | Stays on your device, works offline | Uploaded to external servers |
 | Accounts & ads | No sign-in, no ads | Sign-in prompts and ads |
-| App size | Android 3.4 MB · iOS 1.9 MB | Often 40 MB to 150 MB+ |
 | Cost & transparency | Free & open MIT license | Subscriptions, closed source |
 
 ## Key Features

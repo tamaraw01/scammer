@@ -1670,8 +1670,28 @@ function closeExportModal(): void {
   popHistoryLayer('export');
 }
 
+function renderInstallOptions(): void {
+  const ua = navigator.userAgent;
+  const ios = isIosDevice();
+  const android = isAndroidDevice();
+  const manual = byId('install-manual');
+  byId('btn-install-android').hidden = !android || ios;
+  byId('install-ios').hidden = !ios;
+  installPwaCard.hidden = ios || !deferredInstallPrompt;
+  manual.hidden = ios || !installPwaCard.hidden;
+  if (manual.hidden) return;
+  if (android) {
+    manual.textContent = 'Or open the browser menu and choose Install app or Add to Home Screen if available.';
+  } else if (/Macintosh/.test(ua) && /Version\/.*Safari/.test(ua)) {
+    manual.textContent = 'In Safari, choose File > Add to Dock if available. Otherwise, use this tab.';
+  } else {
+    manual.textContent = 'Look for Install in the address bar or browser menu. If it’s missing, use Scammer in this tab.';
+  }
+}
+
 function openInstallModal(): void {
   if (isInstalledApp()) return;
+  renderInstallOptions();
   lastDialogTrigger = btnGetApp;
   installDialog.showModal();
   pushHistoryLayer('install');
@@ -1700,12 +1720,12 @@ installDialog.addEventListener('click', (e) => {
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
   deferredInstallPrompt = e as BeforeInstallPromptEvent;
-  installPwaCard.hidden = false;
+  if (installDialog.open) renderInstallOptions();
 });
 
 window.addEventListener('appinstalled', () => {
   deferredInstallPrompt = null;
-  installPwaCard.hidden = true;
+  if (installDialog.open) closeInstallModal();
   syncRuntimeMode();
   btnGetApp.hidden = true;
   aboutSection.hidden = true;
@@ -1714,10 +1734,18 @@ window.addEventListener('appinstalled', () => {
 
 btnInstallPwa.addEventListener('click', async () => {
   if (!deferredInstallPrompt) return;
-  await deferredInstallPrompt.prompt();
-  await deferredInstallPrompt.userChoice;
+  const prompt = deferredInstallPrompt;
   deferredInstallPrompt = null;
-  installPwaCard.hidden = true;
+  try {
+    await prompt.prompt();
+    await prompt.userChoice;
+  } catch {
+    // Expired prompts fall back to the browser menu.
+  }
+  if (installDialog.open) {
+    renderInstallOptions();
+    btnCloseInstall.focus();
+  }
 });
 
 function openAddPageModal(): void {
