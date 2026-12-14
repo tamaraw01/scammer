@@ -43,6 +43,7 @@ import {
   checkForAppUpdate,
   getDismissedUpdateVersion,
   isIosDevice,
+  nativeUpdateUrl,
   setDismissedUpdateVersion,
   shouldAutoCheckUpdates,
 } from './updateChecker';
@@ -2417,10 +2418,9 @@ async function runSilentUpdateCheck(): Promise<void> {
   if (res.status !== 'update-available') return;
   availableUpdateVersion = res.release.version;
   if (getDismissedUpdateVersion() === res.release.version) return;
-  const ios = isIosDevice();
   updateMessage.textContent = `Update ${res.release.tagName} is available (installed v${res.currentVersion}).`;
-  btnDownloadUpdate.href = ios ? res.release.ipaUrl : res.release.apkUrl;
-  btnDownloadUpdate.textContent = 'Get Update';
+  btnDownloadUpdate.href = nativeUpdateUrl(res.release);
+  btnDownloadUpdate.textContent = btnDownloadUpdate.href === res.release.releaseUrl ? 'View release' : 'Get update';
   updateBanner.hidden = false;
 }
 

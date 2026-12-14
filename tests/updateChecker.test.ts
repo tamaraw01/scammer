@@ -1,13 +1,35 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   checkForAppUpdate,
   extractReleaseInfo,
   GITHUB_RELEASES_FALLBACK_URL,
   isNewerVersion,
   parseSemver,
+  shouldAutoCheckUpdates,
+  nativeUpdateUrl,
 } from '../src/updateChecker';
 
 describe('updateChecker', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('leaves Pages updates to the web app, including standalone mode', () => {
+    vi.stubGlobal('window', { location: { hostname: 'tamaraw01.github.io' } });
+    expect(shouldAutoCheckUpdates()).toBe(false);
+    vi.stubGlobal('navigator', { standalone: true });
+    expect(shouldAutoCheckUpdates()).toBe(false);
+  });
+
+  it('offers an APK only on native Android and release notes elsewhere', () => {
+    vi.stubGlobal('window', { __TAURI__: {} });
+    expect(shouldAutoCheckUpdates()).toBe(true);
+    const release = extractReleaseInfo({ tag_name: 'v2.0.0' })!;
+    release.apkUrl = 'https://github.com/tamaraw01/scammer/releases/download/v2.0.0/scammer-android-arm64.apk';
+    vi.stubGlobal('navigator', { userAgent: 'Android' });
+    expect(nativeUpdateUrl(release)).toBe(release.apkUrl);
+    vi.stubGlobal('navigator', { userAgent: 'iPhone' });
+    expect(nativeUpdateUrl(release)).toBe(release.releaseUrl);
+  });
+
   it('parses and compares semantic versions accurately', () => {
     expect(parseSemver('v1.2.0')).toEqual([1, 2, 0]);
     expect(parseSemver('1.10.3')).toEqual([1, 10, 3]);
@@ -49,8 +71,6 @@ describe('updateChecker', () => {
       releaseUrl: 'https://github.com/tamaraw01/scammer/releases/tag/v1.3.0',
       apkUrl:
         'https://github.com/tamaraw01/scammer/releases/download/v1.3.0/scammer-android-arm64.apk',
-      ipaUrl:
-        'https://github.com/tamaraw01/scammer/releases/download/v1.3.0/scammer-ios-unsigned.ipa',
     });
 
     const fallbackUntrusted = extractReleaseInfo({
@@ -65,7 +85,6 @@ describe('updateChecker', () => {
     });
     expect(fallbackUntrusted?.releaseUrl).toBe(GITHUB_RELEASES_FALLBACK_URL);
     expect(fallbackUntrusted?.apkUrl).toBe(GITHUB_RELEASES_FALLBACK_URL);
-    expect(fallbackUntrusted?.ipaUrl).toBe(GITHUB_RELEASES_FALLBACK_URL);
 
     expect(extractReleaseInfo({ tag_name: 'v2.0.0', draft: true })).toBeNull();
     expect(extractReleaseInfo({ tag_name: 'v2.0.0', prerelease: true })).toBeNull();
