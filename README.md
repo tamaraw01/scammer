@@ -40,7 +40,7 @@ For offline use, open Scammer online in the browser or from the installed icon a
 - **9 Document Filters:** Switch between `Original`, `Smart HD`, `Enhance`, `Brighten`, `Deshadow`, `Grayscale`, `B&W`, `Ink Save`, and `Sharpen` to clear hand shadows and sharpen text, plus fine brightness, contrast, and sharpness sliders.
 - **Built-In Camera & Markup:** Capture pages in a full-screen camera view with framing guides and flash toggle, then add solid redactions, draw ink signatures, or place draggable multi-line text notes directly on the page.
 - **One Export Setup with Live Preview:** Preview the page on its sheet before saving, then export PDF, JPEG, PNG, WebP, ZIP, or one stitched long image from the same 12 paper sizes, orientation, 0–72 pt margin, quality, and optional watermark controls. Defaults are Original size, 0 pt margin, and All pages. Pick `Page range…` in the Pages menu and an input appears for typing `1,3,5-8`; the preview follows that selection.
-- **Local History & Light/Dark Themes:** Stores recent documents locally in IndexedDB with lightweight home thumbnails, accessible high-contrast Light and Dark themes, and optional update alerts for newer GitHub releases.
+- **Local History & Light/Dark Themes:** Stores recent documents locally in IndexedDB with lightweight home thumbnails, accessible high-contrast Light and Dark themes, and GitHub release alerts in native apps.
 
 ## Frequently Asked Questions
 

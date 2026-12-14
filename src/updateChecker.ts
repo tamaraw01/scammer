@@ -1,4 +1,4 @@
-import { isTauriRuntime } from './rustEngine';
+import { isAndroidDevice, isTauriRuntime } from './rustEngine';
 
 declare const __APP_VERSION__: string | undefined;
 
@@ -15,7 +15,6 @@ export interface ReleaseUpdateInfo {
   version: string;
   releaseUrl: string;
   apkUrl: string;
-  ipaUrl: string;
 }
 
 export function isIosDevice(): boolean {
@@ -69,17 +68,14 @@ export function extractReleaseInfo(payload: unknown): ReleaseUpdateInfo | null {
     : GITHUB_RELEASES_FALLBACK_URL;
 
   let apkUrl = releaseUrl;
-  let ipaUrl = releaseUrl;
   if (Array.isArray(record.assets)) {
     for (const entry of record.assets) {
       if (!entry || typeof entry !== 'object') continue;
       const asset = entry as Record<string, unknown>;
       const name = typeof asset.name === 'string' ? asset.name : '';
       if (!isSafeRepoUrl(asset.browser_download_url)) continue;
-      if (/\.apk$/i.test(name)) {
+      if (/\.apk$/i.test(name) && !/x86|universal/i.test(name)) {
         apkUrl = asset.browser_download_url;
-      } else if (/\.ipa$/i.test(name)) {
-        ipaUrl = asset.browser_download_url;
       }
     }
   }
@@ -89,7 +85,6 @@ export function extractReleaseInfo(payload: unknown): ReleaseUpdateInfo | null {
     version,
     releaseUrl,
     apkUrl,
-    ipaUrl,
   };
 }
 
@@ -112,9 +107,11 @@ export function setDismissedUpdateVersion(version: string): void {
 }
 
 export function shouldAutoCheckUpdates(): boolean {
-  if (isTauriRuntime()) return true;
-  if (typeof window === 'undefined' || !window.location) return false;
-  return window.location.hostname === 'tamaraw01.github.io';
+  return isTauriRuntime();
+}
+
+export function nativeUpdateUrl(release: ReleaseUpdateInfo): string {
+  return isAndroidDevice() ? release.apkUrl : release.releaseUrl;
 }
 
 export async function checkForAppUpdate(options?: {
