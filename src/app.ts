@@ -415,6 +415,7 @@ type HistoryLayer =
   | 'add-page';
 
 let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
+let installedInThisTab = false;
 
 let selectedExportFormat: ExportFormat = 'pdf';
 let selectedPdfScope: PdfExportScope = 'all';
@@ -1691,7 +1692,7 @@ function renderInstallOptions(): void {
 }
 
 function openInstallModal(): void {
-  if (isInstalledApp()) return;
+  if (installedInThisTab || isInstalledApp()) return;
   renderInstallOptions();
   lastDialogTrigger = btnGetApp;
   installDialog.showModal();
@@ -1725,6 +1726,7 @@ window.addEventListener('beforeinstallprompt', (e) => {
 });
 
 window.addEventListener('appinstalled', () => {
+  installedInThisTab = true;
   deferredInstallPrompt = null;
   if (installDialog.open) closeInstallModal();
   syncRuntimeMode();
@@ -2290,7 +2292,7 @@ manager.subscribe((snap) => {
 
   const hasPages = snap.pages.length > 0;
   const inWorkspace = hasPages && snap.view === 'workspace';
-  const installedApp = isInstalledApp();
+  const installedApp = installedInThisTab || isInstalledApp();
   document.body.dataset.view = inWorkspace ? 'workspace' : 'home';
   docTitleField.hidden = !inWorkspace;
   btnGetApp.hidden = inWorkspace || installedApp;
@@ -2455,7 +2457,7 @@ btnDownloadUpdate.addEventListener('click', (e) => {
 void initRustEngine().then((kind) => {
   document.documentElement.dataset.engine = kind;
   syncRuntimeMode();
-  const installed = isInstalledApp();
+  const installed = installedInThisTab || isInstalledApp();
   const inWorkspace = document.body.dataset.view === 'workspace';
   btnGetApp.hidden = inWorkspace || installed;
   aboutSection.hidden = inWorkspace || installed;
@@ -2467,7 +2469,7 @@ if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
   if (typeof mql.addEventListener === 'function') {
     mql.addEventListener('change', () => {
       syncRuntimeMode();
-      const installed = isInstalledApp();
+      const installed = installedInThisTab || isInstalledApp();
       const inWorkspace = document.body.dataset.view === 'workspace';
       btnGetApp.hidden = inWorkspace || installed;
       aboutSection.hidden = inWorkspace || installed;

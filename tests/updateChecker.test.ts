@@ -59,6 +59,10 @@ describe('updateChecker', () => {
             'https://github.com/tamaraw01/scammer/releases/download/v1.3.0/scammer-android-arm64.apk',
         },
         {
+          name: 'scammer-android-armv7.apk',
+          browser_download_url: 'https://github.com/tamaraw01/scammer/releases/download/v1.3.0/scammer-android-armv7.apk',
+        },
+        {
           name: 'scammer-ios-unsigned.ipa',
           browser_download_url:
             'https://github.com/tamaraw01/scammer/releases/download/v1.3.0/scammer-ios-unsigned.ipa',
