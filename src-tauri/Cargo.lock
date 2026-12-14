@@ -2821,7 +2821,7 @@ dependencies = [
 
 [[package]]
 name = "scammer-app"
-version = "1.5.5"
+version = "1.6.0"
 dependencies = [
  "scammer-core",
  "serde",
