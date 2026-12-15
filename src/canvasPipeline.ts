@@ -479,7 +479,7 @@ export async function renderPageToImageBlob(
     layout: ExportLayoutOptions;
     watermark?: WatermarkOptions;
   },
-): Promise<{ blob: Blob; bytes: Uint8Array; width: number; height: number }> {
+): Promise<{ blob: Blob; width: number; height: number }> {
   const maxDim = options.maxDim ?? 1800;
   const contentCanvas = document.createElement('canvas');
   const sheetCanvas = document.createElement('canvas');
@@ -513,8 +513,7 @@ export async function renderPageToImageBlob(
         }
       }
       const blob = await canvasToBlob(contentCanvas, mime, qualityArg);
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      return { blob, bytes, width: contentDims.width, height: contentDims.height };
+      return { blob, width: contentDims.width, height: contentDims.height };
     }
 
     const composed = composePageOnSheetCanvas(
@@ -525,10 +524,8 @@ export async function renderPageToImageBlob(
       options.watermark,
     );
     const blob = await canvasToBlob(sheetCanvas, mime, qualityArg);
-    const bytes = new Uint8Array(await blob.arrayBuffer());
     return {
       blob,
-      bytes,
       width: composed.sheetWidthPx,
       height: composed.sheetHeightPx,
     };

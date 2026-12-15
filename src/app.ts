@@ -2022,7 +2022,7 @@ exportForm.addEventListener('submit', async (e) => {
         });
         entries.push({
           name: buildZipPageFilename(stem, i + 1, exportPages.length, format),
-          data: rendered.bytes,
+          data: new Uint8Array(await rendered.blob.arrayBuffer()),
         });
       }
       const zipBytes = buildStoreZip(entries);

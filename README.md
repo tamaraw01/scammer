@@ -25,6 +25,15 @@ For offline use, open Scammer online in the browser or from the installed icon a
 
 **Advanced iOS builds:** The unsigned IPA in [GitHub Releases](https://github.com/tamaraw01/scammer/releases/latest) requires separate signing. You cannot install it directly from Safari.
 
+## Save a scan to Photos on iPhone or iPad
+
+1. Open Scammer from the Home Screen. Tap **Download** and choose PNG or JPEG.
+2. Select one page or **Stitch into 1 long image**. Scammer packs multiple separate images into a ZIP file.
+3. Under **Save location**, select **Photos / Share**. Tap **Prepare PNG** or **Prepare JPEG**.
+4. Tap **Open Share Sheet**, then choose **Save Image**. Check Photos to confirm.
+
+If you close the share sheet, tap **Open Share Sheet** again or **Download Instead** for Files. If sharing isn't available, use the regular download.
+
 ## Scammer vs Typical Cloud Scanners
 
 | Feature | Scammer | Typical Cloud Scanners |
