@@ -887,13 +887,15 @@
           </span>
           <h2 id="export-done-title" class="panel-heading">File Saved</h2>
         </div>
-        <button type="button" id="btn-close-export-done" class="btn btn-small btn-secondary" aria-label="Close download confirmation">
+        <button type="button" id="btn-close-export-done" class="btn btn-small btn-secondary" aria-label="Close export dialog">
           Close
         </button>
       </div>
       <div class="modal-body export-done-body">
         <p id="export-done-message" class="export-done-path" role="status" aria-live="polite">File downloaded.</p>
         <div class="export-done-actions">
+          <button type="button" id="btn-export-share-again" class="btn btn-primary photo-action" hidden>Open Share Sheet</button>
+          <button type="button" id="btn-export-download-fallback" class="btn btn-secondary photo-action" hidden>Download Instead</button>
           <button type="button" id="btn-dismiss-export-done" class="btn btn-secondary">Stay Here</button>
           <button type="button" id="btn-export-go-home" class="btn btn-primary">Back to Home</button>
         </div>
