@@ -2,14 +2,14 @@
 
 # Scammer
 
-[![Release v1.6.1](https://img.shields.io/github/v/release/tamaraw01/scammer?color=B82218)](https://github.com/tamaraw01/scammer/releases/latest)
+[![Release v1.7.0](https://img.shields.io/github/v/release/tamaraw01/scammer?color=B82218)](https://github.com/tamaraw01/scammer/releases/latest)
 [![Web App](https://img.shields.io/badge/Web_App-tamaraw01.github.io-0D5E0A)](https://tamaraw01.github.io/scammer/)
 [![Android APK](https://img.shields.io/badge/Android_APK-ARM64-181A19)](https://github.com/tamaraw01/scammer/releases/latest/download/scammer-android-arm64.apk)
 [![License: MIT](https://img.shields.io/badge/License-MIT-181A19.svg)](LICENSE)
 
 **Free, offline, open-source document scanner for Web, Android, and iPhone/iPad. An open CamScanner alternative with no watermarks, no accounts, and no ads.**
 
-Scammer turns photos of receipts, IDs, contracts, or book pages into clean PDF, JPEG, PNG, WebP, ZIP, or stitched long-image files directly on your device using Rust and WebAssembly. Everything stays local and works offline.
+Scammer turns photos and PDFs of receipts, IDs, contracts, or book pages into clean PDF, JPEG, PNG, WebP, ZIP, or stitched long-image files directly on your device using Rust and WebAssembly. Everything stays local and works offline. Imported PDF pages become images, so text is not selectable after export. Unlock password-protected PDFs before importing.
 
 ![Scammer: offline PDF document scanner with corner crop guides and shadow removal](public/og-image.png)
 
