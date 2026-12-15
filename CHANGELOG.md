@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.1
+
+- On iPhone and iPad, the web app now defaults to **Photos / Share** for a single PNG or JPEG, including a stitched image. Tap **Prepare PNG** or **Prepare JPEG**, then **Open Share Sheet** and **Save Image**. Separate pages still download as a ZIP by default.
+- If you cancel sharing, you can retry or choose **Download Instead**. Both use the same image without encoding it again.
+- Scammer now blocks a second export while the first runs. Single-image exports also skip an extra copy of the image data.
+
 ## 1.6.0
 
 - **Get App** now shows installation steps for your device. On iPhone or iPad, open [Scammer](https://tamaraw01.github.io/scammer/) in Safari and choose **Share > Add to Home Screen**. The unsigned IPA still requires separate signing.
