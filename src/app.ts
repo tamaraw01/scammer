@@ -439,6 +439,7 @@ let exportPreviewRaf = 0;
 const exportPreviewCache = new Map<string, HTMLCanvasElement>();
 let savedDocs: SavedDocumentSummary[] = [];
 let ingestMode: 'new' | 'append' = 'new';
+let importGeneration = 0;
 let torchEnabled = false;
 let suppressPopCount = 0;
 
@@ -561,6 +562,7 @@ function flushPendingPersistence(): void {
 }
 
 function returnToHomeUiOnly(): void {
+  importGeneration++;
   flushPendingPersistence();
   clearDecodedSourceCache();
   annotOverlay.clearSelection();
@@ -636,6 +638,7 @@ function renderHistoryList(): void {
         return;
       }
       hideExportDone();
+      importGeneration++;
       manager.openDocument(fullDoc);
       lastPersistedContentKey = buildPersistContentKey(manager.getSnapshot());
       pushHistoryLayer('workspace');
@@ -773,27 +776,43 @@ async function refreshThumbnail(pageId: string): Promise<void> {
 
 async function ingestFiles(files: FileList | File[], mode: 'new' | 'append' = ingestMode): Promise<void> {
   const list = Array.from(files);
-  if (list.length === 0) return;
+  if (!list.length || manager.getSnapshot().loadingLabel || exportInProgress) return;
+  const generation = ++importGeneration;
 
   hideExportDone();
   manager.setError(null);
-  manager.setLoading(`Loading ${list.length} ${list.length === 1 ? 'image' : 'images'} locally...`);
+  manager.setLoading(`Loading ${list.length} ${list.length === 1 ? 'file' : 'files'} locally...`);
 
   const created: ScanPage[] = [];
   const errors: string[] = [];
 
+  const checkActive = () => {
+    if (generation !== importGeneration) throw new DOMException('Import cancelled', 'AbortError');
+  };
   for (const file of list) {
     try {
-      const decoded = await decodeImageFile(file);
-      const page = buildScanPage(makeId('page'), decoded);
-      page.thumbnailDataUrl = await generatePageThumbnail(page);
-      created.push(page);
+      const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+      const inputs = isPdf
+        ? await (await import('./pdfImport')).decodePdf(file, (n, total) => {
+            checkActive();
+            manager.setLoading(`Reading PDF page ${n} of ${total}...`);
+          })
+        : [await decodeImageFile(file)];
+      const pages = inputs.map(input => buildScanPage(makeId('page'), input));
+      for (const page of pages) {
+        checkActive();
+        if (isPdf) page.preset = 'original';
+        page.thumbnailDataUrl = await generatePageThumbnail(page);
+      }
+      created.push(...pages);
     } catch (err) {
       errors.push(err instanceof Error ? err.message : `Failed to load ${file.name}`);
     }
+    if (generation !== importGeneration) break;
   }
 
   manager.setLoading(null);
+  if (generation !== importGeneration) return;
   if (created.length > 0) {
     const snap = manager.getSnapshot();
     if (mode === 'new' || !snap.documentId) {
@@ -2357,7 +2376,11 @@ manager.subscribe((snap) => {
   docTitleField.hidden = !inWorkspace;
   btnGetApp.hidden = inWorkspace || installedApp;
   btnExport.hidden = !inWorkspace;
-  btnExport.disabled = !inWorkspace || exportInProgress;
+  const busy = exportInProgress || !!snap.loadingLabel;
+  btnExport.disabled = !inWorkspace || busy;
+  for (const button of [btnEmptyUpload, btnEmptyCamera, btnAddPage, btnAddCamera, btnAddPageMobile]) {
+    button.disabled = busy;
+  }
   btnPagesDrawer.textContent = `Pages (${snap.pages.length})`;
   btnPagesDrawer.hidden = !inWorkspace;
   pageCountBadge.textContent = String(snap.pages.length);

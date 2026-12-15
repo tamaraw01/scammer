@@ -40,5 +40,8 @@
     "typescript": "^5.8.2",
     "vite": "^6.2.2",
     "vitest": "^3.0.9"
+  },
+  "dependencies": {
+    "pdfjs-dist": "6.5.438"
   }
 }

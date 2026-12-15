@@ -48,6 +48,89 @@ function waitForServer(url, timeoutMs = 15000) {
   });
 }
 
+async function verifyPdfImport(browser) {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', err => errors.push(err.message));
+  page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
+  await page.setContent(`<style>@page { margin:0 } body { margin:0 } div { height:100vh }</style>
+    <div style="background:red">First</div><div style="background:blue">Second</div>`);
+  const pdf = await page.pdf({ printBackground: true });
+  const single = await page.pdf({ printBackground: true, pageRanges: '1' });
+  const photo = await page.screenshot({ clip: { x: 0, y: 0, width: 200, height: 200 } });
+  await page.goto(PREVIEW_URL);
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  await context.setOffline(true);
+  await page.reload();
+  const picker = page.waitForEvent('filechooser');
+  await page.click('#btn-empty-upload');
+  await (await picker).setFiles([
+    { name: 'colors.PDF', mimeType: 'application/octet-stream', buffer: pdf },
+    { name: 'photo.png', mimeType: 'image/png', buffer: photo },
+  ]);
+  await page.waitForSelector('#loading-banner', { state: 'hidden' });
+  assert.equal(await page.locator('.page-card').count(), 3, await page.textContent('#error-message'));
+  assert.match(await page.getAttribute('#file-input', 'accept'), /application\/pdf/);
+  const pixels = await page.locator('.page-thumb').evaluateAll(images => Promise.all(images.map(async img => {
+    await img.decode();
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.drawImage(img, 0, 0, 10, 10);
+    return [...ctx.getImageData(5, 5, 1, 1).data];
+  })));
+  assert.ok(pixels[0][0] > 220 && pixels[0][2] < 30, 'First PDF page is red');
+  assert.ok(pixels[1][2] > 220 && pixels[1][0] < 30, 'Second PDF page is blue');
+  await page.locator('.page-select-btn').first().click();
+  await page.click('#btn-rotate-right');
+  await page.click('#btn-brand-home');
+  await page.click('.history-open-btn');
+  assert.equal(await page.locator('.page-card').count(), 3);
+  await page.click('#btn-export');
+  const download = page.waitForEvent('download');
+  await page.click('#btn-confirm-export');
+  const bytes = await fs.readFile(await (await download).path());
+  assert.match(bytes.toString('latin1'), /\/Count\s+3\b/);
+  await page.click('#btn-dismiss-export-done');
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.click('#btn-add-page-mobile');
+  const append = page.waitForEvent('filechooser');
+  await page.click('#btn-add-page-photos');
+  await (await append).setFiles([
+    { name: 'broken.pdf', mimeType: 'application/pdf', buffer: Buffer.from('not a PDF') },
+    { name: 'scan', mimeType: 'application/pdf', buffer: bytes },
+  ]);
+  await page.waitForSelector('#loading-banner', { state: 'hidden' });
+  assert.match(await page.innerText('#error-message'), /broken.pdf/);
+  assert.equal(await page.locator('.page-card').count(), 6);
+  await page.click('#btn-dismiss-error');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const desktop = page.waitForEvent('filechooser');
+  await page.click('#btn-add-page');
+  await (await desktop).setFiles({ name: 'one.pdf', mimeType: 'application/pdf', buffer: single });
+  await page.waitForSelector('#loading-banner', { state: 'hidden' });
+  assert.equal(await page.locator('.page-card').count(), 7);
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = async function () {
+      await new Promise(resolve => { window.resumeRead = resolve; });
+      return read.call(this);
+    };
+  });
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.setInputFiles('#file-input', { name: 'late.pdf', mimeType: 'application/pdf', buffer: pdf });
+  await page.waitForFunction(() => !!window.resumeRead);
+  assert.ok(await page.isDisabled('#btn-export'));
+  assert.ok(await page.isDisabled('#btn-add-page-mobile'));
+  await page.click('#btn-brand-home');
+  await page.evaluate(() => window.resumeRead());
+  await page.waitForSelector('#loading-banner', { state: 'hidden' });
+  assert.equal(await page.isVisible('#workspace-shell'), false, 'An abandoned PDF must not reopen the workspace');
+  await page.click('.history-open-btn');
+  assert.equal(await page.locator('.page-card').count(), 7);
+  assert.deepEqual(errors, []);
+  await context.close();
+}
+
 async function verifyOffline(browser) {
   const context = await browser.newContext({ permissions: ['camera'] });
   const first = await context.newPage();
@@ -401,6 +484,8 @@ async function run() {
       headless: true,
       args: ['--no-sandbox', '--disable-dev-shm-usage', '--use-fake-device-for-media-stream'],
     });
+    await verifyPdfImport(browser);
+    evidence.push('Offline PDF and photo import preserves page order and colors.');
     await verifyIosPhotos(browser);
     evidence.push('Simulated offline iPhone PWA: PNG and long JPEG, explicit share gesture, retry and download.');
     await verifyScanPipeline(browser);

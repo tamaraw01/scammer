@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import process from 'node:process';
 import type { Plugin } from 'vite';
@@ -15,8 +15,16 @@ function prepareWebAssets(): Plugin {
     apply: 'build',
     closeBundle() {
       const distDir = resolve(process.cwd(), 'dist');
+      const pdfFiles = ['pdfjs/LICENSE'];
+      cpSync('node_modules/pdfjs-dist/LICENSE', resolve(distDir, 'pdfjs/LICENSE'));
+      for (const dir of ['cmaps', 'standard_fonts', 'iccs', 'wasm']) {
+        const dest = resolve(distDir, 'pdfjs', dir);
+        cpSync(`node_modules/pdfjs-dist/${dir}`, dest, { recursive: true });
+        pdfFiles.push(...readdirSync(dest).sort().map(name => `pdfjs/${dir}/${name}`));
+      }
       if (!process.env.TAURI_ENV_PLATFORM) {
         const files = [
+          ...pdfFiles,
           'index.html', 'logo.png', 'manifest.webmanifest', 'wasm/scammer_wasm.wasm',
           'icons/icon-192.png', 'icons/icon-512.png',
           ...readdirSync(resolve(distDir, 'assets')).sort().map(name => `assets/${name}`),
