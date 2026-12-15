@@ -484,6 +484,7 @@ function popHistoryLayer(expected: HistoryLayer): void {
   }
 }
 
+let exportInProgress = false;
 let pendingPhotoExport: File | null = null;
 const photoHint = 'Open the share sheet and choose Save Image to add this image to Photos.';
 
@@ -1935,6 +1936,7 @@ btnExportNext.addEventListener('click', () => {
 
 exportForm.addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (exportInProgress || !exportDialog.open) return;
   const snap = manager.getSnapshot();
   if (snap.pages.length === 0) return;
 
@@ -1960,16 +1962,12 @@ exportForm.addEventListener('submit', async (e) => {
   const quality = Number(exportQualitySlider.value) / 100;
   const watermark = getExportWatermarkOptions();
 
-  let prePickedHandle: SaveFileHandleLike | null = null;
-  if (!isTauriRuntime() && saveMode === 'pick' && supportsSaveFilePicker()) {
+  exportInProgress = true;
+  try {
+    let prePickedHandle: SaveFileHandleLike | null = null;
     const picker = (window as WindowWithSavePicker).showSaveFilePicker;
-    if (picker) {
-      const targetMime =
-        format === 'pdf'
-          ? 'application/pdf'
-          : isZipMulti
-            ? 'application/zip'
-            : getFormatMime(format);
+    if (!isTauriRuntime() && saveMode === 'pick' && typeof picker === 'function') {
+      const targetMime = format === 'pdf' ? 'application/pdf' : isZipMulti ? 'application/zip' : getFormatMime(format);
       try {
         prePickedHandle = await picker({
           suggestedName: filename,
@@ -1983,11 +1981,8 @@ exportForm.addEventListener('submit', async (e) => {
         prePickedHandle = null;
       }
     }
-  }
 
-  closeExportModal();
-
-  try {
+    closeExportModal();
     if (format === 'pdf') {
       const pdfPages = exportPages;
       manager.setLoading(`Building PDF (${pdfPages.length} ${pdfPages.length === 1 ? 'page' : 'pages'})...`);
@@ -2039,6 +2034,8 @@ exportForm.addEventListener('submit', async (e) => {
       : await renderPageToImageBlob(exportPages[0], format, { ...options, maxDim: 1800 });
     const type = blob.type || getFormatMime(format);
     if (photo && saveMode === 'share') {
+      const current = manager.getSnapshot();
+      if (current.view !== 'workspace' || current.documentId !== snap.documentId) return;
       showExportDone(photoHint, new File([blob], filename, { type }));
       return;
     }
@@ -2046,6 +2043,7 @@ exportForm.addEventListener('submit', async (e) => {
   } catch (err) {
     manager.setError(err instanceof Error ? err.message : 'Failed to export document.');
   } finally {
+    exportInProgress = false;
     manager.setLoading(null);
   }
 });
@@ -2359,7 +2357,7 @@ manager.subscribe((snap) => {
   docTitleField.hidden = !inWorkspace;
   btnGetApp.hidden = inWorkspace || installedApp;
   btnExport.hidden = !inWorkspace;
-  btnExport.disabled = !inWorkspace;
+  btnExport.disabled = !inWorkspace || exportInProgress;
   btnPagesDrawer.textContent = `Pages (${snap.pages.length})`;
   btnPagesDrawer.hidden = !inWorkspace;
   pageCountBadge.textContent = String(snap.pages.length);
