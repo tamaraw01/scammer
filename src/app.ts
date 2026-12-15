@@ -125,6 +125,12 @@ interface WindowWithSavePicker extends Window {
 }
 
 const SAVE_MODE_STORAGE_KEY = 'scammer-save-mode-v1';
+const IOS_PHOTO_MODE_KEY = 'scammer-ios-photo-mode-v1';
+
+function isIosPhotoOutput(format: ExportFormat, scope: ExportScope, pageCount: number): boolean {
+  return (format === 'png' || format === 'jpeg') && (pageCount === 1 || scope === 'long') &&
+    !isTauriRuntime() && isIosDevice() && supportsFileShare();
+}
 
 function supportsSaveFilePicker(): boolean {
   return (
@@ -163,9 +169,9 @@ function buildPickerTypes(filename: string, mime: string): SavePickerType[] {
   ];
 }
 
-function loadSavedSaveMode(): SaveModeChoice | null {
+function loadSavedSaveMode(key: string): SaveModeChoice | null {
   try {
-    const raw = window.localStorage.getItem(SAVE_MODE_STORAGE_KEY);
+    const raw = window.localStorage.getItem(key);
     if (raw === 'quick' || raw === 'pick' || raw === 'share') return raw;
   } catch {
     // Ignore storage read failures.
@@ -173,9 +179,9 @@ function loadSavedSaveMode(): SaveModeChoice | null {
   return null;
 }
 
-function persistSaveMode(mode: SaveModeChoice): void {
+function persistSaveMode(mode: SaveModeChoice, key: string): void {
   try {
-    window.localStorage.setItem(SAVE_MODE_STORAGE_KEY, mode);
+    window.localStorage.setItem(key, mode);
   } catch {
     // Ignore storage write failures.
   }
@@ -282,6 +288,10 @@ const loadingBanner = byId<HTMLDivElement>('loading-banner');
 const loadingMessage = byId<HTMLSpanElement>('loading-message');
 const exportDoneDialog = byId<HTMLDialogElement>('export-done-dialog');
 const exportDoneMessage = byId<HTMLParagraphElement>('export-done-message');
+const exportDoneTitle = byId<HTMLElement>('export-done-title');
+const exportDoneBadge = exportDoneDialog.querySelector<HTMLElement>('.done-badge-icon')!;
+const btnSharePhoto = byId<HTMLButtonElement>('btn-export-share-again');
+const btnDownloadPhoto = byId<HTMLButtonElement>('btn-export-download-fallback');
 const btnCloseExportDone = byId<HTMLButtonElement>('btn-close-export-done');
 const btnExportGoHome = byId<HTMLButtonElement>('btn-export-go-home');
 const btnDismissExportDone = byId<HTMLButtonElement>('btn-dismiss-export-done');
@@ -474,16 +484,60 @@ function popHistoryLayer(expected: HistoryLayer): void {
   }
 }
 
-function showExportDone(message: string): void {
+let pendingPhotoExport: File | null = null;
+const photoHint = 'Open the share sheet and choose Save Image to add this image to Photos.';
+
+function showExportDone(message: string, photo: File | null = null): void {
+  pendingPhotoExport = photo;
+  exportDoneTitle.textContent = photo ? 'Image Ready' : 'File Saved';
+  exportDoneBadge.hidden = !!photo;
+  btnSharePhoto.hidden = btnDownloadPhoto.hidden = !photo;
+  btnSharePhoto.disabled = false;
+  btnExportGoHome.classList.toggle('btn-primary', !photo);
+  btnExportGoHome.classList.toggle('btn-secondary', !!photo);
   exportDoneMessage.textContent = message;
   lastDialogTrigger = btnExport;
   if (!exportDoneDialog.open) {
     exportDoneDialog.showModal();
   }
   pushHistoryLayer('export-done');
+  if (photo) btnSharePhoto.focus();
 }
 
+btnSharePhoto.addEventListener('click', async () => {
+  const file = pendingPhotoExport;
+  if (!file) return;
+  const data = { files: [file] };
+  try {
+    if (!supportsFileShare() || !navigator.canShare(data)) {
+      exportDoneMessage.textContent = 'This device can’t share this image. Choose Download Instead to save it to Files.';
+      return;
+    }
+    // Keep share in the tap handler. Rendering first can exhaust iOS user activation.
+    btnSharePhoto.disabled = true;
+    await navigator.share(data);
+    if (pendingPhotoExport === file) {
+      exportDoneMessage.textContent = 'Shared. Check the selected app to confirm.';
+    }
+  } catch (err) {
+    if (pendingPhotoExport === file) {
+      exportDoneMessage.textContent = isAbortError(err) ? photoHint : 'Sharing failed. Try again or choose Download Instead.';
+    }
+  } finally {
+    if (pendingPhotoExport === file) {
+      btnSharePhoto.disabled = false;
+      btnSharePhoto.focus();
+    }
+  }
+});
+
+btnDownloadPhoto.addEventListener('click', () => {
+  const file = pendingPhotoExport;
+  if (file) void triggerDownload(file, file.name);
+});
+
 function closeExportDoneUiOnly(): void {
+  pendingPhotoExport = null;
   if (exportDoneDialog.open) {
     exportDoneDialog.close();
   }
@@ -1218,12 +1272,13 @@ btnCaptureFrame.addEventListener('click', async () => {
   }
 });
 
-function resolveActiveSaveMode(): SaveModeChoice {
+function resolveActiveSaveMode(photo: boolean): SaveModeChoice {
+  if (photo) return loadSavedSaveMode(IOS_PHOTO_MODE_KEY) === 'quick' ? 'quick' : 'share';
   const tauri = isTauriRuntime();
   if (tauri && isAndroidDevice()) {
     return 'pick';
   }
-  const saved = loadSavedSaveMode();
+  const saved = loadSavedSaveMode(SAVE_MODE_STORAGE_KEY);
   if (tauri) {
     return saved === 'quick' ? 'quick' : 'pick';
   }
@@ -1247,9 +1302,20 @@ function setSaveModeOptions(options: Array<{ value: SaveModeChoice; label: strin
   exportSaveModeSelect.value = selected;
 }
 
-function syncExportSaveLocationUi(): SaveModeChoice {
+function syncExportSaveLocationUi(photo: boolean): SaveModeChoice {
   const tauri = isTauriRuntime();
-  const mode = resolveActiveSaveMode();
+  const mode = resolveActiveSaveMode(photo);
+
+  if (photo) {
+    exportSaveModeGroup.hidden = false;
+    setSaveModeOptions([
+      { value: 'share', label: 'Photos / Share' },
+      { value: 'quick', label: 'Downloads folder' },
+    ], mode);
+    exportLocationHint.textContent = photoHint;
+    exportLocationHint.hidden = mode !== 'share';
+    return mode;
+  }
 
   if (tauri && isAndroidDevice()) {
     exportSaveModeGroup.hidden = true;
@@ -1642,10 +1708,11 @@ function syncExportDialog(snap: WorkspaceSnapshot, resetFilename = false): void 
     exportSummary.textContent = `Page ${activeIdx + 1} as ${label} locally`;
   }
 
-  const saveMode = syncExportSaveLocationUi();
-  const zipOutput =
-    isPdf || selectedExportScope === 'long' ? false : selectedCount > 1;
-  syncConfirmExportLabel(isPdf, zipOutput, label, saveMode);
+  const photo = isIosPhotoOutput(selectedExportFormat, effectiveScope, selectedCount);
+  const saveMode = syncExportSaveLocationUi(photo);
+  const zipOutput = !isPdf && effectiveScope !== 'long' && selectedCount > 1;
+  if (photo && saveMode === 'share') btnConfirmExport.textContent = `Prepare ${label}`;
+  else syncConfirmExportLabel(isPdf, zipOutput, label, saveMode);
   btnConfirmExport.disabled = isCustom && !rangeOk;
   scheduleExportPreview();
 }
@@ -1833,8 +1900,10 @@ exportMarginSelect.addEventListener('change', scheduleExportPreview);
 exportSaveModeSelect.addEventListener('change', () => {
   const val = exportSaveModeSelect.value;
   if (val === 'quick' || val === 'pick' || val === 'share') {
-    persistSaveMode(val);
-    syncExportDialog(manager.getSnapshot(), false);
+    const snap = manager.getSnapshot();
+    const photo = isIosPhotoOutput(selectedExportFormat, currentExportScope(), resolveExportPages(snap).pages.length);
+    persistSaveMode(val, photo ? IOS_PHOTO_MODE_KEY : SAVE_MODE_STORAGE_KEY);
+    syncExportDialog(snap, false);
   }
 });
 
@@ -1879,7 +1948,8 @@ exportForm.addEventListener('submit', async (e) => {
   const exportPages = resolved.pages;
   // Any multi-page image export packs into a ZIP, unless one stitched image was requested.
   const isZipMulti = format !== 'pdf' && scope !== 'long' && exportPages.length > 1;
-  const saveMode = resolveActiveSaveMode();
+  const photo = isIosPhotoOutput(format, scope, exportPages.length);
+  const saveMode = resolveActiveSaveMode(photo);
   const filename = swapExportExtension(
     exportFilenameInput.value.trim() || slugifyFilename(snap.documentTitle),
     format,
@@ -1961,26 +2031,18 @@ exportForm.addEventListener('submit', async (e) => {
       return;
     }
 
-    if (scope === 'long' && exportPages.length > 1) {
-      manager.setLoading(`Stitching ${exportPages.length} pages into ${label}...`);
-      const longRes = await renderPagesToLongImageBlob(exportPages, format, {
-        quality,
-        layout,
-        watermark,
-      });
-      await triggerDownload(longRes.blob, filename, saveMode, prePickedHandle);
+    const stitch = scope === 'long' && exportPages.length > 1;
+    manager.setLoading(stitch ? `Stitching ${exportPages.length} pages into ${label}...` : `Preparing ${label} file...`);
+    const options = { quality, layout, watermark };
+    const { blob } = stitch
+      ? await renderPagesToLongImageBlob(exportPages, format, options)
+      : await renderPageToImageBlob(exportPages[0], format, { ...options, maxDim: 1800 });
+    const type = blob.type || getFormatMime(format);
+    if (photo && saveMode === 'share') {
+      showExportDone(photoHint, new File([blob], filename, { type }));
       return;
     }
-
-    manager.setLoading(`Preparing ${label} file...`);
-    const single = await renderPageToImageBlob(exportPages[0], format, {
-      maxDim: 1800,
-      quality,
-      layout,
-      watermark,
-    });
-    const outBlob = single.blob.type ? single.blob : new Blob([single.blob], { type: getFormatMime(format) });
-    await triggerDownload(outBlob, filename, saveMode, prePickedHandle);
+    await triggerDownload(blob.type ? blob : new Blob([blob], { type }), filename, saveMode, prePickedHandle);
   } catch (err) {
     manager.setError(err instanceof Error ? err.message : 'Failed to export document.');
   } finally {

@@ -2275,6 +2275,11 @@ ol.install-guide {
   min-width: 0;
 }
 
+.export-done-actions .photo-action {
+  grid-column: 1 / -1;
+  min-height: 44px;
+}
+
 .form-grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
