@@ -103,7 +103,7 @@ async function loadImageElement(file: Blob): Promise<{ img: CanvasImageSource; w
   }
 }
 
-async function encodeSourceJpeg(canvas: HTMLCanvasElement): Promise<string> {
+export async function encodeSourceJpeg(canvas: HTMLCanvasElement): Promise<string> {
   const quality = 0.84;
   try {
     const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
@@ -125,7 +125,7 @@ export async function decodeImageFile(file: File, maxDim = 1800): Promise<Decode
   const hasValidMime = file.type ? ALLOWED_MIME.has(file.type.toLowerCase()) : false;
   const hasValidExt = ALLOWED_EXT.test(file.name);
   if ((!hasValidMime && !hasValidExt) || file.size === 0) {
-    throw new Error(`Unsupported file format "${file.name}". Use JPG, PNG, or WebP photos.`);
+    throw new Error(`Unsupported file format "${file.name}". Choose a PDF, JPG, PNG, or WebP file.`);
   }
 
   let loaded: Awaited<ReturnType<typeof loadImageElement>>;
