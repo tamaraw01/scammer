@@ -168,6 +168,9 @@ async function verifyIosPhotos(browser) {
     const encode = HTMLCanvasElement.prototype.toBlob;
     HTMLCanvasElement.prototype.toBlob = function (cb, type, quality) {
       window.imageEncodes.push([type, quality]);
+      if (type === 'image/png' && !window.finishPng) {
+        return encode.call(this, blob => { window.finishPng = () => cb(blob); }, type, quality);
+      }
       return encode.call(this, cb, type, quality);
     };
   });
@@ -181,6 +184,11 @@ async function verifyIosPhotos(browser) {
   assert.equal(await mode(), 'share');
   assert.match(await page.innerText('#export-location-hint'), /Save Image/);
   await page.click('#btn-confirm-export');
+  await page.waitForFunction(() => !!window.finishPng);
+  await page.evaluate(() => document.querySelector('#btn-export').click());
+  assert.equal(await page.isVisible('#export-dialog'), false, 'Second export opened during PNG encoding');
+  assert.equal(await page.isDisabled('#btn-export'), true);
+  await page.evaluate(() => window.finishPng());
   await page.waitForFunction(() => document.querySelector('#export-done-dialog').open);
   assert.equal(await page.evaluate(() => window.shares.length), 0);
   assert.equal(await page.isVisible('#btn-export-share-again'), true);
@@ -206,7 +214,14 @@ async function verifyIosPhotos(browser) {
   assert.equal(await page.evaluate(() => window.shares[1].file.type), 'image/png');
   const sharedPng = await page.evaluate(async () => Array.from(new Uint8Array(await window.shares[1].file.arrayBuffer())));
   assert.deepEqual(sharedPng.slice(0, 8), [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const pngFallback = page.waitForEvent('download');
+  await page.click('#btn-export-download-fallback');
+  const savedPng = await pngFallback;
+  assert.equal(savedPng.suggestedFilename(), await page.evaluate(() => window.shares[1].file.name));
+  assert.deepEqual(Array.from(await fs.readFile(await savedPng.path())), sharedPng);
+  assert.equal(await page.evaluate(() => window.imageEncodes.length), 1);
   await page.click('#btn-dismiss-export-done');
+  assert.equal(await page.isEnabled('#btn-export'), true);
   await page.click('#btn-export');
   await page.click('[data-export-format="png"]');
   await page.selectOption('#export-scope', 'active');
@@ -227,7 +242,7 @@ async function verifyIosPhotos(browser) {
   await page.click('#btn-export-share-again');
   await page.waitForFunction(() => window.shares.length === 3);
   assert.equal(await page.isVisible('#btn-export-share-again'), true);
-  assert.deepEqual(downloads, [pngDownload.suggestedFilename()]);
+  assert.deepEqual(downloads, [savedPng.suggestedFilename(), pngDownload.suggestedFilename()]);
   assert.equal(pngDownload.suggestedFilename(), await page.evaluate(() => window.shares[0].file.name));
   await page.evaluate(() => { window.shareError = ''; });
   await page.click('#btn-export-share-again');
@@ -261,18 +276,38 @@ async function verifyIosPhotos(browser) {
   await page.click('#btn-export-share-again');
   assert.match(await page.innerText('#export-done-message'), /Download Instead/);
   assert.equal(await page.evaluate(() => window.shares.length), 4);
-  assert.equal(downloads.length, 2);
+  assert.equal(downloads.length, 3);
   await page.goBack();
   await page.waitForSelector('#export-done-dialog', { state: 'hidden' });
-  await page.evaluate(() => Object.defineProperty(navigator, 'share', { value: undefined }));
+  await page.evaluate(() => {
+    window.savedShare = navigator.share;
+    Object.defineProperty(navigator, 'share', { value: undefined });
+  });
   await page.click('#btn-export');
   assert.equal(await page.isVisible('#export-save-mode-group'), false);
   assert.match(await page.innerText('#btn-confirm-export'), /Download JPEG/);
   const jpegDownload = page.waitForEvent('download');
   await page.click('#btn-confirm-export');
   assert.match((await jpegDownload).suggestedFilename(), /\.jpe?g$/i);
+  await page.click('#btn-dismiss-export-done');
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'share', { value: window.savedShare });
+    delete window.finishPng;
+  });
+  await page.click('#btn-export');
+  await page.click('[data-export-format="png"]');
+  await page.selectOption('#export-scope', 'active');
+  assert.equal(await mode(), 'share');
+  await page.click('#btn-confirm-export');
+  await page.waitForFunction(() => !!window.finishPng);
+  await page.click('#btn-brand-home');
+  await page.waitForSelector('#empty-state');
+  await page.evaluate(() => window.finishPng());
+  await page.waitForSelector('#loading-banner', { state: 'hidden' });
+  assert.equal(await page.isVisible('#export-done-dialog'), false, 'Old photo appeared after leaving the document');
   assert.deepEqual(await page.evaluate(() => window.imageEncodes), [
-    ['image/png', undefined], ['image/png', undefined], ['image/jpeg', 0.88], ['image/jpeg', 0.76], ['image/jpeg', 0.76],
+    ['image/png', undefined], ['image/png', undefined], ['image/jpeg', 0.88],
+    ['image/jpeg', 0.76], ['image/jpeg', 0.76], ['image/png', undefined],
   ]);
   assert.deepEqual(await page.evaluate(() => window.imageReads), [], 'Single images should not be copied to ArrayBuffer');
   assert.deepEqual(errors, []);
