@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.0
+
+- Import PDFs as scan pages, one page per PDF page, in order. Mix PDFs with JPG, PNG, and WebP files in one document. Each page can be cropped, rotated, filtered, annotated, and exported. PDF pages start with Original color and a full-frame crop. Encrypted PDFs need to be unlocked first. Imported pages are rasterized, so text is not selectable after export.
+- Keep PDF support available offline after the first load. PDF.js loads only when you import a PDF.
+
 ## 1.6.1
 
 - On iPhone and iPad, the web app now defaults to **Photos / Share** for a single PNG or JPEG, including a stitched image. Tap **Prepare PNG** or **Prepare JPEG**, then **Open Share Sheet** and **Save Image**. Separate pages still download as a ZIP by default.
