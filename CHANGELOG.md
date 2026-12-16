@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.1
+
+- Upgraded auto-crop edge detection using multi-channel color and log-luminance gradients, morphological text suppression, Hough lines paired with contour segmentation, step-contrast scoring, and sub-pixel edge snapping. Handles perspective skew, shallow tilts, hard shadows, cluttered desks, printed inner borders, low-contrast surfaces, dark cards, small receipts, near-full-frame scans, and partial edge occlusion. Import and **Auto** re-detect now share the same 256px sampling path.
+- Reduced local storage and memory footprint: page images are stored as binary IndexedDB blobs deduplicated across duplicated and split pages, thumbnails reuse already-rendered canvases, workspace canvas buffers release when returning home, deleting pages or documents removes unused image blobs immediately, and unused PDF scripting sandbox files are omitted from the web bundle.
+
 ## 1.7.0
 
 - Import PDFs as scan pages, one page per PDF page, in order. Mix PDFs with JPG, PNG, and WebP files in one document. Each page can be cropped, rotated, filtered, annotated, and exported. PDF pages start with Original color and a full-frame crop. Encrypted PDFs need to be unlocked first. Imported pages are rasterized, so text is not selectable after export.
