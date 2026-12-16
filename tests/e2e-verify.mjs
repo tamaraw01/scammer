@@ -48,6 +48,154 @@ function waitForServer(url, timeoutMs = 15000) {
   });
 }
 
+async function verifyLegacyStorage(browser) {
+  const page = await browser.newPage();
+  await page.goto(`${PREVIEW_URL}404.html`);
+  const url = await page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    const sourceDataUrl = canvas.toDataURL('image/jpeg');
+    const db = indexedDB.open('scammer-local-db', 3);
+    db.onupgradeneeded = () => {
+      const docs = db.result.createObjectStore('documents', { keyPath: 'id' });
+      db.result.createObjectStore('doc_summaries', { keyPath: 'id' });
+      const pages = ['left', 'right'].map(id => ({
+        id, name: id, sourceDataUrl, sourceWidth: canvas.width, sourceHeight: canvas.height,
+        corners: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }],
+        detectionConfidence: 'fallback', preset: 'original', rotation: 0, annotations: [],
+        adjustments: { brightness: 0, contrast: 0, sharpness: 0 },
+      }));
+      docs.put({ id: 'old', title: 'Legacy', pages, activePageId: 'left', updatedAt: 1 });
+    };
+    await new Promise((resolve, reject) => {
+      db.onsuccess = resolve;
+      db.onerror = reject;
+    });
+    db.result.close();
+    return sourceDataUrl;
+  });
+  await page.goto(PREVIEW_URL);
+  await page.click('.history-open-btn');
+  await page.waitForSelector('#workspace-shell:not([hidden])');
+  await page.waitForSelector('.page-card:nth-child(2)');
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      const request = put.apply(this, args);
+      if (this.name === 'sources') {
+        IDBObjectStore.prototype.put = put;
+        request.onsuccess = () => this.transaction.abort();
+      }
+      return request;
+    };
+  });
+  await page.fill('#doc-title-input', 'Retry');
+  await page.waitForSelector('#error-banner:not([hidden])', { timeout: 5000 });
+  assert.match(await page.innerText('#error-message'), /save/i);
+  await page.fill('#doc-title-input', 'Converted');
+  await page.click('#btn-brand-home');
+  await page.click('.history-open-btn');
+  await page.waitForSelector('#workspace-shell:not([hidden])');
+  await page.waitForSelector('.page-card:nth-child(2)');
+  assert.equal(await page.inputValue('#doc-title-input'), 'Converted');
+  const saved = await page.evaluate(async () => {
+    const db = await new Promise(resolve => { indexedDB.open('scammer-local-db').onsuccess = e => resolve(e.target.result); });
+    const req = db.transaction('sources').objectStore('sources').getAll();
+    const sources = await new Promise(resolve => { req.onsuccess = () => resolve(req.result); });
+    db.close();
+    return Promise.all(sources.map(({ blob }) => new Promise(resolve => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.readAsDataURL(blob);
+    })));
+  });
+  assert.deepEqual(saved, [url]);
+  await page.close();
+}
+
+async function verifyDocumentStorage(browser) {
+  const page = await browser.newPage();
+  await page.goto(PREVIEW_URL);
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  await page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1800;
+    canvas.height = 1300;
+    const ctx = canvas.getContext('2d');
+    const pixels = ctx.createImageData(canvas.width, canvas.height);
+    let seed = 17;
+    for (let i = 0; i < pixels.data.length; i += 4) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      pixels.data[i] = pixels.data[i + 1] = pixels.data[i + 2] = seed >>> 24;
+      pixels.data[i + 3] = 255;
+    }
+    ctx.putImageData(pixels, 0, 0);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve));
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([blob], 'scan.png', { type: 'image/png' }));
+    const input = document.querySelector('#file-input');
+    input.files = transfer.files;
+    window.sourceWrites = 0;
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'sources') window.sourceWrites++;
+      return put.apply(this, args);
+    };
+    input.dispatchEvent(new Event('change'));
+  });
+  await page.waitForSelector('.page-card');
+  await page.click('[aria-label="Duplicate page 1"]');
+  await page.click('#btn-split-book');
+  await page.waitForSelector('.page-card:nth-child(3)');
+  await page.click('#btn-brand-home');
+  await page.click('.history-open-btn');
+  await page.waitForSelector('#workspace-shell:not([hidden])');
+  await page.fill('#doc-title-input', 'Edited');
+  await page.click('#btn-brand-home');
+  await page.click('.history-open-btn');
+  await page.waitForSelector('#workspace-shell:not([hidden])');
+  const result = await page.evaluate(async () => {
+    const read = req => new Promise((resolve, reject) => {
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const db = await read(indexedDB.open('scammer-local-db'));
+    const [doc] = await read(db.transaction('documents').objectStore('documents').getAll());
+    const sources = db.objectStoreNames.contains('sources')
+      ? await read(db.transaction('sources').objectStore('sources').getAll()) : [];
+    db.close();
+    return {
+      pages: doc.pages.length, sourceWrites: window.sourceWrites,
+      images: sources.length, embedded: doc.pages.some(p => !!p.sourceDataUrl),
+      imageBytes: sources.reduce((n, src) => n + src.blob.size, 0)
+        + doc.pages.reduce((n, p) => n + (p.sourceDataUrl?.length || 0), 0),
+      indexedDB: (await navigator.storage.estimate()).usageDetails?.indexedDB,
+    };
+  });
+  console.log('Storage after duplication, book split and rename', result);
+  assert.equal(result.pages, 3);
+  assert.equal(result.embedded, false);
+  assert.equal(result.images, 1);
+  assert.equal(result.sourceWrites, 1);
+  await page.click('[aria-label="Delete page 1"]');
+  await page.click('#btn-brand-home');
+  await page.reload();
+  await page.click('.history-open-btn');
+  await page.waitForSelector('#workspace-shell:not([hidden])');
+  await page.waitForSelector('.page-card:nth-child(2)');
+  await page.click('#btn-apply-crop');
+  await page.waitForSelector('.filter-thumb[src]');
+  await page.click('#btn-brand-home');
+  await page.click('.history-del-btn');
+  await page.waitForFunction(async () => {
+    const db = await new Promise(resolve => { indexedDB.open('scammer-local-db').onsuccess = e => resolve(e.target.result); });
+    const req = db.transaction('sources').objectStore('sources').count();
+    const count = await new Promise(resolve => { req.onsuccess = () => resolve(req.result); });
+    db.close();
+    return count === 0;
+  });
+  await page.close();
+}
+
 async function verifyPdfImport(browser) {
   const context = await browser.newContext();
   const page = await context.newPage();
@@ -63,6 +211,14 @@ async function verifyPdfImport(browser) {
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
   await context.setOffline(true);
   await page.reload();
+  await page.evaluate(() => {
+    window.largeReads = 0;
+    const getImageData = CanvasRenderingContext2D.prototype.getImageData;
+    CanvasRenderingContext2D.prototype.getImageData = function (x, y, w, h, ...rest) {
+      if (Math.max(w, h) === 1800) window.largeReads++;
+      return getImageData.call(this, x, y, w, h, ...rest);
+    };
+  });
   const picker = page.waitForEvent('filechooser');
   await page.click('#btn-empty-upload');
   await (await picker).setFiles([
@@ -71,6 +227,7 @@ async function verifyPdfImport(browser) {
   ]);
   await page.waitForSelector('#loading-banner', { state: 'hidden' });
   assert.equal(await page.locator('.page-card').count(), 3, await page.textContent('#error-message'));
+  assert.equal(await page.evaluate(() => window.largeReads), 0, 'PDF thumbnails should reuse the rendered page');
   assert.match(await page.getAttribute('#file-input', 'accept'), /application\/pdf/);
   const pixels = await page.locator('.page-thumb').evaluateAll(images => Promise.all(images.map(async img => {
     await img.decode();
@@ -84,6 +241,7 @@ async function verifyPdfImport(browser) {
   await page.click('#btn-rotate-right');
   await page.click('#btn-brand-home');
   await page.click('.history-open-btn');
+  await page.waitForSelector('#workspace-shell:not([hidden])');
   assert.equal(await page.locator('.page-card').count(), 3);
   await page.click('#btn-export');
   const download = page.waitForEvent('download');
@@ -126,6 +284,7 @@ async function verifyPdfImport(browser) {
   await page.waitForSelector('#loading-banner', { state: 'hidden' });
   assert.equal(await page.isVisible('#workspace-shell'), false, 'An abandoned PDF must not reopen the workspace');
   await page.click('.history-open-btn');
+  await page.waitForSelector('#workspace-shell:not([hidden])');
   assert.equal(await page.locator('.page-card').count(), 7);
   assert.deepEqual(errors, []);
   await context.close();
@@ -145,6 +304,7 @@ async function verifyOffline(browser) {
   for (const pattern of [/index-.*\.js$/, /\.css$/, /engineWorker-.*\.js$/, /scammer_wasm\.wasm$/]) {
     assert.ok(paths.some(p => pattern.test(p)), `Missing ${pattern} in ${paths}`);
   }
+  assert.ok(!paths.some(p => p.includes('quickjs')), 'The PDF viewer sandbox is unused');
   assert.ok(await first.evaluate(() => caches.has('other-app')));
   await first.close();
   await context.setOffline(true);
@@ -459,6 +619,24 @@ async function verifyScanPipeline(browser) {
     assert.equal(job.bytes, 0, `${op} must reuse the retained source`);
   }
   assert.equal(await page.evaluate(() => window.pixelCopies), 0, 'Rendered buffers must reach ImageData without a copy');
+  await page.click('#tab-crop');
+  await page.click('[aria-label="Duplicate page 1"]');
+  await page.evaluate(() => { window.jobs.length = 0; });
+  await page.click('#btn-split-book');
+  await page.waitForFunction(() => window.jobs.filter(j => j.op === 'processPage').length >= 2);
+  assert.equal(await page.evaluate(() => window.jobs.filter(j => j.op === 'processPage').length), 2,
+    'Splitting a page should refresh only the two halves');
+  assert.equal(await page.locator('.history-card').count(), 0, 'Skip hidden history during edits');
+  await page.click('#btn-brand-home');
+  await page.waitForSelector('.history-card');
+  assert.equal(await page.evaluate(() => document.querySelector('#stage-canvas').width), 0);
+  await page.click('.history-open-btn');
+  await page.waitForSelector('#workspace-shell:not([hidden])');
+  await page.waitForSelector('.page-card:nth-child(3)');
+  await page.evaluate(() => {
+    for (let i = 0; i < 3; i++) document.querySelector('[aria-label="Delete page 1"]').click();
+  });
+  assert.equal(await page.locator('.history-card').count(), 0, 'Deleting the last page must immediately remove its history entry');
   await page.close();
 }
 
@@ -484,6 +662,9 @@ async function run() {
       headless: true,
       args: ['--no-sandbox', '--disable-dev-shm-usage', '--use-fake-device-for-media-stream'],
     });
+    await verifyLegacyStorage(browser);
+    await verifyDocumentStorage(browser);
+    evidence.push('One binary image survives duplication, book split and edits until its final reference is deleted.');
     await verifyPdfImport(browser);
     evidence.push('Offline PDF and photo import preserves page order and colors.');
     await verifyIosPhotos(browser);
@@ -562,7 +743,7 @@ async function run() {
     assert.ok(pwaCheck.robotsTxt.includes('Sitemap: https://tamaraw01.github.io/scammer/sitemap.xml'));
     assert.equal(pwaCheck.sitemapOk, true);
     assert.ok(pwaCheck.sitemapXml.includes('<loc>https://tamaraw01.github.io/scammer/</loc>'));
-    assert.ok(pwaCheck.sitemapXml.includes('<lastmod>2026-12-09</lastmod>'));
+    assert.ok(pwaCheck.sitemapXml.includes('<lastmod>2026-12-16</lastmod>'));
     assert.equal(pwaCheck.ogOk, true);
     assert.deepEqual(pwaCheck.ogSig, [0x89, 0x50, 0x4e, 0x47]);
     assert.equal(pwaCheck.notFoundOk, true);
@@ -607,7 +788,7 @@ async function run() {
     assert.ok(seoAudit.twImgAlt.includes('Scammer'));
     assert.ok(Array.isArray(seoAudit.ldJson['@graph']) && seoAudit.ldJson['@graph'].length === 2);
     assert.equal(seoAudit.ldJson['@graph'][0]['@type'], 'SoftwareApplication');
-    assert.equal(seoAudit.ldJson['@graph'][0].dateModified, '2026-12-09');
+    assert.equal(seoAudit.ldJson['@graph'][0].dateModified, '2026-12-16');
     assert.equal(seoAudit.ldJson['@graph'][0].screenshot, 'https://tamaraw01.github.io/scammer/og-image.png');
     assert.ok(Array.isArray(seoAudit.ldJson['@graph'][0].sameAs) && seoAudit.ldJson['@graph'][0].sameAs[0].includes('github.com/tamaraw01/scammer'));
     assert.equal(seoAudit.ldJson['@graph'][1]['@type'], 'FAQPage');
@@ -899,26 +1080,6 @@ async function run() {
     assert.equal(await page.locator('#page-list li').count(), 1);
     const statusInitial = await page.textContent('#crop-status-text');
     assert.ok(statusInitial?.includes('Auto edges'));
-    evidence.push(`Upload shaded document via #file-input auto-detects edges (${statusInitial?.trim()}).`);
-
-    // 3. Crop controls, edge + corner drags, keyboard arrow nudge, book spread split
-    await page.click('#btn-full-frame');
-    assert.ok((await page.textContent('#crop-status-text'))?.includes('Manual'));
-    await page.click('#btn-auto-detect');
-    await page.waitForFunction(
-      () => document.getElementById('crop-status-text')?.textContent?.includes('Auto edges'),
-      null,
-      { timeout: 15000 },
-    );
-    assert.ok((await page.textContent('#crop-status-text'))?.includes('Auto edges'));
-
-    const cropHandleAudit = await page.evaluate(() => ({
-      edgeHandles: document.querySelectorAll('.crop-edge-handle').length,
-      edgeHits: document.querySelectorAll('.crop-edge-hit').length,
-      cornerHandles: document.querySelectorAll('.crop-handle').length,
-    }));
-    assert.deepEqual(cropHandleAudit, { edgeHandles: 4, edgeHits: 4, cornerHandles: 4 });
-    await saveShot('shot-crop-edge-handles.png');
 
     const readCornerPercentages = () =>
       page.evaluate(() =>
@@ -930,6 +1091,50 @@ async function run() {
           };
         })
       );
+
+    // Exact ground-truth corners of the 600x840 document rotated -0.06 rad on the 880x1140 canvas
+    const cosR = Math.cos(-0.06);
+    const sinR = Math.sin(-0.06);
+    const expectedShadedCorners = [
+      [-300, -420],
+      [300, -420],
+      [300, 420],
+      [-300, 420],
+    ].map(([lx, ly]) => ({
+      x: ((440 + lx * cosR - ly * sinR) / 880) * 100,
+      y: ((570 + lx * sinR + ly * cosR) / 1140) * 100,
+    }));
+    const assertShadedCornersClose = (corners, label) => {
+      for (let i = 0; i < 4; i++) {
+        const err = Math.hypot(corners[i].x - expectedShadedCorners[i].x, corners[i].y - expectedShadedCorners[i].y);
+        assert.ok(
+          err < 4,
+          `${label} corner ${i} error ${err.toFixed(2)}% >= 4% (got ${corners[i].x.toFixed(1)}%,${corners[i].y.toFixed(1)}% vs expected ${expectedShadedCorners[i].x.toFixed(1)}%,${expectedShadedCorners[i].y.toFixed(1)}%)`
+        );
+      }
+    };
+    assertShadedCornersClose(await readCornerPercentages(), 'Initial shaded-doc upload');
+    evidence.push(`Upload shaded document via #file-input auto-detects full-page edges within <4% corner error (${statusInitial?.trim()}).`);
+
+    // 3. Crop controls, edge + corner drags, keyboard arrow nudge, book spread split
+    await page.click('#btn-full-frame');
+    assert.ok((await page.textContent('#crop-status-text'))?.includes('Manual'));
+    await page.click('#btn-auto-detect');
+    await page.waitForFunction(
+      () => document.getElementById('crop-status-text')?.textContent?.includes('Auto edges'),
+      null,
+      { timeout: 15000 },
+    );
+    assert.ok((await page.textContent('#crop-status-text'))?.includes('Auto edges'));
+    assertShadedCornersClose(await readCornerPercentages(), 'Auto re-detect on shaded-doc');
+
+    const cropHandleAudit = await page.evaluate(() => ({
+      edgeHandles: document.querySelectorAll('.crop-edge-handle').length,
+      edgeHits: document.querySelectorAll('.crop-edge-hit').length,
+      cornerHandles: document.querySelectorAll('.crop-handle').length,
+    }));
+    assert.deepEqual(cropHandleAudit, { edgeHandles: 4, edgeHits: 4, cornerHandles: 4 });
+    await saveShot('shot-crop-edge-handles.png');
 
     // 3a. Drag top edge midpoint handle downward -> both TL & TR move down, BL & BR stay put
     const cornersBeforeTopDrag = await readCornerPercentages();
@@ -1025,6 +1230,11 @@ async function run() {
     });
 
     await page.click('#btn-auto-detect');
+    await page.waitForFunction(
+      () => document.getElementById('crop-status-text')?.textContent?.includes('Auto edges'),
+      null,
+      { timeout: 15000 },
+    );
     await page.click('#btn-split-book');
     assert.equal(await page.locator('#page-list li').count(), 2);
     await page.click('#btn-apply-crop');
@@ -1044,7 +1254,14 @@ async function run() {
       assert.equal(await page.getAttribute(`[data-filter="${pid}"]`, 'aria-pressed'), 'true');
     }
     await page.click('[data-filter="smart_hd"]');
-    await page.waitForTimeout(120);
+    await page.waitForFunction(
+      () => {
+        const c = document.getElementById('stage-canvas');
+        return c && c.dataset.busy === 'false' && c.dataset.renderedPreset === 'smart_hd';
+      },
+      null,
+      { timeout: 10000 },
+    );
     const shadowCheck = await page.evaluate(() => {
       const c = document.getElementById('stage-canvas');
       const ctx = c.getContext('2d');

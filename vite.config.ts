@@ -19,7 +19,11 @@ function prepareWebAssets(): Plugin {
       cpSync('node_modules/pdfjs-dist/LICENSE', resolve(distDir, 'pdfjs/LICENSE'));
       for (const dir of ['cmaps', 'standard_fonts', 'iccs', 'wasm']) {
         const dest = resolve(distDir, 'pdfjs', dir);
-        cpSync(`node_modules/pdfjs-dist/${dir}`, dest, { recursive: true });
+        cpSync(`node_modules/pdfjs-dist/${dir}`, dest, {
+          recursive: true,
+          // Only the PDF scripting sandbox uses QuickJS. Scammer renders static pages.
+          filter: path => !path.endsWith('quickjs-eval.js') && !path.endsWith('quickjs-eval.wasm'),
+        });
         pdfFiles.push(...readdirSync(dest).sort().map(name => `pdfjs/${dir}/${name}`));
       }
       if (!process.env.TAURI_ENV_PLATFORM) {

@@ -143,7 +143,7 @@ const BASE64_LUT = (() => {
   return lut;
 })();
 
-export function dataUrlToUint8Array(dataUrl: string): Uint8Array {
+export function dataUrlToUint8Array(dataUrl: string): Uint8Array<ArrayBuffer> {
   const comma = dataUrl.indexOf(',');
   const base64 = (comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl).replace(/[\s=]/g, '');
   const outLen = Math.floor((base64.length * 3) / 4);

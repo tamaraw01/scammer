@@ -5,7 +5,7 @@ const ASSETS = __PRECACHE__;
 self.addEventListener('install', (event) => {
   // Reject a partial deployment instead of mixing HTML and scripts from different builds.
   const requests = Object.entries(ASSETS).map(([path, integrity]) =>
-    new Request(path, { cache: 'reload', integrity }),
+    new Request(path, { cache: 'no-store', integrity }),
   );
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(requests)));
 });

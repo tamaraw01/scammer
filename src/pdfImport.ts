@@ -1,5 +1,6 @@
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
+import { generateThumbnailFromCanvas } from './canvasPipeline';
 import { createInsetQuad } from './geometry';
 import { encodeSourceJpeg, type DecodedPageInput } from './storage';
 
@@ -31,7 +32,8 @@ export async function decodePdf(file: File, progress: (n: number, total: number)
         await page.render({ canvas, viewport, background: '#fff' }).promise;
         pages.push({
           name: `${file.name.replace(/\.pdf$/i, '')} (${n})`,
-          sourceDataUrl: await encodeSourceJpeg(canvas),
+          source: await encodeSourceJpeg(canvas),
+          thumbnailDataUrl: generateThumbnailFromCanvas(canvas),
           sourceWidth: canvas.width,
           sourceHeight: canvas.height,
           corners: createInsetQuad(0),

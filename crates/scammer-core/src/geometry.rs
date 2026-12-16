@@ -1,4 +1,8 @@
+use core::f32::consts::{FRAC_1_SQRT_2, PI};
+
 use crate::{DetectionConfidence, Point, Quad};
+
+pub const DETECTION_MAX_DIM: u32 = 256;
 
 pub fn clamp01(value: f32) -> f32 {
     if value.is_nan() || value < 0.0 {
@@ -38,11 +42,18 @@ pub fn order_corners(points: &[Point]) -> Result<Quad, &'static str> {
     cx *= 0.25;
     cy *= 0.25;
 
-    clamped.sort_by(|a, b| {
-        let ang_a = (a.y - cy).atan2(a.x - cx);
-        let ang_b = (b.y - cy).atan2(b.x - cx);
-        ang_a.total_cmp(&ang_b)
-    });
+    let mut angles = [0.0_f32; 4];
+    for (i, p) in clamped.iter().enumerate() {
+        angles[i] = (p.y - cy).atan2(p.x - cx);
+    }
+    for i in 0..4 {
+        for j in (i + 1)..4 {
+            if angles[j] < angles[i] {
+                angles.swap(i, j);
+                clamped.swap(i, j);
+            }
+        }
+    }
 
     let mut tl_index = 0usize;
     let mut min_sum = f32::INFINITY;
@@ -72,24 +83,1690 @@ fn quad_area(q: &Quad) -> f32 {
     area.abs() * 0.5
 }
 
-fn is_convex_quad(q: &Quad) -> bool {
-    let mut sign = 0_i8;
-    for i in 0..4 {
-        let a = q[i];
-        let b = q[(i + 1) % 4];
-        let c = q[(i + 2) % 4];
-        let cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
-        if cross.abs() < 1e-6 {
-            return false;
+struct GradField {
+    gx: Vec<f32>,
+    gy: Vec<f32>,
+    mag: Vec<f32>,
+}
+
+#[derive(Clone, Copy)]
+struct EdgePixel {
+    x: usize,
+    y: usize,
+    ux: f32,
+    uy: f32,
+    mag: f32,
+}
+
+#[derive(Clone, Copy)]
+struct FittedLine {
+    nx: f32,
+    ny: f32,
+    d: f32,
+    mid_x: f32,
+    mid_y: f32,
+    strength: f32,
+}
+
+#[inline(always)]
+fn dist2(dx: f32, dy: f32) -> f32 {
+    (dx * dx + dy * dy).sqrt()
+}
+
+fn shell_sort_by<T, F: FnMut(&T, &T) -> bool>(slice: &mut [T], mut less: F) {
+    let n = slice.len();
+    let mut gap = n / 2;
+    while gap > 0 {
+        for i in gap..n {
+            let mut j = i;
+            while j >= gap && less(&slice[j], &slice[j - gap]) {
+                slice.swap(j, j - gap);
+                j -= gap;
+            }
         }
-        let current_sign = if cross > 0.0 { 1 } else { -1 };
-        if sign == 0 {
-            sign = current_sign;
-        } else if sign != current_sign {
+        gap /= 2;
+    }
+}
+
+#[inline]
+fn luma_rgb(r: f32, g: f32, b: f32) -> f32 {
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+#[inline]
+fn sample_bilinear(buf: &[f32], w: usize, h: usize, x: f32, y: f32) -> f32 {
+    let cx = x.clamp(0.0, (w - 1) as f32);
+    let cy = y.clamp(0.0, (h - 1) as f32);
+    let x0 = (cx.floor() as usize).min(w - 1);
+    let y0 = (cy.floor() as usize).min(h - 1);
+    let x1 = (x0 + 1).min(w - 1);
+    let y1 = (y0 + 1).min(h - 1);
+    let fx = cx - x0 as f32;
+    let fy = cy - y0 as f32;
+    let v00 = buf[y0 * w + x0];
+    let v10 = buf[y0 * w + x1];
+    let v01 = buf[y1 * w + x0];
+    let v11 = buf[y1 * w + x1];
+    let top = v00 + (v10 - v00) * fx;
+    let bot = v01 + (v11 - v01) * fx;
+    top + (bot - top) * fy
+}
+
+fn downsample_area_rgb(
+    rgba: &[u8],
+    src_w: usize,
+    src_h: usize,
+    sw: usize,
+    sh: usize,
+) -> [Vec<f32>; 3] {
+    let len = sw * sh;
+    let mut r = vec![0.0_f32; len];
+    let mut g = vec![0.0_f32; len];
+    let mut b = vec![0.0_f32; len];
+
+    if sw == src_w && sh == src_h {
+        for i in 0..len {
+            let p = i * 4;
+            r[i] = rgba[p] as f32;
+            g[i] = rgba[p + 1] as f32;
+            b[i] = rgba[p + 2] as f32;
+        }
+        return [r, g, b];
+    }
+
+    for y in 0..sh {
+        let sy0 = (y * src_h) / sh;
+        let sy1 = (((y + 1) * src_h) / sh).max(sy0 + 1).min(src_h);
+        for x in 0..sw {
+            let sx0 = (x * src_w) / sw;
+            let sx1 = (((x + 1) * src_w) / sw).max(sx0 + 1).min(src_w);
+            let mut sr = 0.0_f32;
+            let mut sg = 0.0_f32;
+            let mut sb = 0.0_f32;
+            let mut cnt = 0.0_f32;
+            for sy in sy0..sy1 {
+                let row = sy * src_w;
+                for sx in sx0..sx1 {
+                    let p = (row + sx) * 4;
+                    sr += rgba[p] as f32;
+                    sg += rgba[p + 1] as f32;
+                    sb += rgba[p + 2] as f32;
+                    cnt += 1.0;
+                }
+            }
+            let inv = 1.0 / cnt;
+            let idx = y * sw + x;
+            r[idx] = sr * inv;
+            g[idx] = sg * inv;
+            b[idx] = sb * inv;
+        }
+    }
+    [r, g, b]
+}
+
+fn blur_separable_3x3(src: &[f32], w: usize, h: usize) -> Vec<f32> {
+    let mut tmp = vec![0.0_f32; w * h];
+    let mut out = vec![0.0_f32; w * h];
+    let wm1 = w - 1;
+    let hm1 = h - 1;
+
+    for y in 0..h {
+        let row = y * w;
+        for x in 0..w {
+            let xm = x.saturating_sub(1);
+            let xp = (x + 1).min(wm1);
+            tmp[row + x] = (src[row + xm] + 2.0 * src[row + x] + src[row + xp]) * 0.25;
+        }
+    }
+    for y in 0..h {
+        let ym = y.saturating_sub(1) * w;
+        let y0 = y * w;
+        let yp = (y + 1).min(hm1) * w;
+        for x in 0..w {
+            out[y0 + x] = (tmp[ym + x] + 2.0 * tmp[y0 + x] + tmp[yp + x]) * 0.25;
+        }
+    }
+    out
+}
+
+fn morph_1d_pass(src: &[f32], w: usize, h: usize, radius: usize, is_dilate: bool) -> Vec<f32> {
+    let mut tmp = vec![0.0_f32; w * h];
+    let mut out = vec![0.0_f32; w * h];
+    let wm1 = w - 1;
+    let hm1 = h - 1;
+
+    for y in 0..h {
+        let row = y * w;
+        for x in 0..w {
+            let x0 = x.saturating_sub(radius);
+            let x1 = (x + radius).min(wm1);
+            let mut acc = src[row + x0];
+            if is_dilate {
+                for nx in (x0 + 1)..=x1 {
+                    acc = acc.max(src[row + nx]);
+                }
+            } else {
+                for nx in (x0 + 1)..=x1 {
+                    acc = acc.min(src[row + nx]);
+                }
+            }
+            tmp[row + x] = acc;
+        }
+    }
+
+    for y in 0..h {
+        let y0 = y.saturating_sub(radius);
+        let y1 = (y + radius).min(hm1);
+        for x in 0..w {
+            let mut acc = tmp[y0 * w + x];
+            if is_dilate {
+                for ny in (y0 + 1)..=y1 {
+                    acc = acc.max(tmp[ny * w + x]);
+                }
+            } else {
+                for ny in (y0 + 1)..=y1 {
+                    acc = acc.min(tmp[ny * w + x]);
+                }
+            }
+            out[y * w + x] = acc;
+        }
+    }
+    out
+}
+
+fn morph_close_rgb(rgb: &[Vec<f32>; 3], w: usize, h: usize, r: usize) -> [Vec<f32>; 3] {
+    [
+        morph_1d_pass(&morph_1d_pass(&rgb[0], w, h, r, true), w, h, r, false),
+        morph_1d_pass(&morph_1d_pass(&rgb[1], w, h, r, true), w, h, r, false),
+        morph_1d_pass(&morph_1d_pass(&rgb[2], w, h, r, true), w, h, r, false),
+    ]
+}
+
+fn morph_open_rgb(rgb: &[Vec<f32>; 3], w: usize, h: usize, r: usize) -> [Vec<f32>; 3] {
+    [
+        morph_1d_pass(&morph_1d_pass(&rgb[0], w, h, r, false), w, h, r, true),
+        morph_1d_pass(&morph_1d_pass(&rgb[1], w, h, r, false), w, h, r, true),
+        morph_1d_pass(&morph_1d_pass(&rgb[2], w, h, r, false), w, h, r, true),
+    ]
+}
+
+fn compute_color_gradient(rgb: &[Vec<f32>; 3], sw: usize, sh: usize, log_lut: &[f32; 256]) -> GradField {
+    let len = sw * sh;
+    let mut f0 = vec![0.0_f32; len];
+    let mut f1 = vec![0.0_f32; len];
+    let mut f2 = vec![0.0_f32; len];
+    let mut f3 = vec![0.0_f32; len];
+
+    for i in 0..len {
+        let r = rgb[0][i];
+        let g = rgb[1][i];
+        let b = rgb[2][i];
+        let luma = luma_rgb(r, g, b);
+        f0[i] = luma;
+        f1[i] = log_lut[(luma.clamp(0.0, 255.0)) as usize];
+        f2[i] = 0.9 * (r - g);
+        f3[i] = 0.9 * (0.5 * (r + g) - b);
+    }
+
+    let mut gx = vec![0.0_f32; len];
+    let mut gy = vec![0.0_f32; len];
+    let mut mag = vec![0.0_f32; len];
+    let fields = [&f0, &f1, &f2, &f3];
+
+    for y in 1..(sh - 1) {
+        let rm = (y - 1) * sw;
+        let r0 = y * sw;
+        let rp = (y + 1) * sw;
+        for x in 1..(sw - 1) {
+            let mut best_sq = -1.0_f32;
+            let mut best_gx = 0.0_f32;
+            let mut best_gy = 0.0_f32;
+            for f in fields {
+                let tl = f[rm + x - 1];
+                let tc = f[rm + x];
+                let tr = f[rm + x + 1];
+                let ml = f[r0 + x - 1];
+                let mr = f[r0 + x + 1];
+                let bl = f[rp + x - 1];
+                let bc = f[rp + x];
+                let br = f[rp + x + 1];
+                let fgx = -tl + tr - 2.0 * ml + 2.0 * mr - bl + br;
+                let fgy = -tl - 2.0 * tc - tr + bl + 2.0 * bc + br;
+                let sq = fgx * fgx + fgy * fgy;
+                if sq > best_sq {
+                    best_sq = sq;
+                    best_gx = fgx;
+                    best_gy = fgy;
+                }
+            }
+            let idx = r0 + x;
+            gx[idx] = best_gx;
+            gy[idx] = best_gy;
+            mag[idx] = best_sq.max(0.0).sqrt();
+        }
+    }
+
+    GradField { gx, gy, mag }
+}
+
+fn extract_hysteresis_edges(grad: &GradField, sw: usize, sh: usize) -> Vec<EdgePixel> {
+    let len = sw * sh;
+    let mut nms = vec![0.0_f32; len];
+    let mut max_nms = 0.0_f32;
+    let mut interior_count = 0usize;
+
+    for y in 1..(sh - 1) {
+        for x in 1..(sw - 1) {
+            let idx = y * sw + x;
+            let m = grad.mag[idx];
+            if m <= 1e-4 {
+                interior_count += 1;
+                continue;
+            }
+            let gxv = grad.gx[idx];
+            let gyv = grad.gy[idx];
+            let ax = gxv.abs();
+            let ay = gyv.abs();
+            let (m1, m2) = if ay <= 0.414_213_57 * ax {
+                (grad.mag[idx - 1], grad.mag[idx + 1])
+            } else if ay >= 2.414_213_5 * ax {
+                (grad.mag[(y - 1) * sw + x], grad.mag[(y + 1) * sw + x])
+            } else if gxv * gyv >= 0.0 {
+                (grad.mag[(y - 1) * sw + (x - 1)], grad.mag[(y + 1) * sw + (x + 1)])
+            } else {
+                (grad.mag[(y - 1) * sw + (x + 1)], grad.mag[(y + 1) * sw + (x - 1)])
+            };
+            if m >= m1 && m >= m2 {
+                nms[idx] = m;
+                if m > max_nms {
+                    max_nms = m;
+                }
+            }
+            interior_count += 1;
+        }
+    }
+
+    if interior_count == 0 || max_nms < 16.0 {
+        return Vec::new();
+    }
+
+    const BINS: usize = 512;
+    let mut hist = [0u32; BINS];
+    let scale = (BINS - 1) as f32 / max_nms;
+    for y in 1..(sh - 1) {
+        let row = y * sw;
+        for x in 1..(sw - 1) {
+            let v = nms[row + x];
+            let bin = ((v * scale) as usize).min(BINS - 1);
+            hist[bin] += 1;
+        }
+    }
+
+    let target = (interior_count as f64 * 0.995).ceil() as u32;
+    let mut cum = 0u32;
+    let mut p995_bin = BINS - 1;
+    for (b, &cnt) in hist.iter().enumerate() {
+        cum += cnt;
+        if cum >= target {
+            p995_bin = b;
+            break;
+        }
+    }
+    let p995 = (p995_bin as f32 + 0.5) * (max_nms / (BINS - 1) as f32);
+    if p995 < 16.0 {
+        return Vec::new();
+    }
+
+    let high = (0.22 * p995).clamp(22.0, 92.0);
+    let low = (0.45 * high).max(12.0);
+
+    let mut visited = vec![false; len];
+    let mut stack = Vec::with_capacity(512);
+    for y in 1..(sh - 1) {
+        let row = y * sw;
+        for x in 1..(sw - 1) {
+            let idx = row + x;
+            if nms[idx] >= high {
+                visited[idx] = true;
+                stack.push((x, y));
+            }
+        }
+    }
+
+    while let Some((x, y)) = stack.pop() {
+        for dy in -1isize..=1 {
+            let ny = (y as isize + dy) as usize;
+            if ny == 0 || ny >= sh - 1 {
+                continue;
+            }
+            for dx in -1isize..=1 {
+                if dx == 0 && dy == 0 {
+                    continue;
+                }
+                let nx = (x as isize + dx) as usize;
+                if nx == 0 || nx >= sw - 1 {
+                    continue;
+                }
+                let nidx = ny * sw + nx;
+                if !visited[nidx] && nms[nidx] >= low {
+                    visited[nidx] = true;
+                    stack.push((nx, ny));
+                }
+            }
+        }
+    }
+
+    let mut edges = Vec::with_capacity(1024);
+    for y in 1..(sh - 1) {
+        let row = y * sw;
+        for x in 1..(sw - 1) {
+            let idx = row + x;
+            if visited[idx] {
+                let m = grad.mag[idx];
+                if m > 1e-4 {
+                    let inv = 1.0 / m;
+                    edges.push(EdgePixel {
+                        x,
+                        y,
+                        ux: grad.gx[idx] * inv,
+                        uy: grad.gy[idx] * inv,
+                        mag: m,
+                    });
+                }
+            }
+        }
+    }
+    edges
+}
+
+fn canonicalize_line(mut nx: f32, mut ny: f32, mut d: f32) -> (f32, f32, f32) {
+    let norm = dist2(nx, ny);
+    if norm > 1e-8 {
+        nx /= norm;
+        ny /= norm;
+        d /= norm;
+    }
+    if nx < -1e-6 || (nx.abs() <= 1e-6 && ny < 0.0) {
+        nx = -nx;
+        ny = -ny;
+        d = -d;
+    }
+    (nx, ny, d)
+}
+
+fn fit_tls_line(pts: &[(f32, f32, f32)], fallback_nx: f32, fallback_ny: f32) -> Option<FittedLine> {
+    if pts.len() < 2 {
+        return None;
+    }
+    let mut sum_w = 0.0_f64;
+    let mut sum_x = 0.0_f64;
+    let mut sum_y = 0.0_f64;
+    for &(x, y, w) in pts {
+        let wf = w as f64;
+        sum_w += wf;
+        sum_x += wf * x as f64;
+        sum_y += wf * y as f64;
+    }
+    if sum_w <= 1e-6 {
+        return None;
+    }
+    let mx = sum_x / sum_w;
+    let my = sum_y / sum_w;
+
+    let mut sxx = 0.0_f64;
+    let mut syy = 0.0_f64;
+    let mut sxy = 0.0_f64;
+    for &(x, y, w) in pts {
+        let wf = w as f64;
+        let dx = x as f64 - mx;
+        let dy = y as f64 - my;
+        sxx += wf * dx * dx;
+        syy += wf * dy * dy;
+        sxy += wf * dx * dy;
+    }
+
+    let (nx0, ny0) = if (sxx - syy).abs() < 1e-9 && sxy.abs() < 1e-9 {
+        (fallback_nx, fallback_ny)
+    } else {
+        let theta = 0.5 * (2.0 * sxy).atan2(sxx - syy);
+        (-theta.sin() as f32, theta.cos() as f32)
+    };
+    let d0 = nx0 * mx as f32 + ny0 * my as f32;
+    let (nx, ny, d) = canonicalize_line(nx0, ny0, d0);
+    Some(FittedLine {
+        nx,
+        ny,
+        d,
+        mid_x: mx as f32,
+        mid_y: my as f32,
+        strength: sum_w as f32,
+    })
+}
+
+fn extract_hough_lines(edges: &[EdgePixel], sw: usize, sh: usize) -> Vec<FittedLine> {
+    if edges.len() < 16 {
+        return Vec::new();
+    }
+
+    const N_THETA: usize = 180;
+    let mut cos_t = [0.0_f32; N_THETA];
+    let mut sin_t = [0.0_f32; N_THETA];
+    for t in 0..N_THETA {
+        let rad = (t as f32) * (PI / 180.0);
+        cos_t[t] = rad.cos();
+        sin_t[t] = rad.sin();
+    }
+
+    let cx = (sw - 1) as f32 * 0.5;
+    let cy = (sh - 1) as f32 * 0.5;
+    let rho_max = (dist2(sw as f32, sh as f32) * 0.5).ceil() as isize + 2;
+    let n_rho = (2 * rho_max + 1) as usize;
+    let mut acc = vec![0.0_f32; N_THETA * n_rho];
+
+    for ep in edges {
+        let mut ang = ep.uy.atan2(ep.ux);
+        if ang < 0.0 {
+            ang += PI;
+        }
+        let t0 = ((ang * (180.0 / PI)).round() as isize).rem_euclid(N_THETA as isize);
+        let w = 0.5 + 0.5 * (ep.mag / (ep.mag + 60.0));
+        let dx = ep.x as f32 - cx;
+        let dy = ep.y as f32 - cy;
+        for dt in -8isize..=8 {
+            let tw = 1.0 - (dt.abs() as f32) / 10.0;
+            let t = (t0 + dt).rem_euclid(N_THETA as isize) as usize;
+            let rho = dx * cos_t[t] + dy * sin_t[t];
+            let r_idx = (rho.round() as isize + rho_max).clamp(0, (n_rho - 1) as isize) as usize;
+            acc[t * n_rho + r_idx] += w * tw;
+        }
+    }
+
+    let min_dim = sw.min(sh) as f32;
+    let max_dim = sw.max(sh) as f32;
+    let min_votes = (min_dim * 0.11).max(14.0);
+    let mut raw_peaks: Vec<(f32, usize, isize)> = Vec::new();
+
+    for t in 0..N_THETA {
+        let row = t * n_rho;
+        for r in 0..n_rho {
+            let v = acc[row + r];
+            if v < min_votes {
+                continue;
+            }
+            let mut is_max = true;
+            'nbr: for dt in -1isize..=1 {
+                let tt_raw = t as isize + dt;
+                let wrapped = !(0..N_THETA as isize).contains(&tt_raw);
+                let tt = tt_raw.rem_euclid(N_THETA as isize) as usize;
+                let r_center = if wrapped { (n_rho - 1) as isize - r as isize } else { r as isize };
+                for dr in -1isize..=1 {
+                    if dt == 0 && dr == 0 {
+                        continue;
+                    }
+                    let rr = r_center + dr;
+                    if rr >= 0 && rr < n_rho as isize && acc[tt * n_rho + rr as usize] > v {
+                        is_max = false;
+                        break 'nbr;
+                    }
+                }
+            }
+            if is_max {
+                raw_peaks.push((v, t, r as isize - rho_max));
+            }
+        }
+    }
+
+    shell_sort_by(&mut raw_peaks, |a, b| a.0 > b.0);
+    let suppress_rho = (sw.min(sh) / 24).clamp(6, 12) as f32;
+    let mut peaks: Vec<(f32, usize, isize)> = Vec::with_capacity(12);
+    for (v, t, rho) in raw_peaks {
+        let rho_f = rho as f32;
+        let suppressed = peaks.iter().any(|&(_, pt, prho)| {
+            let dt_raw = t.abs_diff(pt);
+            let (dt, prho_cmp) = if dt_raw > 90 {
+                (180 - dt_raw, -(prho as f32))
+            } else {
+                (dt_raw, prho as f32)
+            };
+            dt <= 6 && (rho_f - prho_cmp).abs() <= suppress_rho
+        });
+        if !suppressed {
+            peaks.push((v, t, rho));
+            if peaks.len() >= 12 {
+                break;
+            }
+        }
+    }
+
+    let max_gap = 14.0_f32.max(0.08 * max_dim);
+    let min_span = 0.12 * min_dim;
+    let mut lines = Vec::with_capacity(peaks.len());
+
+    for &(_votes, t, rho) in &peaks {
+        let nx0 = cos_t[t];
+        let ny0 = sin_t[t];
+        let d0 = nx0 * cx + ny0 * cy + rho as f32;
+        let tx0 = -ny0;
+        let ty0 = nx0;
+
+        let mut inliers: Vec<(f32, f32, f32, f32)> = Vec::new();
+        for ep in edges {
+            let x = ep.x as f32;
+            let y = ep.y as f32;
+            if (nx0 * x + ny0 * y - d0).abs() <= 2.8 && (ep.ux * nx0 + ep.uy * ny0).abs() >= 0.90 {
+                let s = x * tx0 + y * ty0;
+                let w = 0.5 + 0.5 * (ep.mag / (ep.mag + 60.0));
+                inliers.push((s, x, y, w));
+            }
+        }
+        if inliers.len() < 10 {
+            continue;
+        }
+        shell_sort_by(&mut inliers, |a, b| a.0 < b.0);
+
+        let mut best_start = 0usize;
+        let mut best_end = 0usize;
+        let mut best_w = 0.0_f32;
+        let mut cur_start = 0usize;
+        let mut cur_w = inliers[0].3;
+
+        for i in 1..inliers.len() {
+            if inliers[i].0 - inliers[i - 1].0 > max_gap {
+                if cur_w > best_w {
+                    best_w = cur_w;
+                    best_start = cur_start;
+                    best_end = i;
+                }
+                cur_start = i;
+                cur_w = inliers[i].3;
+            } else {
+                cur_w += inliers[i].3;
+            }
+        }
+        if cur_w > best_w {
+            best_start = cur_start;
+            best_end = inliers.len();
+        }
+
+        let cluster = &inliers[best_start..best_end];
+        let span = if cluster.len() >= 2 {
+            cluster[cluster.len() - 1].0 - cluster[0].0
+        } else {
+            0.0
+        };
+        if cluster.len() < 10 || span < min_span {
+            continue;
+        }
+
+        let pts: Vec<(f32, f32, f32)> = cluster.iter().map(|&(_, x, y, w)| (x, y, w)).collect();
+        if let Some(line) = fit_tls_line(&pts, nx0, ny0) {
+            lines.push(line);
+        }
+    }
+
+    lines
+}
+
+fn intersect_lines(a: FittedLine, b: FittedLine) -> Option<(f32, f32)> {
+    let det = a.nx * b.ny - a.ny * b.nx;
+    if det.abs() < 1e-5 {
+        return None;
+    }
+    let x = (a.d * b.ny - a.ny * b.d) / det;
+    let y = (a.nx * b.d - a.d * b.nx) / det;
+    if !x.is_finite() || !y.is_finite() {
+        return None;
+    }
+    Some((x, y))
+}
+
+fn line_acute_angle_deg(a: FittedLine, b: FittedLine) -> f32 {
+    let dot = (a.nx * b.nx + a.ny * b.ny).abs().clamp(0.0, 1.0);
+    dot.acos() * (180.0 / PI)
+}
+
+fn is_valid_document_quad_px(q: &Quad, sw: usize, sh: usize) -> bool {
+    let area = quad_area(q);
+    if !(0.08..=0.985).contains(&area) {
+        return false;
+    }
+
+    let fw = (sw - 1) as f32;
+    let fh = (sh - 1) as f32;
+    let px = [
+        (q[0].x * fw, q[0].y * fh),
+        (q[1].x * fw, q[1].y * fh),
+        (q[2].x * fw, q[2].y * fh),
+        (q[3].x * fw, q[3].y * fh),
+    ];
+
+    for i in 0..4 {
+        let a = px[i];
+        let b = px[(i + 1) % 4];
+        let c = px[(i + 2) % 4];
+        let cross = (b.0 - a.0) * (c.1 - b.1) - (b.1 - a.1) * (c.0 - b.0);
+        if cross <= 1e-3 {
             return false;
         }
     }
+
+    let mut edges = [0.0_f32; 4];
+    for i in 0..4 {
+        let a = px[i];
+        let b = px[(i + 1) % 4];
+        edges[i] = dist2(b.0 - a.0, b.1 - a.1);
+    }
+
+    let min_edge = edges.into_iter().fold(f32::INFINITY, f32::min);
+    if min_edge < 0.10 * (sw.min(sh) as f32) {
+        return false;
+    }
+
+    if edges[0].max(edges[2]) / edges[0].min(edges[2]) > 2.4 {
+        return false;
+    }
+    if edges[1].max(edges[3]) / edges[1].min(edges[3]) > 2.4 {
+        return false;
+    }
+
+    let avg_w = 0.5 * (edges[0] + edges[2]);
+    let avg_h = 0.5 * (edges[1] + edges[3]);
+    if avg_w.max(avg_h) / avg_w.min(avg_h) > 4.5 {
+        return false;
+    }
+
+    for i in 0..4 {
+        let prev = px[(i + 3) % 4];
+        let cur = px[i];
+        let next = px[(i + 1) % 4];
+        let v1 = (prev.0 - cur.0, prev.1 - cur.1);
+        let v2 = (next.0 - cur.0, next.1 - cur.1);
+        let len = (dist2(v1.0, v1.1) * dist2(v2.0, v2.1)).max(1e-6);
+        let cos_ang = ((v1.0 * v2.0 + v1.1 * v2.1) / len).clamp(-1.0, 1.0);
+        let ang_deg = cos_ang.acos() * (180.0 / PI);
+        if !(42.0..=138.0).contains(&ang_deg) {
+            return false;
+        }
+    }
+
     true
+}
+
+fn push_quad_from_px(
+    pts: [(f32, f32); 4],
+    sw: usize,
+    sh: usize,
+    out: &mut Vec<Quad>,
+) {
+    let fw = (sw - 1) as f32;
+    let fh = (sh - 1) as f32;
+    let margin_x = 0.03 * sw as f32;
+    let margin_y = 0.03 * sh as f32;
+    for &(x, y) in &pts {
+        if x < -margin_x || x > fw + margin_x || y < -margin_y || y > fh + margin_y {
+            return;
+        }
+    }
+    let norm = [
+        Point::new((pts[0].0.clamp(0.0, fw)) / fw, (pts[0].1.clamp(0.0, fh)) / fh),
+        Point::new((pts[1].0.clamp(0.0, fw)) / fw, (pts[1].1.clamp(0.0, fh)) / fh),
+        Point::new((pts[2].0.clamp(0.0, fw)) / fw, (pts[2].1.clamp(0.0, fh)) / fh),
+        Point::new((pts[3].0.clamp(0.0, fw)) / fw, (pts[3].1.clamp(0.0, fh)) / fh),
+    ];
+    if let Ok(ordered) = order_corners(&norm) {
+        if is_valid_document_quad_px(&ordered, sw, sh) {
+            out.push(ordered);
+        }
+    }
+}
+
+fn generate_hough_candidates(
+    edge_sets: [&[EdgePixel]; 3],
+    sw: usize,
+    sh: usize,
+    candidates: &mut Vec<Quad>,
+) {
+    let mut pooled = Vec::new();
+    for edges in edge_sets {
+        pooled.extend(extract_hough_lines(edges, sw, sh));
+    }
+    if pooled.len() < 4 {
+        return;
+    }
+
+    shell_sort_by(&mut pooled, |a, b| a.strength > b.strength);
+    let mut lines: Vec<FittedLine> = Vec::with_capacity(20);
+    for cand in pooled {
+        let dup = lines.iter().any(|&k| {
+            let ang = line_acute_angle_deg(k, cand);
+            if ang >= 3.5 {
+                return false;
+            }
+            let d1 = (k.nx * cand.mid_x + k.ny * cand.mid_y - k.d).abs();
+            let d2 = (cand.nx * k.mid_x + cand.ny * k.mid_y - cand.d).abs();
+            0.5 * (d1 + d2) < 4.5
+        });
+        if !dup {
+            lines.push(cand);
+            if lines.len() >= 20 {
+                break;
+            }
+        }
+    }
+
+    let min_sep = 0.10 * (sw.min(sh) as f32);
+    let mut pairs: Vec<(f32, usize, usize)> = Vec::new();
+    for i in 0..lines.len() {
+        for j in (i + 1)..lines.len() {
+            if line_acute_angle_deg(lines[i], lines[j]) > 36.0 {
+                continue;
+            }
+            let li = lines[i];
+            let mut lj = lines[j];
+            if li.nx * lj.nx + li.ny * lj.ny < 0.0 {
+                lj.nx = -lj.nx;
+                lj.ny = -lj.ny;
+            }
+            let mut anx = li.nx + lj.nx;
+            let mut any = li.ny + lj.ny;
+            let alen = dist2(anx, any).max(1e-6);
+            anx /= alen;
+            any /= alen;
+            let sep = ((lj.mid_x - li.mid_x) * anx + (lj.mid_y - li.mid_y) * any).abs();
+            if sep >= min_sep {
+                pairs.push((li.strength + lj.strength, i, j));
+            }
+        }
+    }
+
+    shell_sort_by(&mut pairs, |a, b| a.0 > b.0);
+    pairs.truncate(24);
+
+    let pair_avg_normal = |idx_a: usize, idx_b: usize| -> (f32, f32) {
+        let la = lines[idx_a];
+        let mut lb = lines[idx_b];
+        if la.nx * lb.nx + la.ny * lb.ny < 0.0 {
+            lb.nx = -lb.nx;
+            lb.ny = -lb.ny;
+        }
+        let ax = la.nx + lb.nx;
+        let ay = la.ny + lb.ny;
+        let alen = dist2(ax, ay).max(1e-6);
+        (ax / alen, ay / alen)
+    };
+
+    for (p1, &(_, a1, b1)) in pairs.iter().enumerate() {
+        let n1 = pair_avg_normal(a1, b1);
+        for &(_, a2, b2) in pairs.iter().skip(p1 + 1) {
+            if a1 == a2 || a1 == b2 || b1 == a2 || b1 == b2 {
+                continue;
+            }
+            let n2 = pair_avg_normal(a2, b2);
+            let dot = (n1.0 * n2.0 + n1.1 * n2.1).abs();
+            if dot > FRAC_1_SQRT_2 {
+                continue;
+            }
+            let Some(c0) = intersect_lines(lines[a1], lines[a2]) else { continue };
+            let Some(c1) = intersect_lines(lines[a1], lines[b2]) else { continue };
+            let Some(c2) = intersect_lines(lines[b1], lines[b2]) else { continue };
+            let Some(c3) = intersect_lines(lines[b1], lines[a2]) else { continue };
+            push_quad_from_px([c0, c1, c2, c3], sw, sh, candidates);
+        }
+    }
+}
+
+fn histogram_median(values: &[f32]) -> f32 {
+    if values.is_empty() {
+        return 0.0;
+    }
+    let mut hist = [0u32; 256];
+    for &v in values {
+        let bin = (v.round() as isize).clamp(0, 255) as usize;
+        hist[bin] += 1;
+    }
+    let mid = values.len().div_ceil(2);
+    let mut cum = 0usize;
+    for (b, &c) in hist.iter().enumerate() {
+        cum += c as usize;
+        if cum >= mid {
+            return b as f32;
+        }
+    }
+    0.0
+}
+
+fn otsu_threshold(values: &[f32]) -> (f32, f32, f32) {
+    if values.is_empty() {
+        return (0.0, 0.0, 0.0);
+    }
+    let mut hist = [0u32; 256];
+    for &v in values {
+        let bin = (v.round() as isize).clamp(0, 255) as usize;
+        hist[bin] += 1;
+    }
+    let total = values.len() as f64;
+    let mut sum_all = 0.0_f64;
+    for (b, &c) in hist.iter().enumerate() {
+        sum_all += (b as f64) * (c as f64);
+    }
+
+    let mut w_bg = 0.0_f64;
+    let mut sum_bg = 0.0_f64;
+    let mut best_var = -1.0_f64;
+    let mut best_t = 0usize;
+    let mut best_mean_lo = 0.0_f32;
+    let mut best_mean_hi = 0.0_f32;
+
+    for (t, &c) in hist.iter().enumerate().take(255) {
+        w_bg += c as f64;
+        if w_bg <= 0.0 {
+            continue;
+        }
+        let w_fg = total - w_bg;
+        if w_fg <= 0.0 {
+            break;
+        }
+        sum_bg += (t as f64) * (c as f64);
+        let m_bg = sum_bg / w_bg;
+        let m_fg = (sum_all - sum_bg) / w_fg;
+        let diff = m_bg - m_fg;
+        let between = w_bg * w_fg * diff * diff;
+        if between > best_var {
+            best_var = between;
+            best_t = t;
+            best_mean_lo = m_bg as f32;
+            best_mean_hi = m_fg as f32;
+        }
+    }
+    (best_t as f32 + 0.5, best_mean_lo, best_mean_hi)
+}
+
+fn convex_hull_px(points: &[(f32, f32)]) -> Vec<(f32, f32)> {
+    if points.len() < 3 {
+        return points.to_vec();
+    }
+    let mut pts = points.to_vec();
+    shell_sort_by(&mut pts, |a, b| a.0 < b.0 || (a.0 == b.0 && a.1 < b.1));
+    pts.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4);
+    if pts.len() < 3 {
+        return pts;
+    }
+
+    let cross = |o: (f32, f32), a: (f32, f32), b: (f32, f32)| -> f32 {
+        (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0)
+    };
+
+    let mut lower: Vec<(f32, f32)> = Vec::new();
+    for &p in &pts {
+        while lower.len() >= 2 && cross(lower[lower.len() - 2], lower[lower.len() - 1], p) <= 0.0 {
+            lower.pop();
+        }
+        lower.push(p);
+    }
+
+    let mut upper: Vec<(f32, f32)> = Vec::new();
+    for &p in pts.iter().rev() {
+        while upper.len() >= 2 && cross(upper[upper.len() - 2], upper[upper.len() - 1], p) <= 0.0 {
+            upper.pop();
+        }
+        upper.push(p);
+    }
+
+    lower.pop();
+    upper.pop();
+    lower.extend(upper);
+    lower
+}
+
+fn simplify_hull_to_quad(hull: &[(f32, f32)]) -> Option<[(f32, f32); 4]> {
+    if hull.len() < 4 {
+        return None;
+    }
+    let mut pts = hull.to_vec();
+    while pts.len() > 4 {
+        let n = pts.len();
+        let mut min_idx = 0usize;
+        let mut min_area = f32::INFINITY;
+        for i in 0..n {
+            let prev = pts[(i + n - 1) % n];
+            let cur = pts[i];
+            let next = pts[(i + 1) % n];
+            let area = ((cur.0 - prev.0) * (next.1 - prev.1) - (cur.1 - prev.1) * (next.0 - prev.0)).abs();
+            if area < min_area {
+                min_area = area;
+                min_idx = i;
+            }
+        }
+        pts.remove(min_idx);
+    }
+    Some([pts[0], pts[1], pts[2], pts[3]])
+}
+
+fn derive_hull_chain_quads(
+    hull: &[(f32, f32)],
+    sw: usize,
+    sh: usize,
+    candidates: &mut Vec<Quad>,
+) {
+    let m = hull.len();
+    if m < 4 {
+        return;
+    }
+
+    let mut dirs = Vec::with_capacity(m);
+    let mut lens = Vec::with_capacity(m);
+    for i in 0..m {
+        let a = hull[i];
+        let b = hull[(i + 1) % m];
+        let dx = b.0 - a.0;
+        let dy = b.1 - a.1;
+        let len = dist2(dx, dy).max(1e-6);
+        dirs.push((dx / len, dy / len));
+        lens.push(len);
+    }
+
+    let cos14 = (14.0_f32 * PI / 180.0).cos();
+    let cos22 = (22.0_f32 * PI / 180.0).cos();
+
+    let mut split_start = 0usize;
+    for i in 0..m {
+        let prev = (i + m - 1) % m;
+        if dirs[prev].0 * dirs[i].0 + dirs[prev].1 * dirs[i].1 < cos14 {
+            split_start = i;
+            break;
+        }
+    }
+
+    let mut chains: Vec<(f32, FittedLine)> = Vec::new();
+    let mut idx = 0usize;
+    while idx < m {
+        let start_e = (split_start + idx) % m;
+        let start_dir = dirs[start_e];
+        let mut total_len = lens[start_e];
+        let mut pts = vec![
+            (hull[start_e].0, hull[start_e].1, lens[start_e]),
+            (hull[(start_e + 1) % m].0, hull[(start_e + 1) % m].1, lens[start_e]),
+        ];
+        let mut prev_e = start_e;
+        idx += 1;
+        while idx < m {
+            let cur_e = (split_start + idx) % m;
+            let step_dot = dirs[prev_e].0 * dirs[cur_e].0 + dirs[prev_e].1 * dirs[cur_e].1;
+            let span_dot = start_dir.0 * dirs[cur_e].0 + start_dir.1 * dirs[cur_e].1;
+            if step_dot < cos14 || span_dot < cos22 {
+                break;
+            }
+            let ep_end = hull[(cur_e + 1) % m];
+            pts.push((ep_end.0, ep_end.1, lens[cur_e]));
+            total_len += lens[cur_e];
+            prev_e = cur_e;
+            idx += 1;
+        }
+        if let Some(line) = fit_tls_line(&pts, -start_dir.1, start_dir.0) {
+            chains.push((total_len, line));
+        }
+    }
+
+    if chains.len() < 4 {
+        return;
+    }
+
+    let mut ranked: Vec<(usize, f32)> = chains.iter().enumerate().map(|(i, c)| (i, c.0)).collect();
+    shell_sort_by(&mut ranked, |a, b| a.1 > b.1);
+
+    let mut top4: Vec<usize> = ranked.iter().take(4).map(|x| x.0).collect();
+    shell_sort_by(&mut top4, |a, b| a < b);
+    let l0 = chains[top4[0]].1;
+    let l1 = chains[top4[1]].1;
+    let l2 = chains[top4[2]].1;
+    let l3 = chains[top4[3]].1;
+    if let (Some(c0), Some(c1), Some(c2), Some(c3)) = (
+        intersect_lines(l0, l1),
+        intersect_lines(l1, l2),
+        intersect_lines(l2, l3),
+        intersect_lines(l3, l0),
+    ) {
+        push_quad_from_px([c0, c1, c2, c3], sw, sh, candidates);
+    }
+
+    if ranked.len() >= 5 {
+        let top6: Vec<FittedLine> = ranked.iter().take(6).map(|&(i, _)| chains[i].1).collect();
+        let mut pairs: Vec<(usize, usize)> = Vec::new();
+        for i in 0..top6.len() {
+            for j in (i + 1)..top6.len() {
+                if line_acute_angle_deg(top6[i], top6[j]) <= 38.0 {
+                    pairs.push((i, j));
+                }
+            }
+        }
+        for (p1, &(a1, b1)) in pairs.iter().enumerate() {
+            for &(a2, b2) in pairs.iter().skip(p1 + 1) {
+                if a1 == a2 || a1 == b2 || b1 == a2 || b1 == b2 {
+                    continue;
+                }
+                if let (Some(c0), Some(c1), Some(c2), Some(c3)) = (
+                    intersect_lines(top6[a1], top6[a2]),
+                    intersect_lines(top6[a1], top6[b2]),
+                    intersect_lines(top6[b1], top6[b2]),
+                    intersect_lines(top6[b1], top6[a2]),
+                ) {
+                    push_quad_from_px([c0, c1, c2, c3], sw, sh, candidates);
+                }
+            }
+        }
+    }
+}
+
+fn generate_contour_candidates(
+    closed_rgb: &[Vec<f32>; 3],
+    closed_luma: &[f32],
+    opened_luma: &[f32],
+    sw: usize,
+    sh: usize,
+    candidates: &mut Vec<Quad>,
+) {
+    let len = sw * sh;
+    let ring = 2usize.max(sw.min(sh) / 40);
+    let mut br = Vec::new();
+    let mut bg = Vec::new();
+    let mut bb = Vec::new();
+    for y in 0..sh {
+        for x in 0..sw {
+            if x < ring || x >= sw - ring || y < ring || y >= sh - ring {
+                let i = y * sw + x;
+                br.push(closed_rgb[0][i]);
+                bg.push(closed_rgb[1][i]);
+                bb.push(closed_rgb[2][i]);
+            }
+        }
+    }
+    let med_r = histogram_median(&br);
+    let med_g = histogram_median(&bg);
+    let med_b = histogram_median(&bb);
+
+    let mut masks: Vec<Vec<bool>> = Vec::with_capacity(4);
+    let mut color_dist = vec![0.0_f32; len];
+    for i in 0..len {
+        let dr = closed_rgb[0][i] - med_r;
+        let dg = closed_rgb[1][i] - med_g;
+        let db = closed_rgb[2][i] - med_b;
+        color_dist[i] = ((dr * dr + dg * dg + db * db).sqrt()) * (1.0 / 1.732_050_8);
+    }
+    let (t_dist, _, _) = otsu_threshold(&color_dist);
+    if t_dist >= 14.0 {
+        masks.push(color_dist.iter().map(|&d| d >= t_dist).collect());
+        if t_dist >= 36.0 {
+            let t_low = (t_dist * 0.35).clamp(20.0, 48.0);
+            masks.push(color_dist.iter().map(|&d| d >= t_low).collect());
+        }
+    }
+
+    let (t_bright, lo_b, hi_b) = otsu_threshold(closed_luma);
+    if (hi_b - lo_b).abs() >= 18.0 {
+        masks.push(closed_luma.iter().map(|&v| v >= t_bright).collect());
+    }
+
+    let (t_dark, lo_d, hi_d) = otsu_threshold(opened_luma);
+    if (hi_d - lo_d).abs() >= 18.0 {
+        masks.push(opened_luma.iter().map(|&v| v <= t_dark).collect());
+    }
+
+    let total_px = len as f32;
+    let fsw = sw as f32;
+    let fsh = sh as f32;
+    let mut visited = vec![false; len];
+    let mut queue = Vec::with_capacity(1024);
+
+    for mask in &masks {
+        visited.fill(false);
+        let mut comps: Vec<(f32, Vec<(f32, f32)>)> = Vec::new();
+
+        for sy in 0..sh {
+            for sx in 0..sw {
+                let sidx = sy * sw + sx;
+                if !mask[sidx] || visited[sidx] {
+                    continue;
+                }
+                visited[sidx] = true;
+                queue.clear();
+                queue.push(sidx);
+
+                let mut head = 0usize;
+                let mut sum_x = 0.0_f32;
+                let mut sum_y = 0.0_f32;
+                let mut top_hits = 0usize;
+                let mut bot_hits = 0usize;
+                let mut left_hits = 0usize;
+                let mut right_hits = 0usize;
+                let mut boundary: Vec<(f32, f32)> = Vec::new();
+
+                while head < queue.len() {
+                    let cur = queue[head];
+                    head += 1;
+                    let cy = cur / sw;
+                    let cx = cur - cy * sw;
+                    sum_x += cx as f32;
+                    sum_y += cy as f32;
+                    if cy == 0 {
+                        top_hits += 1;
+                    }
+                    if cy == sh - 1 {
+                        bot_hits += 1;
+                    }
+                    if cx == 0 {
+                        left_hits += 1;
+                    }
+                    if cx == sw - 1 {
+                        right_hits += 1;
+                    }
+
+                    let mut is_boundary = cx == 0 || cx == sw - 1 || cy == 0 || cy == sh - 1;
+                    let nbrs = [
+                        cx.checked_sub(1).map(|nx| cy * sw + nx),
+                        (cx + 1 < sw).then(|| cy * sw + cx + 1),
+                        cy.checked_sub(1).map(|ny| ny * sw + cx),
+                        (cy + 1 < sh).then(|| (cy + 1) * sw + cx),
+                    ];
+                    for nopt in nbrs.into_iter().flatten() {
+                        if !mask[nopt] {
+                            is_boundary = true;
+                        } else if !visited[nopt] {
+                            visited[nopt] = true;
+                            queue.push(nopt);
+                        }
+                    }
+                    if is_boundary {
+                        boundary.push((cx as f32, cy as f32));
+                    }
+                }
+
+                let count = queue.len();
+                let area_frac = count as f32 / total_px;
+                if !(0.075..=0.975).contains(&area_frac) || boundary.len() < 8 {
+                    continue;
+                }
+
+                let covs = [
+                    top_hits as f32 / fsw,
+                    bot_hits as f32 / fsw,
+                    left_hits as f32 / fsh,
+                    right_hits as f32 / fsh,
+                ];
+                let gt50 = covs.iter().filter(|&&c| c > 0.50).count();
+                let gt40 = covs.iter().filter(|&&c| c > 0.40).count();
+                if (gt50 >= 3 && area_frac > 0.70) || gt40 == 4 {
+                    continue;
+                }
+
+                let mx = sum_x / (count as f32 * fsw);
+                let my = sum_y / (count as f32 * fsh);
+                let dist_center = (dist2(mx - 0.5, my - 0.5) / FRAC_1_SQRT_2).min(1.0);
+                let score = count as f32 * (1.0 - 0.4 * dist_center);
+                comps.push((score, boundary));
+            }
+        }
+
+        shell_sort_by(&mut comps, |a, b| a.0 > b.0);
+        for (_, boundary) in comps.into_iter().take(2) {
+            let hull = convex_hull_px(&boundary);
+            if hull.len() < 4 {
+                continue;
+            }
+            if let Some(q_pts) = simplify_hull_to_quad(&hull) {
+                push_quad_from_px(q_pts, sw, sh, candidates);
+            }
+            derive_hull_chain_quads(&hull, sw, sh, candidates);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_step_view(
+    rgb: &[Vec<f32>; 3],
+    sharp_grad: &GradField,
+    sw: usize,
+    sh: usize,
+    px: &[(f32, f32); 4],
+    edge_parts: &[f32; 4],
+    border_clipped_side: &[bool; 4],
+    log_lut: &[f32; 256],
+) -> f32 {
+    const SAMPLES: usize = 24;
+    let mut step_vecs = [[0.0_f32; 4]; 4 * SAMPLES];
+    let mut valid_step = [false; 4 * SAMPLES];
+    let mut v_mean = [0.0_f32; 4];
+    let mut valid_cnt = 0usize;
+
+    let mut side_geom = [((0.0_f32, 0.0_f32), (0.0_f32, 0.0_f32), (0.0_f32, 0.0_f32)); 4];
+
+    for e in 0..4 {
+        let a = px[e];
+        let b = px[(e + 1) % 4];
+        let dx = b.0 - a.0;
+        let dy = b.1 - a.1;
+        let len = dist2(dx, dy).max(1e-6);
+        let tx = dx / len;
+        let ty = dy / len;
+        let nx = ty;
+        let ny = -tx;
+        side_geom[e] = (a, (tx, ty), (nx, ny));
+
+        for s in 0..SAMPLES {
+            let t = 0.08 + 0.84 * (s as f32 / (SAMPLES - 1) as f32);
+            let px_s = a.0 + dx * t;
+            let py_s = a.1 + dy * t;
+            let out_x = (px_s + nx * 5.0).clamp(0.0, (sw - 1) as f32);
+            let out_y = (py_s + ny * 5.0).clamp(0.0, (sh - 1) as f32);
+            if dist2(out_x - px_s, out_y - py_s) < 1.5 {
+                continue;
+            }
+            let in_x = (px_s - nx * 5.0).clamp(0.0, (sw - 1) as f32);
+            let in_y = (py_s - ny * 5.0).clamp(0.0, (sh - 1) as f32);
+
+            let ri = sample_bilinear(&rgb[0], sw, sh, in_x, in_y);
+            let gi = sample_bilinear(&rgb[1], sw, sh, in_x, in_y);
+            let bi = sample_bilinear(&rgb[2], sw, sh, in_x, in_y);
+            let ro = sample_bilinear(&rgb[0], sw, sh, out_x, out_y);
+            let go = sample_bilinear(&rgb[1], sw, sh, out_x, out_y);
+            let bo = sample_bilinear(&rgb[2], sw, sh, out_x, out_y);
+            let li = log_lut[(luma_rgb(ri, gi, bi).clamp(0.0, 255.0)) as usize];
+            let lo = log_lut[(luma_rgb(ro, go, bo).clamp(0.0, 255.0)) as usize];
+
+            let k = e * SAMPLES + s;
+            let v = [ri - ro, gi - go, bi - bo, li - lo];
+            step_vecs[k] = v;
+            valid_step[k] = true;
+            for c in 0..4 {
+                v_mean[c] += v[c];
+            }
+            valid_cnt += 1;
+        }
+    }
+
+    if valid_cnt == 0 {
+        return 0.0;
+    }
+    let inv_cnt = 1.0 / valid_cnt as f32;
+    let mut u_norm_sq = 0.0_f32;
+    for (c, slot) in v_mean.iter_mut().enumerate() {
+        *slot *= inv_cnt;
+        u_norm_sq += *slot * *slot;
+        let _ = c;
+    }
+    if u_norm_sq < 1e-4 {
+        return 0.0;
+    }
+    let u_inv = 1.0 / u_norm_sq.sqrt();
+    let u_mean = [
+        v_mean[0] * u_inv,
+        v_mean[1] * u_inv,
+        v_mean[2] * u_inv,
+        v_mean[3] * u_inv,
+    ];
+
+    let mut side_scores = [0.0_f32; 4];
+    let mut step_sum_all = 0.0_f32;
+    let mut step_cnt_all = 0usize;
+
+    for e in 0..4 {
+        let mut step_sum = 0.0_f32;
+        let mut step_cnt = 0usize;
+        for s in 0..SAMPLES {
+            let k = e * SAMPLES + s;
+            if !valid_step[k] {
+                continue;
+            }
+            let v = step_vecs[k];
+            let dot = v[0] * u_mean[0] + v[1] * u_mean[1] + v[2] * u_mean[2] + v[3] * u_mean[3];
+            let proj = dot.max(0.0) * 0.5;
+            step_sum += proj / (proj + 26.0);
+            step_cnt += 1;
+        }
+        let mean_step_e = if step_cnt > 0 {
+            step_sum / step_cnt as f32
+        } else {
+            0.0
+        };
+        step_sum_all += step_sum;
+        step_cnt_all += step_cnt;
+        let mut side_e = edge_parts[e] * (0.15 + 0.85 * mean_step_e);
+        if border_clipped_side[e] {
+            side_e = side_e.min(0.42);
+        }
+        side_scores[e] = side_e;
+    }
+
+    let mean_step_all = if step_cnt_all > 0 {
+        step_sum_all / step_cnt_all as f32
+    } else {
+        0.0
+    };
+    let mut min_side = f32::INFINITY;
+    let mut second_min_side = f32::INFINITY;
+    for &s in &side_scores {
+        if s < min_side {
+            second_min_side = min_side;
+            min_side = s;
+        } else if s < second_min_side {
+            second_min_side = s;
+        }
+    }
+    if min_side < 0.14 || mean_step_all < 0.18 {
+        return 0.0;
+    }
+    let mean_side = (side_scores[0] + side_scores[1] + side_scores[2] + side_scores[3]) * 0.25;
+    let boundary_score = 0.50 * mean_side + 0.35 * min_side + 0.15 * second_min_side;
+
+    let mut t_sum = 0.0_f32;
+    let fw_m2 = (sw - 2) as f32;
+    let fh_m2 = (sh - 2) as f32;
+
+    for e in 0..4 {
+        let a = px[e];
+        let b = px[(e + 1) % 4];
+        let (_, (tx, ty), (nx, ny)) = side_geom[e];
+
+        for &(base, dir_sign) in &[(a, -1.0_f32), (b, 1.0_f32)] {
+            let mut ext_sum = 0.0_f32;
+            let mut ext_cnt = 0usize;
+            for step_px in [5.0_f32, 10.0, 15.0] {
+                let ex = base.0 + dir_sign * step_px * tx;
+                let ey = base.1 + dir_sign * step_px * ty;
+                if ex < 1.5 || ex > fw_m2 || ey < 1.5 || ey > fh_m2 {
+                    continue;
+                }
+                let out_x = (ex + nx * 5.0).clamp(0.0, (sw - 1) as f32);
+                let out_y = (ey + ny * 5.0).clamp(0.0, (sh - 1) as f32);
+                if dist2(out_x - ex, out_y - ey) < 1.5 {
+                    continue;
+                }
+                let in_x = (ex - nx * 5.0).clamp(0.0, (sw - 1) as f32);
+                let in_y = (ey - ny * 5.0).clamp(0.0, (sh - 1) as f32);
+
+                let mut best_aligned = 0.0_f32;
+                for off in -2isize..=2 {
+                    let sx = (ex + nx * off as f32).round() as isize;
+                    let sy = (ey + ny * off as f32).round() as isize;
+                    if sx < 1 || sx >= (sw - 1) as isize || sy < 1 || sy >= (sh - 1) as isize {
+                        continue;
+                    }
+                    let idx = sy as usize * sw + sx as usize;
+                    let m = sharp_grad.mag[idx];
+                    if m <= 1e-4 {
+                        continue;
+                    }
+                    let proj = (sharp_grad.gx[idx] * nx + sharp_grad.gy[idx] * ny).abs();
+                    let dir_cos = proj / m;
+                    if dir_cos >= 0.72 {
+                        let aligned = proj * dir_cos;
+                        if aligned > best_aligned {
+                            best_aligned = aligned;
+                        }
+                    }
+                }
+                let align_ext = best_aligned / (best_aligned + 32.0);
+
+                let ri = sample_bilinear(&rgb[0], sw, sh, in_x, in_y);
+                let gi = sample_bilinear(&rgb[1], sw, sh, in_x, in_y);
+                let bi = sample_bilinear(&rgb[2], sw, sh, in_x, in_y);
+                let ro = sample_bilinear(&rgb[0], sw, sh, out_x, out_y);
+                let go = sample_bilinear(&rgb[1], sw, sh, out_x, out_y);
+                let bo = sample_bilinear(&rgb[2], sw, sh, out_x, out_y);
+                let li = log_lut[(luma_rgb(ri, gi, bi).clamp(0.0, 255.0)) as usize];
+                let lo = log_lut[(luma_rgb(ro, go, bo).clamp(0.0, 255.0)) as usize];
+                let v = [ri - ro, gi - go, bi - bo, li - lo];
+                let dot = v[0] * u_mean[0] + v[1] * u_mean[1] + v[2] * u_mean[2] + v[3] * u_mean[3];
+                let proj = dot.max(0.0) * 0.5;
+                let step_ext = proj / (proj + 26.0);
+
+                ext_sum += align_ext * step_ext;
+                ext_cnt += 1;
+            }
+            if ext_cnt >= 2 {
+                let avg_ext = ext_sum / ext_cnt as f32;
+                if avg_ext > 0.28 {
+                    t_sum += avg_ext - 0.28;
+                }
+            }
+        }
+    }
+
+    let t_penalty = (t_sum * 0.14).min(0.30);
+    (boundary_score - t_penalty).max(0.0)
+}
+
+fn score_quad(
+    q: &Quad,
+    sharp_grad: &GradField,
+    closed_rgb: &[Vec<f32>; 3],
+    opened_rgb: &[Vec<f32>; 3],
+    sw: usize,
+    sh: usize,
+    log_lut: &[f32; 256],
+) -> f32 {
+    const SAMPLES: usize = 24;
+    let fw = (sw - 1) as f32;
+    let fh = (sh - 1) as f32;
+    let px = [
+        (q[0].x * fw, q[0].y * fh),
+        (q[1].x * fw, q[1].y * fh),
+        (q[2].x * fw, q[2].y * fh),
+        (q[3].x * fw, q[3].y * fh),
+    ];
+
+    let mut edge_parts = [0.0_f32; 4];
+    let mut border_clipped = [false; 4];
+
+    for e in 0..4 {
+        let a = px[e];
+        let b = px[(e + 1) % 4];
+        let dx = b.0 - a.0;
+        let dy = b.1 - a.1;
+        let len = dist2(dx, dy).max(1e-6);
+        let nx = dy / len;
+        let ny = -dx / len;
+
+        let mut align_sum = 0.0_f32;
+        let mut hit_sum = 0.0_f32;
+        let mut border_cnt = 0usize;
+
+        for s in 0..SAMPLES {
+            let t = 0.08 + 0.84 * (s as f32 / (SAMPLES - 1) as f32);
+            let px_s = a.0 + dx * t;
+            let py_s = a.1 + dy * t;
+            if px_s <= 1.5 || px_s >= fw - 1.5 || py_s <= 1.5 || py_s >= fh - 1.5 {
+                border_cnt += 1;
+            }
+            let mut best_aligned = 0.0_f32;
+            for off in -2isize..=2 {
+                let sx = (px_s + nx * off as f32).round() as isize;
+                let sy = (py_s + ny * off as f32).round() as isize;
+                if sx < 1 || sx >= (sw - 1) as isize || sy < 1 || sy >= (sh - 1) as isize {
+                    continue;
+                }
+                let idx = sy as usize * sw + sx as usize;
+                let m = sharp_grad.mag[idx];
+                if m <= 1e-4 {
+                    continue;
+                }
+                let proj = (sharp_grad.gx[idx] * nx + sharp_grad.gy[idx] * ny).abs();
+                let dir_cos = proj / m;
+                if dir_cos >= 0.72 {
+                    let aligned = proj * dir_cos;
+                    if aligned > best_aligned {
+                        best_aligned = aligned;
+                    }
+                }
+            }
+            align_sum += best_aligned / (best_aligned + 32.0);
+            if best_aligned >= 20.0 {
+                hit_sum += 1.0;
+            }
+        }
+
+        let mean_align = align_sum / SAMPLES as f32;
+        let cov = hit_sum / SAMPLES as f32;
+        edge_parts[e] = 0.65 * mean_align + 0.35 * cov;
+        border_clipped[e] = (border_cnt as f32 / SAMPLES as f32) > 0.60;
+    }
+
+    let closed_base = evaluate_step_view(
+        closed_rgb,
+        sharp_grad,
+        sw,
+        sh,
+        &px,
+        &edge_parts,
+        &border_clipped,
+        log_lut,
+    );
+    let opened_base = evaluate_step_view(
+        opened_rgb,
+        sharp_grad,
+        sw,
+        sh,
+        &px,
+        &edge_parts,
+        &border_clipped,
+        log_lut,
+    );
+
+    let base = closed_base.max(opened_base);
+    if base <= 0.0 {
+        return 0.0;
+    }
+
+    let area = quad_area(q);
+    let area_mod = area.sqrt().sqrt();
+
+    let mut angle_excess = 0.0_f32;
+    for i in 0..4 {
+        let prev = px[(i + 3) % 4];
+        let cur = px[i];
+        let next = px[(i + 1) % 4];
+        let v1 = (prev.0 - cur.0, prev.1 - cur.1);
+        let v2 = (next.0 - cur.0, next.1 - cur.1);
+        let len = (dist2(v1.0, v1.1) * dist2(v2.0, v2.1)).max(1e-6);
+        let cos_ang = ((v1.0 * v2.0 + v1.1 * v2.1) / len).clamp(-1.0, 1.0);
+        let ang_deg = cos_ang.acos() * (180.0 / PI);
+        let dev = (ang_deg - 90.0).abs() - 22.0;
+        if dev > 0.0 {
+            angle_excess += dev / 90.0;
+        }
+    }
+    let angle_mod = (1.0 - 0.14 * angle_excess).max(0.65);
+
+    let cx = (q[0].x + q[1].x + q[2].x + q[3].x) * 0.25;
+    let cy = (q[0].y + q[1].y + q[2].y + q[3].y) * 0.25;
+    let center_mod = 1.0 - 0.12 * dist2(cx - 0.5, cy - 0.5);
+
+    base * area_mod * angle_mod * center_mod
+}
+
+fn refine_quad_edges(q: Quad, sharp_grad: &GradField, sw: usize, sh: usize) -> Option<Quad> {
+    const SAMPLES: usize = 28;
+    let fw = (sw - 1) as f32;
+    let fh = (sh - 1) as f32;
+    let px = [
+        (q[0].x * fw, q[0].y * fh),
+        (q[1].x * fw, q[1].y * fh),
+        (q[2].x * fw, q[2].y * fh),
+        (q[3].x * fw, q[3].y * fh),
+    ];
+
+    let mut refined_lines = [FittedLine {
+        nx: 0.0,
+        ny: 0.0,
+        d: 0.0,
+        mid_x: 0.0,
+        mid_y: 0.0,
+        strength: 0.0,
+    }; 4];
+
+    for e in 0..4 {
+        let a = px[e];
+        let b = px[(e + 1) % 4];
+        let dx = b.0 - a.0;
+        let dy = b.1 - a.1;
+        let len = dist2(dx, dy).max(1e-6);
+        let nx = dy / len;
+        let ny = -dx / len;
+        let base_d = nx * a.0 + ny * a.1;
+        let (cnx, cny, cd) = canonicalize_line(nx, ny, base_d);
+        let fallback_line = FittedLine {
+            nx: cnx,
+            ny: cny,
+            d: cd,
+            mid_x: 0.5 * (a.0 + b.0),
+            mid_y: 0.5 * (a.1 + b.1),
+            strength: 1.0,
+        };
+
+        let mut snaps: Vec<(f32, f32, f32, f32)> = Vec::with_capacity(SAMPLES);
+        for s in 0..SAMPLES {
+            let t = 0.10 + 0.80 * (s as f32 / (SAMPLES - 1) as f32);
+            let px_s = a.0 + dx * t;
+            let py_s = a.1 + dy * t;
+            let mut best_d = 0.0_f32;
+            let mut best_proj = 0.0_f32;
+            let mut best_x = px_s;
+            let mut best_y = py_s;
+
+            for step_i in -8isize..=8 {
+                let d_off = step_i as f32 * 0.5;
+                let sx = px_s + nx * d_off;
+                let sy = py_s + ny * d_off;
+                if sx < 1.0 || sx > (sw - 2) as f32 || sy < 1.0 || sy > (sh - 2) as f32 {
+                    continue;
+                }
+                let gx = sample_bilinear(&sharp_grad.gx, sw, sh, sx, sy);
+                let gy = sample_bilinear(&sharp_grad.gy, sw, sh, sx, sy);
+                let m = dist2(gx, gy);
+                if m <= 1e-4 {
+                    continue;
+                }
+                let proj = (gx * nx + gy * ny).abs();
+                let dir_cos = proj / m;
+                if dir_cos >= 0.75 && proj >= 18.0 && proj > best_proj {
+                    best_proj = proj;
+                    best_d = d_off;
+                    best_x = sx;
+                    best_y = sy;
+                }
+            }
+            if best_proj > 0.0 {
+                snaps.push((best_d, best_x, best_y, best_proj));
+            }
+        }
+
+        if snaps.len() < 10 {
+            refined_lines[e] = fallback_line;
+            continue;
+        }
+        let mut ds: Vec<f32> = snaps.iter().map(|s| s.0).collect();
+        shell_sort_by(&mut ds, |a, b| a < b);
+        let med_d = ds[ds.len() / 2];
+
+        let inliers: Vec<(f32, f32, f32)> = snaps
+            .iter()
+            .filter(|s| (s.0 - med_d).abs() <= 1.5)
+            .map(|s| (s.1, s.2, 0.5 + 0.5 * (s.3 / (s.3 + 60.0))))
+            .collect();
+        if inliers.len() >= 10 {
+            refined_lines[e] = fit_tls_line(&inliers, nx, ny).unwrap_or(fallback_line);
+        } else {
+            refined_lines[e] = fallback_line;
+        }
+    }
+
+    let c0 = intersect_lines(refined_lines[3], refined_lines[0])?;
+    let c1 = intersect_lines(refined_lines[0], refined_lines[1])?;
+    let c2 = intersect_lines(refined_lines[1], refined_lines[2])?;
+    let c3 = intersect_lines(refined_lines[2], refined_lines[3])?;
+
+    let mut out = Vec::with_capacity(1);
+    push_quad_from_px([c0, c1, c2, c3], sw, sh, &mut out);
+    out.into_iter().next()
 }
 
 pub fn detect_document_corners(rgba: &[u8], width: u32, height: u32) -> (Quad, DetectionConfidence) {
@@ -101,161 +1778,95 @@ pub fn detect_document_corners(rgba: &[u8], width: u32, height: u32) -> (Quad, D
         return (create_inset_quad(0.06), DetectionConfidence::Fallback);
     }
 
-    let target_max = 240.0_f32;
-    let scale = (target_max / (width.max(height) as f32)).min(1.0);
-    let sw = ((width as f32 * scale).round() as usize).max(16);
-    let sh = ((height as f32 * scale).round() as usize).max(16);
     let src_w = width as usize;
     let src_h = height as usize;
-
-    let mut gray = vec![0.0_f32; sw * sh];
-    for y in 0..sh {
-        let sy = (((y as f32 / sh as f32) * src_h as f32).floor() as usize).min(src_h - 1);
-        for x in 0..sw {
-            let sx = (((x as f32 / sw as f32) * src_w as f32).floor() as usize).min(src_w - 1);
-            let idx = (sy * src_w + sx) * 4;
-            gray[y * sw + x] =
-                0.2126 * rgba[idx] as f32 + 0.7152 * rgba[idx + 1] as f32 + 0.0722 * rgba[idx + 2] as f32;
-        }
-    }
-
-    let mut blurred = vec![0.0_f32; sw * sh];
-    for y in 0..sh {
-        let y0 = y.saturating_sub(1);
-        let y1 = (y + 1).min(sh - 1);
-        for x in 0..sw {
-            let x0 = x.saturating_sub(1);
-            let x1 = (x + 1).min(sw - 1);
-            let mut sum = 0.0_f32;
-            let mut cnt = 0_u32;
-            for ny in y0..=y1 {
-                for nx in x0..=x1 {
-                    sum += gray[ny * sw + nx];
-                    cnt += 1;
-                }
-            }
-            blurred[y * sw + x] = sum / cnt as f32;
-        }
-    }
-    drop(gray);
-
-    let mut grad = vec![0.0_f32; sw * sh];
-    let mut sum_g = 0.0_f64;
-    let mut sum_g2 = 0.0_f64;
-    let mut interior_count = 0usize;
-
-    for y in 1..(sh - 1) {
-        for x in 1..(sw - 1) {
-            let tl = blurred[(y - 1) * sw + (x - 1)];
-            let tc = blurred[(y - 1) * sw + x];
-            let tr = blurred[(y - 1) * sw + (x + 1)];
-            let ml = blurred[y * sw + (x - 1)];
-            let mr = blurred[y * sw + (x + 1)];
-            let bl = blurred[(y + 1) * sw + (x - 1)];
-            let bc = blurred[(y + 1) * sw + x];
-            let br = blurred[(y + 1) * sw + (x + 1)];
-            let gx = -tl + tr - 2.0 * ml + 2.0 * mr - bl + br;
-            let gy = -tl - 2.0 * tc - tr + bl + 2.0 * bc + br;
-            let mag = gx.hypot(gy);
-            grad[y * sw + x] = mag;
-            sum_g += mag as f64;
-            sum_g2 += (mag as f64) * (mag as f64);
-            interior_count += 1;
-        }
-    }
-    drop(blurred);
-
-    if interior_count == 0 {
-        return (create_inset_quad(0.06), DetectionConfidence::Fallback);
-    }
-
-    let mean = sum_g / interior_count as f64;
-    let variance = (sum_g2 / interior_count as f64 - mean * mean).max(0.0);
-    let threshold = 32.0_f64.max(mean + 1.45 * variance.sqrt()) as f32;
-
-    let mut edge_points = Vec::with_capacity(512);
-    let inv_w = 1.0_f32 / (sw - 1) as f32;
-    let inv_h = 1.0_f32 / (sh - 1) as f32;
-    let neighbor_thresh = threshold * 0.8;
-
-    for y in 2..(sh - 2) {
-        for x in 2..(sw - 2) {
-            if grad[y * sw + x] < threshold {
-                continue;
-            }
-            let mut neighbors = 0u8;
-            for dy in -1isize..=1 {
-                for dx in -1isize..=1 {
-                    if dx == 0 && dy == 0 {
-                        continue;
-                    }
-                    let ny = (y as isize + dy) as usize;
-                    let nx = (x as isize + dx) as usize;
-                    if grad[ny * sw + nx] >= neighbor_thresh {
-                        neighbors += 1;
-                    }
-                }
-            }
-            if neighbors >= 2 {
-                edge_points.push(Point::new(x as f32 * inv_w, y as f32 * inv_h));
-            }
-        }
-    }
-
-    if edge_points.len() < 30 {
-        return (create_inset_quad(0.06), DetectionConfidence::Fallback);
-    }
-
-    // Project onto diagonals x+y and x-y to locate extreme quadrilateral corners.
-    let mut tl = edge_points[0];
-    let mut br = edge_points[0];
-    let mut tr = edge_points[0];
-    let mut bl = edge_points[0];
-    let mut min_sum = f32::INFINITY;
-    let mut max_sum = f32::NEG_INFINITY;
-    let mut max_diff = f32::NEG_INFINITY;
-    let mut min_diff = f32::INFINITY;
-
-    for p in edge_points {
-        let s = p.x + p.y;
-        let d = p.x - p.y;
-        if s < min_sum {
-            min_sum = s;
-            tl = p;
-        }
-        if s > max_sum {
-            max_sum = s;
-            br = p;
-        }
-        if d > max_diff {
-            max_diff = d;
-            tr = p;
-        }
-        if d < min_diff {
-            min_diff = d;
-            bl = p;
-        }
-    }
-
-    let Ok(candidate) = order_corners(&[tl, tr, br, bl]) else {
-        return (create_inset_quad(0.06), DetectionConfidence::Fallback);
+    let peak = width.max(height);
+    let (sw, sh) = if peak <= DETECTION_MAX_DIM {
+        (src_w, src_h)
+    } else {
+        let scale = DETECTION_MAX_DIM as f32 / peak as f32;
+        (
+            ((src_w as f32 * scale).round() as usize).max(16),
+            ((src_h as f32 * scale).round() as usize).max(16),
+        )
     };
 
-    let area = quad_area(&candidate);
-    let min_edge = [
-        (candidate[1].x - candidate[0].x).hypot(candidate[1].y - candidate[0].y),
-        (candidate[2].x - candidate[1].x).hypot(candidate[2].y - candidate[1].y),
-        (candidate[3].x - candidate[2].x).hypot(candidate[3].y - candidate[2].y),
-        (candidate[0].x - candidate[3].x).hypot(candidate[0].y - candidate[3].y),
-    ]
-    .into_iter()
-    .fold(f32::INFINITY, f32::min);
+    let base_rgb = downsample_area_rgb(rgba, src_w, src_h, sw, sh);
+    let sharp_rgb = [
+        blur_separable_3x3(&base_rgb[0], sw, sh),
+        blur_separable_3x3(&base_rgb[1], sw, sh),
+        blur_separable_3x3(&base_rgb[2], sw, sh),
+    ];
+    drop(base_rgb);
 
-    if !is_convex_quad(&candidate) || area < 0.16 || area > 0.96 || min_edge < 0.16 {
+    let r_morph = (sw.min(sh) / 72).clamp(2, 3);
+    let closed_rgb = morph_close_rgb(&sharp_rgb, sw, sh, r_morph);
+    let opened_rgb = morph_open_rgb(&sharp_rgb, sw, sh, r_morph);
+
+    let len = sw * sh;
+    let mut closed_luma = Vec::with_capacity(len);
+    let mut opened_luma = Vec::with_capacity(len);
+    for i in 0..len {
+        closed_luma.push(luma_rgb(closed_rgb[0][i], closed_rgb[1][i], closed_rgb[2][i]));
+        opened_luma.push(luma_rgb(opened_rgb[0][i], opened_rgb[1][i], opened_rgb[2][i]));
+    }
+
+    let mut log_lut = [0.0_f32; 256];
+    for (i, slot) in log_lut.iter_mut().enumerate() {
+        *slot = 75.0 * (i as f32 + 18.0).ln();
+    }
+
+    let sharp_grad = compute_color_gradient(&sharp_rgb, sw, sh, &log_lut);
+    let closed_grad = compute_color_gradient(&closed_rgb, sw, sh, &log_lut);
+    let opened_grad = compute_color_gradient(&opened_rgb, sw, sh, &log_lut);
+
+    let sharp_edges = extract_hysteresis_edges(&sharp_grad, sw, sh);
+    let closed_edges = extract_hysteresis_edges(&closed_grad, sw, sh);
+    let opened_edges = extract_hysteresis_edges(&opened_grad, sw, sh);
+    drop(closed_grad);
+    drop(opened_grad);
+
+    let mut raw_candidates: Vec<Quad> = Vec::new();
+    generate_hough_candidates([&closed_edges, &opened_edges, &sharp_edges], sw, sh, &mut raw_candidates);
+    generate_contour_candidates(&closed_rgb, &closed_luma, &opened_luma, sw, sh, &mut raw_candidates);
+
+    let mut candidates: Vec<Quad> = Vec::with_capacity(raw_candidates.len());
+    for cand in raw_candidates {
+        let dup = candidates.iter().any(|existing| {
+            (0..4).all(|i| {
+                (existing[i].x - cand[i].x).abs() < 0.005 && (existing[i].y - cand[i].y).abs() < 0.005
+            })
+        });
+        if !dup {
+            candidates.push(cand);
+        }
+    }
+
+    let mut best_quad: Option<Quad> = None;
+    let mut best_score = 0.0_f32;
+    for cand in candidates {
+        let score = score_quad(&cand, &sharp_grad, &closed_rgb, &opened_rgb, sw, sh, &log_lut);
+        if score > best_score {
+            best_score = score;
+            best_quad = Some(cand);
+        }
+    }
+
+    let Some(winner) = best_quad else {
+        return (create_inset_quad(0.06), DetectionConfidence::Fallback);
+    };
+    if best_score < 0.22 {
         return (create_inset_quad(0.06), DetectionConfidence::Fallback);
     }
 
-    (candidate, DetectionConfidence::Detected)
+    if let Some(refined) = refine_quad_edges(winner, &sharp_grad, sw, sh) {
+        let refined_score = score_quad(&refined, &sharp_grad, &closed_rgb, &opened_rgb, sw, sh, &log_lut);
+        if refined_score >= best_score * 0.98 {
+            return (refined, DetectionConfidence::Detected);
+        }
+    }
+
+    (winner, DetectionConfidence::Detected)
 }
 
 pub fn compute_output_dimensions(src_w: u32, src_h: u32, quad: Quad, max_dim: u32) -> (u32, u32) {
@@ -315,8 +1926,9 @@ pub fn solve_homography(from: &Quad, to: &Quad) -> [f64; 9] {
         }
         for r in (col + 1)..N {
             let factor = a[r][col] / pivot;
-            for c in col..N {
-                a[r][c] -= factor * a[col][c];
+            let pivot_row_vals = a[col];
+            for (dst, &src) in a[r][col..N].iter_mut().zip(&pivot_row_vals[col..N]) {
+                *dst -= factor * src;
             }
             b[r] -= factor * b[col];
         }
@@ -465,7 +2077,7 @@ mod tests {
         let w = 200u32;
         let h = 240u32;
         let mut rgba = vec![34u8; (w * h * 4) as usize];
-        for px in rgba.chunks_exact_mut(4) {
+        for px in rgba.as_chunks_mut::<4>().0 {
             px[0] = 38;
             px[1] = 32;
             px[2] = 28;
@@ -522,5 +2134,349 @@ mod tests {
         assert!((right[0].x - 0.5).abs() < 1e-6);
         assert!((left[2].x - 0.5).abs() < 1e-6);
         assert!((right[3].x - 0.5).abs() < 1e-6);
+    }
+
+    fn make_canvas(w: u32, h: u32, rgb: [u8; 3]) -> Vec<u8> {
+        let mut rgba = vec![255u8; (w * h * 4) as usize];
+        for px in rgba.as_chunks_mut::<4>().0 {
+            px[0] = rgb[0];
+            px[1] = rgb[1];
+            px[2] = rgb[2];
+            px[3] = 255;
+        }
+        rgba
+    }
+
+    fn point_in_convex_quad_px(x: f32, y: f32, q_px: [(f32, f32); 4]) -> bool {
+        for i in 0..4 {
+            let a = q_px[i];
+            let b = q_px[(i + 1) % 4];
+            if (b.0 - a.0) * (y - a.1) - (b.1 - a.1) * (x - a.0) < 0.0 {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn fill_quad(rgba: &mut [u8], w: u32, h: u32, norm_q: Quad, rgb: [u8; 3]) {
+        let fw = (w - 1) as f32;
+        let fh = (h - 1) as f32;
+        let q_px = [
+            (norm_q[0].x * fw, norm_q[0].y * fh),
+            (norm_q[1].x * fw, norm_q[1].y * fh),
+            (norm_q[2].x * fw, norm_q[2].y * fh),
+            (norm_q[3].x * fw, norm_q[3].y * fh),
+        ];
+        for y in 0..h {
+            for x in 0..w {
+                if point_in_convex_quad_px(x as f32, y as f32, q_px) {
+                    let idx = ((y * w + x) * 4) as usize;
+                    rgba[idx] = rgb[0];
+                    rgba[idx + 1] = rgb[1];
+                    rgba[idx + 2] = rgb[2];
+                }
+            }
+        }
+    }
+
+    fn fill_rect(rgba: &mut [u8], w: u32, h: u32, rect: [u32; 4], rgb: [u8; 3]) {
+        for y in rect[1].min(h)..rect[3].min(h) {
+            for x in rect[0].min(w)..rect[2].min(w) {
+                let idx = ((y * w + x) * 4) as usize;
+                rgba[idx] = rgb[0];
+                rgba[idx + 1] = rgb[1];
+                rgba[idx + 2] = rgb[2];
+            }
+        }
+    }
+
+    fn max_corner_error(got: Quad, expected: Quad) -> f32 {
+        (0..4)
+            .map(|i| (got[i].x - expected[i].x).hypot(got[i].y - expected[i].y))
+            .fold(0.0_f32, f32::max)
+    }
+
+    fn assert_quad_close(label: &str, rgba: &[u8], w: u32, h: u32, expected: Quad, tol: f32) {
+        let (got, conf) = detect_document_corners(rgba, w, h);
+        assert_eq!(conf, DetectionConfidence::Detected, "{label}: expected Detected");
+        let err = max_corner_error(got, expected);
+        assert!(
+            err < tol,
+            "{label}: max corner error {err:.4} >= {tol:.4}; got={got:?}, expected={expected:?}"
+        );
+    }
+
+    #[test]
+    fn benchmark_all_12_autocrop_scenarios() {
+        let w = 320u32;
+        let h = 420u32;
+
+        // 1. Clean high-contrast doc on dark desk
+        let expected1 = [
+            Point::new(0.14, 0.12),
+            Point::new(0.86, 0.12),
+            Point::new(0.86, 0.88),
+            Point::new(0.14, 0.88),
+        ];
+        let mut img1 = make_canvas(w, h, [32, 28, 25]);
+        fill_quad(&mut img1, w, h, expected1, [246, 244, 238]);
+        assert_quad_close("1_clean_high_contrast", &img1, w, h, expected1, 0.02);
+
+        // 2. Perspective trapezoid (narrow top, wide bottom)
+        let expected2 = [
+            Point::new(0.24, 0.16),
+            Point::new(0.76, 0.16),
+            Point::new(0.89, 0.86),
+            Point::new(0.11, 0.86),
+        ];
+        let mut img2 = make_canvas(w, h, [42, 36, 30]);
+        fill_quad(&mut img2, w, h, expected2, [244, 242, 236]);
+        assert_quad_close("2_perspective_trapezoid", &img2, w, h, expected2, 0.025);
+
+        // 3. Rotated 22-degree document
+        let angle = -22.0_f32 * PI / 180.0;
+        let ca = angle.cos();
+        let sa = angle.sin();
+        let rot = |dx: f32, dy: f32| -> Point {
+            Point::new(
+                0.5 + (dx * ca - dy * sa) / w as f32,
+                0.5 + (dx * sa + dy * ca) / h as f32,
+            )
+        };
+        let expected3 = order_corners(&[
+            rot(-100.0, -140.0),
+            rot(100.0, -140.0),
+            rot(100.0, 140.0),
+            rot(-100.0, 140.0),
+        ])
+        .unwrap();
+        let mut img3 = make_canvas(w, h, [38, 34, 31]);
+        fill_quad(&mut img3, w, h, expected3, [247, 245, 240]);
+        assert_quad_close("3_rotated_22deg", &img3, w, h, expected3, 0.025);
+
+        // 4. Cluttered desk with table edge + pen + bright sticky note outside paper
+        let expected4 = [
+            Point::new(0.16, 0.16),
+            Point::new(0.84, 0.16),
+            Point::new(0.84, 0.86),
+            Point::new(0.16, 0.86),
+        ];
+        let mut img4 = make_canvas(w, h, [58, 46, 38]);
+        fill_rect(&mut img4, w, h, [0, 0, w, 24], [195, 198, 202]); // bright wall/table edge at top
+        fill_rect(&mut img4, w, h, [14, 35, 42, 340], [25, 120, 210]); // blue pen on left
+        fill_rect(&mut img4, w, h, [282, 330, 314, 405], [252, 232, 96]); // yellow sticky note at bottom-right
+        fill_quad(&mut img4, w, h, expected4, [246, 244, 240]);
+        assert_quad_close("4_cluttered_desk", &img4, w, h, expected4, 0.03);
+
+        // 5a. Hard directional vertical shadow across right half of paper
+        let expected5a = [
+            Point::new(0.16, 0.13),
+            Point::new(0.84, 0.13),
+            Point::new(0.84, 0.87),
+            Point::new(0.16, 0.87),
+        ];
+        let mut img5a = make_canvas(w, h, [51, 44, 38]);
+        fill_quad(&mut img5a, w, h, expected5a, [250, 248, 242]);
+        for y in 0..h {
+            for x in (w / 2)..w {
+                let idx = ((y * w + x) * 4) as usize;
+                img5a[idx] = (img5a[idx] as f32 * 0.44) as u8;
+                img5a[idx + 1] = (img5a[idx + 1] as f32 * 0.44) as u8;
+                img5a[idx + 2] = (img5a[idx + 2] as f32 * 0.46) as u8;
+            }
+        }
+        assert_quad_close("5a_vertical_half_shadow", &img5a, w, h, expected5a, 0.03);
+
+        // 5b. Diagonal shadow crossing paper and desk
+        let mut img5b = make_canvas(w, h, [55, 48, 42]);
+        fill_quad(&mut img5b, w, h, expected5a, [249, 247, 241]);
+        for y in 0..h {
+            for x in 0..w {
+                if (x as f32 * 0.85 + y as f32 * 0.55) > 265.0 {
+                    let idx = ((y * w + x) * 4) as usize;
+                    img5b[idx] = (img5b[idx] as f32 * 0.42) as u8;
+                    img5b[idx + 1] = (img5b[idx + 1] as f32 * 0.42) as u8;
+                    img5b[idx + 2] = (img5b[idx + 2] as f32 * 0.45) as u8;
+                }
+            }
+        }
+        assert_quad_close("5b_diagonal_shadow", &img5b, w, h, expected5a, 0.03);
+
+        // 5c. Shallow-angle (-3.44 deg) document with 73% hard shadow coverage
+        let shallow = -0.06_f32;
+        let cs = shallow.cos();
+        let ss = shallow.sin();
+        let sh_pt = |dx: f32, dy: f32| -> Point {
+            Point::new(
+                0.5 + (dx * cs - dy * ss) / w as f32,
+                0.5 + (dx * ss + dy * cs) / h as f32,
+            )
+        };
+        let expected5c = order_corners(&[
+            sh_pt(-108.0, -154.0),
+            sh_pt(108.0, -154.0),
+            sh_pt(108.0, 154.0),
+            sh_pt(-108.0, 154.0),
+        ])
+        .unwrap();
+        let mut img5c = make_canvas(w, h, [51, 44, 38]);
+        fill_quad(&mut img5c, w, h, expected5c, [250, 248, 242]);
+        let fw_c = (w - 1) as f32;
+        let fh_c = (h - 1) as f32;
+        let q5c_px = [
+            (expected5c[0].x * fw_c, expected5c[0].y * fh_c),
+            (expected5c[1].x * fw_c, expected5c[1].y * fh_c),
+            (expected5c[2].x * fw_c, expected5c[2].y * fh_c),
+            (expected5c[3].x * fw_c, expected5c[3].y * fh_c),
+        ];
+        let shadow_5c = [
+            sh_pt(-50.0, -154.0),
+            sh_pt(108.0, -154.0),
+            sh_pt(108.0, 154.0),
+            sh_pt(-50.0, 154.0),
+        ];
+        let s5c_px = [
+            (shadow_5c[0].x * fw_c, shadow_5c[0].y * fh_c),
+            (shadow_5c[1].x * fw_c, shadow_5c[1].y * fh_c),
+            (shadow_5c[2].x * fw_c, shadow_5c[2].y * fh_c),
+            (shadow_5c[3].x * fw_c, shadow_5c[3].y * fh_c),
+        ];
+        for y in 0..h {
+            for x in 0..w {
+                if point_in_convex_quad_px(x as f32, y as f32, q5c_px)
+                    && point_in_convex_quad_px(x as f32, y as f32, s5c_px)
+                {
+                    let idx = ((y * w + x) * 4) as usize;
+                    img5c[idx] = 121;
+                    img5c[idx + 1] = 121;
+                    img5c[idx + 2] = 121;
+                }
+            }
+        }
+        assert_quad_close("5c_shallow_tilt_73pct_shadow", &img5c, w, h, expected5c, 0.03);
+
+        // 6. Dense printed text + bold inner border box + dark header bar
+        let expected6 = [
+            Point::new(0.12, 0.10),
+            Point::new(0.88, 0.10),
+            Point::new(0.88, 0.90),
+            Point::new(0.12, 0.90),
+        ];
+        let mut img6 = make_canvas(w, h, [34, 30, 28]);
+        fill_quad(&mut img6, w, h, expected6, [246, 245, 242]);
+        // Bold inner border box inside paper
+        fill_rect(&mut img6, w, h, [56, 70, 264, 345], [22, 22, 24]);
+        fill_rect(&mut img6, w, h, [62, 76, 258, 339], [246, 245, 242]);
+        // Dark header bar
+        fill_rect(&mut img6, w, h, [62, 76, 258, 108], [28, 36, 48]);
+        // Dense printed text lines
+        for row in (122..330).step_by(12) {
+            fill_rect(&mut img6, w, h, [72, row, 248, row + 4], [35, 35, 38]);
+        }
+        assert_quad_close("6_printed_inner_box", &img6, w, h, expected6, 0.025);
+
+        // 7. Low-contrast warm beige/wood desk with grain noise
+        let expected7 = [
+            Point::new(0.15, 0.14),
+            Point::new(0.85, 0.14),
+            Point::new(0.85, 0.86),
+            Point::new(0.15, 0.86),
+        ];
+        let mut img7 = make_canvas(w, h, [222, 202, 175]);
+        let mut seed = 1337u32;
+        for y in 0..h {
+            for x in 0..w {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let grain = ((seed >> 24) as i32 % 9) - 4;
+                let streak = (((y / 3 + x / 17) % 5) as i32 - 2) * 2;
+                let idx = ((y * w + x) * 4) as usize;
+                img7[idx] = (222 + grain + streak).clamp(0, 255) as u8;
+                img7[idx + 1] = (202 + grain + streak).clamp(0, 255) as u8;
+                img7[idx + 2] = (175 + grain + streak).clamp(0, 255) as u8;
+            }
+        }
+        fill_quad(&mut img7, w, h, expected7, [244, 244, 242]);
+        assert_quad_close("7_low_contrast_wood_desk", &img7, w, h, expected7, 0.035);
+
+        // 8. Dark document / ID card with white text on light desk
+        let expected8 = [
+            Point::new(0.18, 0.25),
+            Point::new(0.82, 0.25),
+            Point::new(0.82, 0.72),
+            Point::new(0.18, 0.72),
+        ];
+        let mut img8 = make_canvas(w, h, [235, 235, 232]);
+        fill_quad(&mut img8, w, h, expected8, [28, 42, 72]);
+        for row in (130..275).step_by(18) {
+            fill_rect(&mut img8, w, h, [80, row, 220, row + 5], [238, 242, 248]);
+        }
+        assert_quad_close("8_dark_card_light_desk", &img8, w, h, expected8, 0.03);
+
+        // 9a. Small narrow receipt (area ~ 0.14)
+        let expected9a = [
+            Point::new(0.38, 0.16),
+            Point::new(0.60, 0.16),
+            Point::new(0.60, 0.80),
+            Point::new(0.38, 0.80),
+        ];
+        let mut img9a = make_canvas(w, h, [40, 34, 30]);
+        fill_quad(&mut img9a, w, h, expected9a, [245, 244, 238]);
+        assert_quad_close("9a_small_narrow_receipt", &img9a, w, h, expected9a, 0.03);
+
+        // 9b. Landscape ID card (area ~ 0.16)
+        let expected9b = [
+            Point::new(0.24, 0.34),
+            Point::new(0.76, 0.34),
+            Point::new(0.76, 0.65),
+            Point::new(0.24, 0.65),
+        ];
+        let mut img9b = make_canvas(w, h, [44, 38, 34]);
+        fill_quad(&mut img9b, w, h, expected9b, [244, 243, 240]);
+        assert_quad_close("9b_landscape_id_card", &img9b, w, h, expected9b, 0.03);
+
+        // 10. Near-full-frame document (2% margins, area ~ 0.92)
+        let expected10 = [
+            Point::new(0.02, 0.02),
+            Point::new(0.98, 0.02),
+            Point::new(0.98, 0.98),
+            Point::new(0.02, 0.98),
+        ];
+        let mut img10 = make_canvas(w, h, [28, 25, 22]);
+        fill_quad(&mut img10, w, h, expected10, [248, 247, 242]);
+        assert_quad_close("10_near_full_frame", &img10, w, h, expected10, 0.025);
+
+        // 11. Thumb / finger occlusion covering ~18% of left edge
+        let expected11 = [
+            Point::new(0.16, 0.14),
+            Point::new(0.84, 0.14),
+            Point::new(0.84, 0.86),
+            Point::new(0.16, 0.86),
+        ];
+        let mut img11 = make_canvas(w, h, [35, 30, 26]);
+        fill_quad(&mut img11, w, h, expected11, [246, 244, 239]);
+        // Thumb entering from left edge covering y in 180..235 (~18% of 302px side)
+        fill_rect(&mut img11, w, h, [0, 180, 96, 235], [202, 148, 122]);
+        assert_quad_close("11_thumb_occlusion", &img11, w, h, expected11, 0.035);
+
+        // 12. Flat blank AND pure pseudo-random noise image -> Fallback
+        let blank = make_canvas(w, h, [200, 200, 200]);
+        let (fb1, conf1) = detect_document_corners(&blank, w, h);
+        assert_eq!(conf1, DetectionConfidence::Fallback);
+        assert_eq!(fb1, create_inset_quad(0.06));
+
+        let mut noise = vec![255u8; (w * h * 4) as usize];
+        let mut rng = 0x1234_5678u32;
+        for px in noise.as_chunks_mut::<4>().0 {
+            rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+            px[0] = (rng >> 24) as u8;
+            rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+            px[1] = (rng >> 24) as u8;
+            rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+            px[2] = (rng >> 24) as u8;
+            px[3] = 255;
+        }
+        let (fb2, conf2) = detect_document_corners(&noise, w, h);
+        assert_eq!(conf2, DetectionConfidence::Fallback, "random noise must return Fallback");
+        assert_eq!(fb2, create_inset_quad(0.06));
     }
 }

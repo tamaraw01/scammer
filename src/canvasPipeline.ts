@@ -1,4 +1,5 @@
 import { getFormatMime } from './exportFormats';
+import { DETECTION_MAX_DIM } from './geometry';
 import {
   computeExportSheetLayout,
   dataUrlToUint8Array,
@@ -33,8 +34,8 @@ interface DecodedSourceCacheEntry {
   img: HTMLImageElement;
 }
 
-const imageCache = new Map<string, HTMLImageElement>();
-const rgbaCache = new Map<string, DecodedSourceCacheEntry>();
+const imageCache = new Map<Blob, HTMLImageElement>();
+const rgbaCache = new Map<Blob, DecodedSourceCacheEntry>();
 
 function touchLru<K, V>(map: Map<K, V>, key: K, val: V, limit: number): void {
   if (map.has(key)) map.delete(key);
@@ -54,27 +55,56 @@ export async function getDecodedSourceImage(page: ScanPage): Promise<{
   height: number;
   img: HTMLImageElement;
 }> {
-  const existing = imageCache.get(page.sourceDataUrl);
+  const existing = imageCache.get(page.source);
   if (existing) {
-    touchLru(imageCache, page.sourceDataUrl, existing, 4);
+    touchLru(imageCache, page.source, existing, 4);
     return { width: page.sourceWidth, height: page.sourceHeight, img: existing };
   }
 
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image();
-    el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error(`Failed to load source for page ${page.name}`));
-    el.src = page.sourceDataUrl;
+    el.onload = () => {
+      URL.revokeObjectURL(el.src);
+      resolve(el);
+    };
+    el.onerror = () => {
+      URL.revokeObjectURL(el.src);
+      reject(new Error(`Failed to load source for page ${page.name}`));
+    };
+    el.src = URL.createObjectURL(page.source);
   });
 
-  touchLru(imageCache, page.sourceDataUrl, img, 4);
+  touchLru(imageCache, page.source, img, 4);
   return { width: page.sourceWidth, height: page.sourceHeight, img };
 }
 
+export async function extractDetectionSample(
+  page: ScanPage,
+  maxDim = DETECTION_MAX_DIM,
+): Promise<{ data: Uint8ClampedArray; width: number; height: number }> {
+  const { img, width, height } = await getDecodedSourceImage(page);
+  const scale = Math.min(1, maxDim / Math.max(width, height));
+  const detW = Math.max(16, Math.round(width * scale));
+  const detH = Math.max(16, Math.round(height * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = detW;
+  canvas.height = detH;
+  try {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('2D canvas is unavailable.');
+    ctx.drawImage(img, 0, 0, detW, detH);
+    const imageData = ctx.getImageData(0, 0, detW, detH);
+    return { data: imageData.data, width: detW, height: detH };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
 export async function getDecodedSource(page: ScanPage): Promise<DecodedSourceCacheEntry> {
-  const cached = rgbaCache.get(page.sourceDataUrl);
+  const cached = rgbaCache.get(page.source);
   if (cached) {
-    touchLru(rgbaCache, page.sourceDataUrl, cached, 2);
+    touchLru(rgbaCache, page.source, cached, 2);
     return cached;
   }
 
@@ -96,22 +126,22 @@ export async function getDecodedSource(page: ScanPage): Promise<DecodedSourceCac
     data: imageData.data,
     img,
   };
-  touchLru(rgbaCache, page.sourceDataUrl, entry, 2);
+  touchLru(rgbaCache, page.source, entry, 2);
   return entry;
 }
 
-export function clearDecodedSourceCache(keepUrls?: ReadonlySet<string>): void {
-  if (!keepUrls || keepUrls.size === 0) {
+export function clearDecodedSourceCache(keepSources?: ReadonlySet<Blob>): void {
+  if (!keepSources || keepSources.size === 0) {
     imageCache.clear();
     rgbaCache.clear();
     clearEngineCaches();
     return;
   }
   for (const key of imageCache.keys()) {
-    if (!keepUrls.has(key)) imageCache.delete(key);
+    if (!keepSources.has(key)) imageCache.delete(key);
   }
   for (const key of rgbaCache.keys()) {
-    if (!keepUrls.has(key)) rgbaCache.delete(key);
+    if (!keepSources.has(key)) rgbaCache.delete(key);
   }
   clearEngineCaches(new Set(Array.from(rgbaCache.values(), entry => entry.workerKey)));
 }

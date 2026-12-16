@@ -203,4 +203,238 @@ describe('geometry', () => {
     expect(rect[3].y - collapsedAttempt[0].y).toBeGreaterThanOrEqual(0.039);
     expect(collapsedAttempt[0].y).toBeCloseTo(collapsedAttempt[1].y, 5);
   });
+
+  it('accurately detects corners across clutter, perspective, shadows, printed boxes, low contrast, dark cards, small receipts, occlusion, and noise fallback', () => {
+    const w = 320;
+    const h = 420;
+    const makeCanvas = (rgb: [number, number, number]): Uint8ClampedArray => {
+      const out = new Uint8ClampedArray(w * h * 4);
+      for (let i = 0; i < out.length; i += 4) {
+        out[i] = rgb[0];
+        out[i + 1] = rgb[1];
+        out[i + 2] = rgb[2];
+        out[i + 3] = 255;
+      }
+      return out;
+    };
+    const pointInQuad = (x: number, y: number, qpx: Array<[number, number]>): boolean => {
+      for (let i = 0; i < 4; i++) {
+        const a = qpx[i];
+        const b = qpx[(i + 1) % 4];
+        if ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) < 0) return false;
+      }
+      return true;
+    };
+    const fillQuad = (rgba: Uint8ClampedArray, q: Quad, rgb: [number, number, number]) => {
+      const qpx: Array<[number, number]> = q.map((p) => [p.x * (w - 1), p.y * (h - 1)]);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          if (pointInQuad(x, y, qpx)) {
+            const idx = (y * w + x) * 4;
+            rgba[idx] = rgb[0];
+            rgba[idx + 1] = rgb[1];
+            rgba[idx + 2] = rgb[2];
+          }
+        }
+      }
+    };
+    const fillRect = (rgba: Uint8ClampedArray, x0: number, y0: number, x1: number, y1: number, rgb: [number, number, number]) => {
+      for (let y = Math.max(0, y0); y < Math.min(h, y1); y++) {
+        for (let x = Math.max(0, x0); x < Math.min(w, x1); x++) {
+          const idx = (y * w + x) * 4;
+          rgba[idx] = rgb[0];
+          rgba[idx + 1] = rgb[1];
+          rgba[idx + 2] = rgb[2];
+        }
+      }
+    };
+    const assertClose = (label: string, rgba: Uint8ClampedArray, expected: Quad, tol: number) => {
+      const res = detectDocumentCorners(rgba, w, h);
+      expect(res.confidence, label).toBe('detected');
+      const maxErr = Math.max(...[0, 1, 2, 3].map((i) => Math.hypot(res.corners[i].x - expected[i].x, res.corners[i].y - expected[i].y)));
+      expect(maxErr, `${label} max corner error ${maxErr.toFixed(4)}`).toBeLessThan(tol);
+    };
+
+    // Cluttered desk with table edge, pen, and sticky note outside paper
+    const qClutter: Quad = [
+      { x: 0.16, y: 0.16 },
+      { x: 0.84, y: 0.16 },
+      { x: 0.84, y: 0.86 },
+      { x: 0.16, y: 0.86 },
+    ];
+    const clutter = makeCanvas([58, 46, 38]);
+    fillRect(clutter, 0, 0, w, 24, [195, 198, 202]);
+    fillRect(clutter, 14, 35, 42, 340, [25, 120, 210]);
+    fillRect(clutter, 282, 330, 314, 405, [252, 232, 96]);
+    fillQuad(clutter, qClutter, [246, 244, 240]);
+    assertClose('cluttered_desk', clutter, qClutter, 0.03);
+
+    // Perspective trapezoid
+    const qPersp: Quad = [
+      { x: 0.24, y: 0.16 },
+      { x: 0.76, y: 0.16 },
+      { x: 0.89, y: 0.86 },
+      { x: 0.11, y: 0.86 },
+    ];
+    const persp = makeCanvas([42, 36, 30]);
+    fillQuad(persp, qPersp, [244, 242, 236]);
+    assertClose('perspective_trapezoid', persp, qPersp, 0.025);
+
+    // Rotated 22 degrees
+    const rad = (-22 * Math.PI) / 180;
+    const ca = Math.cos(rad);
+    const sa = Math.sin(rad);
+    const rotPt = (dx: number, dy: number) => ({
+      x: 0.5 + (dx * ca - dy * sa) / w,
+      y: 0.5 + (dx * sa + dy * ca) / h,
+    });
+    const qRot = orderCorners([rotPt(-100, -140), rotPt(100, -140), rotPt(100, 140), rotPt(-100, 140)]);
+    const rotImg = makeCanvas([38, 34, 31]);
+    fillQuad(rotImg, qRot, [247, 245, 240]);
+    assertClose('rotated_22deg', rotImg, qRot, 0.025);
+
+    // Hard directional shadow across right half of paper
+    const qShadow: Quad = [
+      { x: 0.16, y: 0.13 },
+      { x: 0.84, y: 0.13 },
+      { x: 0.84, y: 0.87 },
+      { x: 0.16, y: 0.87 },
+    ];
+    const shadow = makeCanvas([51, 44, 38]);
+    fillQuad(shadow, qShadow, [250, 248, 242]);
+    for (let y = 0; y < h; y++) {
+      for (let x = w / 2; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        shadow[idx] = Math.floor(shadow[idx] * 0.44);
+        shadow[idx + 1] = Math.floor(shadow[idx + 1] * 0.44);
+        shadow[idx + 2] = Math.floor(shadow[idx + 2] * 0.46);
+      }
+    }
+    assertClose('hard_shadow', shadow, qShadow, 0.03);
+
+    // Shallow-angle (-3.44 deg) document with 73% hard shadow coverage
+    const shRad = -0.06;
+    const shC = Math.cos(shRad);
+    const shS = Math.sin(shRad);
+    const shPt = (dx: number, dy: number) => ({
+      x: 0.5 + (dx * shC - dy * shS) / w,
+      y: 0.5 + (dx * shS + dy * shC) / h,
+    });
+    const qShallowShadow = orderCorners([
+      shPt(-108, -154),
+      shPt(108, -154),
+      shPt(108, 154),
+      shPt(-108, 154),
+    ]);
+    const shallowShadow = makeCanvas([51, 44, 38]);
+    fillQuad(shallowShadow, qShallowShadow, [250, 248, 242]);
+    const qShadowMask = orderCorners([
+      shPt(-50, -154),
+      shPt(108, -154),
+      shPt(108, 154),
+      shPt(-50, 154),
+    ]);
+    fillQuad(shallowShadow, qShadowMask, [121, 121, 121]);
+    assertClose('shallow_tilt_73pct_shadow', shallowShadow, qShallowShadow, 0.03);
+
+    // Printed inner border box + dark header bar
+    const qBox: Quad = [
+      { x: 0.12, y: 0.1 },
+      { x: 0.88, y: 0.1 },
+      { x: 0.88, y: 0.9 },
+      { x: 0.12, y: 0.9 },
+    ];
+    const boxImg = makeCanvas([34, 30, 28]);
+    fillQuad(boxImg, qBox, [246, 245, 242]);
+    fillRect(boxImg, 56, 70, 264, 345, [22, 22, 24]);
+    fillRect(boxImg, 62, 76, 258, 339, [246, 245, 242]);
+    fillRect(boxImg, 62, 76, 258, 108, [28, 36, 48]);
+    for (let row = 122; row < 330; row += 12) fillRect(boxImg, 72, row, 248, row + 4, [35, 35, 38]);
+    assertClose('printed_inner_box', boxImg, qBox, 0.025);
+
+    // Low-contrast warm wood desk with grain
+    const qWood: Quad = [
+      { x: 0.15, y: 0.14 },
+      { x: 0.85, y: 0.14 },
+      { x: 0.85, y: 0.86 },
+      { x: 0.15, y: 0.86 },
+    ];
+    const wood = makeCanvas([222, 202, 175]);
+    let seed = 1337;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        const grain = ((seed >>> 24) % 9) - 4;
+        const streak = ((Math.floor(y / 3) + Math.floor(x / 17)) % 5 - 2) * 2;
+        const idx = (y * w + x) * 4;
+        wood[idx] = Math.max(0, Math.min(255, 222 + grain + streak));
+        wood[idx + 1] = Math.max(0, Math.min(255, 202 + grain + streak));
+        wood[idx + 2] = Math.max(0, Math.min(255, 175 + grain + streak));
+      }
+    }
+    fillQuad(wood, qWood, [244, 244, 242]);
+    assertClose('low_contrast_wood', wood, qWood, 0.035);
+
+    // Dark card on white desk
+    const qDark: Quad = [
+      { x: 0.18, y: 0.25 },
+      { x: 0.82, y: 0.25 },
+      { x: 0.82, y: 0.72 },
+      { x: 0.18, y: 0.72 },
+    ];
+    const darkCard = makeCanvas([235, 235, 232]);
+    fillQuad(darkCard, qDark, [28, 42, 72]);
+    for (let row = 130; row < 275; row += 18) fillRect(darkCard, 80, row, 220, row + 5, [238, 242, 248]);
+    assertClose('dark_card_light_desk', darkCard, qDark, 0.03);
+
+    // Small narrow receipt
+    const qReceipt: Quad = [
+      { x: 0.38, y: 0.16 },
+      { x: 0.6, y: 0.16 },
+      { x: 0.6, y: 0.8 },
+      { x: 0.38, y: 0.8 },
+    ];
+    const receipt = makeCanvas([40, 34, 30]);
+    fillQuad(receipt, qReceipt, [245, 244, 238]);
+    assertClose('small_receipt', receipt, qReceipt, 0.03);
+
+    // Near-full-frame document (2% margin)
+    const qFull: Quad = [
+      { x: 0.02, y: 0.02 },
+      { x: 0.98, y: 0.02 },
+      { x: 0.98, y: 0.98 },
+      { x: 0.02, y: 0.98 },
+    ];
+    const nearFull = makeCanvas([28, 25, 22]);
+    fillQuad(nearFull, qFull, [248, 247, 242]);
+    assertClose('near_full_frame', nearFull, qFull, 0.025);
+
+    // Thumb occlusion on left edge
+    const qThumb: Quad = [
+      { x: 0.16, y: 0.14 },
+      { x: 0.84, y: 0.14 },
+      { x: 0.84, y: 0.86 },
+      { x: 0.16, y: 0.86 },
+    ];
+    const thumb = makeCanvas([35, 30, 26]);
+    fillQuad(thumb, qThumb, [246, 244, 239]);
+    fillRect(thumb, 0, 180, 96, 235, [202, 148, 122]);
+    assertClose('thumb_occlusion', thumb, qThumb, 0.035);
+
+    // Random noise -> fallback
+    const noise = new Uint8ClampedArray(w * h * 4);
+    let rng = 0x12345678;
+    for (let i = 0; i < noise.length; i += 4) {
+      rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
+      noise[i] = rng >>> 24;
+      rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
+      noise[i + 1] = rng >>> 24;
+      rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
+      noise[i + 2] = rng >>> 24;
+      noise[i + 3] = 255;
+    }
+    const noiseRes = detectDocumentCorners(noise, w, h);
+    expect(noiseRes.confidence).toBe('fallback');
+    expect(noiseRes.corners[0].x).toBeCloseTo(0.06, 4);
+  });
 });
