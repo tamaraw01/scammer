@@ -117,8 +117,11 @@ export class DocumentManager {
   }
 
   getActivePage(): ScanPage | null {
-    if (!this.state.activePageId) return null;
-    const found = this.state.pages.find((p) => p.id === this.state.activePageId);
+    return this.state.activePageId ? this.getPage(this.state.activePageId) : null;
+  }
+
+  getPage(pageId: string): ScanPage | null {
+    const found = this.state.pages.find((p) => p.id === pageId);
     return found ? this.clonePage(found) : null;
   }
 

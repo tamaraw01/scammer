@@ -52,6 +52,129 @@ describe('rustEngine (compiled scammer_wasm.wasm)', () => {
     expect(res.corners[2].x).toBeGreaterThan(0.76);
   });
 
+  it('accurately detects corners via Rust WASM across clutter, shadow, inner box, perspective, and dark card', async () => {
+    const w = 320;
+    const h = 420;
+    const makeCanvas = (rgb: [number, number, number]): Uint8ClampedArray => {
+      const out = new Uint8ClampedArray(w * h * 4);
+      for (let i = 0; i < out.length; i += 4) {
+        out[i] = rgb[0];
+        out[i + 1] = rgb[1];
+        out[i + 2] = rgb[2];
+        out[i + 3] = 255;
+      }
+      return out;
+    };
+    const fillQuad = (rgba: Uint8ClampedArray, q: Quad, rgb: [number, number, number]) => {
+      const qpx: Array<[number, number]> = q.map((p) => [p.x * (w - 1), p.y * (h - 1)]);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          let inside = true;
+          for (let i = 0; i < 4; i++) {
+            const a = qpx[i];
+            const b = qpx[(i + 1) % 4];
+            if ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) < 0) {
+              inside = false;
+              break;
+            }
+          }
+          if (inside) {
+            const idx = (y * w + x) * 4;
+            rgba[idx] = rgb[0];
+            rgba[idx + 1] = rgb[1];
+            rgba[idx + 2] = rgb[2];
+          }
+        }
+      }
+    };
+    const fillRect = (rgba: Uint8ClampedArray, x0: number, y0: number, x1: number, y1: number, rgb: [number, number, number]) => {
+      for (let y = Math.max(0, y0); y < Math.min(h, y1); y++) {
+        for (let x = Math.max(0, x0); x < Math.min(w, x1); x++) {
+          const idx = (y * w + x) * 4;
+          rgba[idx] = rgb[0];
+          rgba[idx + 1] = rgb[1];
+          rgba[idx + 2] = rgb[2];
+        }
+      }
+    };
+    const verify = async (label: string, rgba: Uint8ClampedArray, expected: Quad, tol: number) => {
+      const t0 = performance.now();
+      const res = await detectDocumentCornersAccelerated(rgba, w, h);
+      const ms = performance.now() - t0;
+      expect(res.confidence, label).toBe('detected');
+      const maxErr = Math.max(...[0, 1, 2, 3].map((i) => Math.hypot(res.corners[i].x - expected[i].x, res.corners[i].y - expected[i].y)));
+      expect(maxErr, `${label} max corner error ${maxErr.toFixed(4)}`).toBeLessThan(tol);
+      return ms;
+    };
+
+    const qClutter: Quad = [
+      { x: 0.16, y: 0.16 },
+      { x: 0.84, y: 0.16 },
+      { x: 0.84, y: 0.86 },
+      { x: 0.16, y: 0.86 },
+    ];
+    const clutter = makeCanvas([58, 46, 38]);
+    fillRect(clutter, 0, 0, w, 24, [195, 198, 202]);
+    fillRect(clutter, 14, 35, 42, 340, [25, 120, 210]);
+    fillRect(clutter, 282, 330, 314, 405, [252, 232, 96]);
+    fillQuad(clutter, qClutter, [246, 244, 240]);
+    const msClutter = await verify('wasm_clutter', clutter, qClutter, 0.03);
+
+    const qShadow: Quad = [
+      { x: 0.16, y: 0.13 },
+      { x: 0.84, y: 0.13 },
+      { x: 0.84, y: 0.87 },
+      { x: 0.16, y: 0.87 },
+    ];
+    const shadow = makeCanvas([51, 44, 38]);
+    fillQuad(shadow, qShadow, [250, 248, 242]);
+    for (let y = 0; y < h; y++) {
+      for (let x = w / 2; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        shadow[idx] = Math.floor(shadow[idx] * 0.44);
+        shadow[idx + 1] = Math.floor(shadow[idx + 1] * 0.44);
+        shadow[idx + 2] = Math.floor(shadow[idx + 2] * 0.46);
+      }
+    }
+    const msShadow = await verify('wasm_shadow', shadow, qShadow, 0.03);
+
+    const qBox: Quad = [
+      { x: 0.12, y: 0.1 },
+      { x: 0.88, y: 0.1 },
+      { x: 0.88, y: 0.9 },
+      { x: 0.12, y: 0.9 },
+    ];
+    const boxImg = makeCanvas([34, 30, 28]);
+    fillQuad(boxImg, qBox, [246, 245, 242]);
+    fillRect(boxImg, 56, 70, 264, 345, [22, 22, 24]);
+    fillRect(boxImg, 62, 76, 258, 339, [246, 245, 242]);
+    fillRect(boxImg, 62, 76, 258, 108, [28, 36, 48]);
+    await verify('wasm_inner_box', boxImg, qBox, 0.025);
+
+    const qPersp: Quad = [
+      { x: 0.24, y: 0.16 },
+      { x: 0.76, y: 0.16 },
+      { x: 0.89, y: 0.86 },
+      { x: 0.11, y: 0.86 },
+    ];
+    const persp = makeCanvas([42, 36, 30]);
+    fillQuad(persp, qPersp, [244, 242, 236]);
+    await verify('wasm_perspective', persp, qPersp, 0.025);
+
+    const qDark: Quad = [
+      { x: 0.18, y: 0.25 },
+      { x: 0.82, y: 0.25 },
+      { x: 0.82, y: 0.72 },
+      { x: 0.18, y: 0.72 },
+    ];
+    const darkCard = makeCanvas([235, 235, 232]);
+    fillQuad(darkCard, qDark, [28, 42, 72]);
+    for (let row = 130; row < 275; row += 18) fillRect(darkCard, 80, row, 220, row + 5, [238, 242, 248]);
+    await verify('wasm_dark_card', darkCard, qDark, 0.03);
+
+    console.log(`Measured 320x420 WASM corner detection latency -> clutter: ${msClutter.toFixed(1)} ms, shadow: ${msShadow.toFixed(1)} ms`);
+  });
+
   it('processes warped presets and 90-degree rotation via Rust WASM', async () => {
     const w = 120;
     const h = 160;

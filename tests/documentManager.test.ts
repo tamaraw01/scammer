@@ -7,7 +7,8 @@ function makePage(id: string): ScanPage {
   return {
     id,
     name: `Page ${id}`,
-    sourceDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    sourceId: id,
+    source: new Blob([id], { type: 'image/png' }),
     sourceWidth: 600,
     sourceHeight: 800,
     corners: createInsetQuad(0.05),

@@ -85,7 +85,8 @@ export type AnnotationItem = RedactAnnotation | InkAnnotation | TextAnnotation;
 export interface ScanPage {
   id: string;
   name: string;
-  sourceDataUrl: string;
+  sourceId: string;
+  source: Blob;
   sourceWidth: number;
   sourceHeight: number;
   corners: Quad;
