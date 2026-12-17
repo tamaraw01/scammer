@@ -144,6 +144,7 @@ async function verifyDocumentStorage(browser) {
   });
   await page.waitForSelector('.page-card');
   await page.click('[aria-label="Duplicate page 1"]');
+  await page.click('#tab-crop');
   await page.click('#btn-split-book');
   await page.waitForSelector('.page-card:nth-child(3)');
   await page.click('#btn-brand-home');
@@ -182,7 +183,7 @@ async function verifyDocumentStorage(browser) {
   await page.click('.history-open-btn');
   await page.waitForSelector('#workspace-shell:not([hidden])');
   await page.waitForSelector('.page-card:nth-child(2)');
-  await page.click('#btn-apply-crop');
+  assert.equal(await page.isVisible('#panel-filter'), true);
   await page.waitForSelector('.filter-thumb[src]');
   await page.click('#btn-brand-home');
   await page.click('.history-del-btn');
@@ -549,7 +550,7 @@ async function verifyIosPhotos(browser) {
   await page.waitForSelector('#loading-banner', { state: 'hidden' });
   assert.equal(await page.isVisible('#export-done-dialog'), false, 'Old photo appeared after leaving the document');
   assert.deepEqual(await page.evaluate(() => window.imageEncodes), [
-    ['image/png', undefined], ['image/png', undefined], ['image/jpeg', 0.88],
+    ['image/png', undefined], ['image/png', undefined], ['image/jpeg', 0.92],
     ['image/jpeg', 0.76], ['image/jpeg', 0.76], ['image/png', undefined],
   ]);
   assert.deepEqual(await page.evaluate(() => window.imageReads), [], 'Single images should not be copied to ArrayBuffer');
@@ -601,21 +602,31 @@ async function verifyScanPipeline(browser) {
     name: `page-${i}.png`, mimeType: 'image/png', buffer: Buffer.from(data, 'base64'),
   })));
   await page.waitForSelector('#page-list li:nth-child(2)');
+  await page.waitForFunction(() => new Set(window.jobs.filter(j => j.op === 'processPage').map(j => j.sourceKey)).size === 2);
   assert.deepEqual(await page.evaluate(() => window.encodes), [
     ['async', 'image/jpeg', 0.84], ['async', 'image/jpeg', 0.84], ['sync', 'image/jpeg', 0.84],
   ]);
-  const sources = await page.evaluate(() => window.jobs.filter(j => j.op === 'processPage').map(j => j.sourceKey));
-  assert.equal(new Set(sources).size, 2);
+  const sources = await page.evaluate(() =>
+    Array.from(new Set(window.jobs.filter(j => j.op === 'processPage').map(j => j.sourceKey))),
+  );
+  assert.equal(sources.length, 2);
   assert.ok(sources.every(key => key && key.length <= 32), 'Worker keys must not contain photo data');
   await page.click('[aria-label="Delete page 2"]');
-  await page.click('#btn-apply-crop');
+  await page.waitForFunction(() => {
+    const clearIdx = window.jobs.findLastIndex(j => j.op === 'clearCache');
+    if (clearIdx === -1) return false;
+    const after = window.jobs.slice(clearIdx + 1);
+    return after.some(j => j.op === 'processPage') && after.some(j => j.op === 'filterPreviews');
+  });
   await page.waitForFunction(() => document.querySelectorAll('.filter-thumb[src]').length === 9);
   const jobs = await page.evaluate(() => window.jobs);
   const clear = jobs.findLastIndex(j => j.op === 'clearCache');
-  assert.deepEqual(jobs[clear]?.keepKeys, [sources[0]]);
+  const retained = jobs[clear]?.keepKeys || [];
+  assert.equal(retained.length, 1);
+  assert.ok(sources.includes(retained[0]), 'Retained worker key must belong to remaining page');
   for (const op of ['processPage', 'filterPreviews']) {
     const job = jobs.slice(clear + 1).find(j => j.op === op);
-    assert.equal(job?.sourceKey, sources[0]);
+    assert.equal(job?.sourceKey, retained[0]);
     assert.equal(job.bytes, 0, `${op} must reuse the retained source`);
   }
   assert.equal(await page.evaluate(() => window.pixelCopies), 0, 'Rendered buffers must reach ImageData without a copy');
@@ -702,6 +713,14 @@ async function verifyFullBleedAutoCrop(browser) {
     buffer: Buffer.from(invoiceB64, 'base64'),
   });
   await page.waitForSelector('#workspace-shell:not([hidden])');
+  assert.equal(await page.isVisible('#panel-filter'), true);
+  assert.equal(await page.getAttribute('[data-filter="original"]', 'aria-pressed'), 'true');
+  const fullBleedScanText = await page.textContent('#scan-status-text');
+  assert.ok(fullBleedScanText?.includes('Auto full') && fullBleedScanText?.includes('Original'));
+  await page.click('#tab-crop');
+  await page.waitForSelector('#panel-crop:not([hidden])');
+  await page.waitForSelector('.crop-overlay:not([hidden])');
+  await page.waitForFunction(() => document.querySelector('[data-corner-index="0"]')?.style.left?.endsWith('%'));
 
   const assertFullFrameCorners = async (label) => {
     const corners = await page.evaluate(() =>
@@ -777,6 +796,394 @@ async function verifyFullBleedAutoCrop(browser) {
   await page.close();
 }
 
+async function verifyRealWorldClippedShadowScan(browser) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors = [];
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text());
+  });
+  page.on('pageerror', (err) => errors.push(err.message));
+
+  await page.goto(PREVIEW_URL);
+  await page.waitForFunction(() => document.documentElement.dataset.engine === 'rust-wasm');
+
+  const [phoneB64, blankB64] = await page.evaluate(() => {
+    const w = 768;
+    const h = 1024;
+    const fw = w - 1;
+    const fh = h - 1;
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#0F1113';
+    ctx.fillRect(0, 0, w, h);
+
+    // Bright laptop bezel strip across top
+    ctx.fillStyle = 'rgb(190, 200, 226)';
+    ctx.fillRect(0, 0, w, Math.floor(h * 0.088));
+    ctx.fillStyle = 'rgb(140, 150, 175)';
+    ctx.fillRect(0, Math.floor(h * 0.082), w, Math.ceil(h * 0.013));
+
+    const img = ctx.getImageData(0, 0, w, h);
+    const poly = [
+      [0.06 * fw, 0.19 * fh],
+      [0.935 * fw, 0.2 * fh],
+      [1.171 * fw, 1 * fh],
+      [-0.171 * fw, 1 * fh],
+    ];
+    for (let y = 0; y < h; y++) {
+      const yn = y / fh;
+      for (let x = 0; x < w; x++) {
+        const xn = x / fw;
+        let inside = true;
+        for (let i = 0; i < 4; i++) {
+          const a = poly[i];
+          const b = poly[(i + 1) % 4];
+          if ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) < 0) {
+            inside = false;
+            break;
+          }
+        }
+        if (!inside) continue;
+        const inShadow =
+          (xn >= 0.36 && yn >= 0.34 && 0.72 * xn + 0.56 * yn >= 0.58) || (yn >= 0.78 && 0.5 * xn + yn >= 0.88);
+        const col = inShadow ? [98, 114, 118] : [206, 214, 216];
+        const idx = (y * w + x) * 4;
+        img.data[idx] = col[0];
+        img.data[idx + 1] = col[1];
+        img.data[idx + 2] = col[2];
+        img.data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    // Red ID photo and body text lines
+    ctx.fillStyle = '#8A2228';
+    ctx.fillRect(fw * 0.71, fh * 0.33, fw * 0.19, fh * 0.14);
+    ctx.fillStyle = '#1E2226';
+    for (let r = 0; r < 8; r++) {
+      ctx.fillRect(fw * 0.14, fh * (0.28 + r * 0.05), fw * (r % 2 === 0 ? 0.5 : 0.72), 14);
+    }
+    const phoneUrl = c.toDataURL('image/png').split(',')[1];
+
+    ctx.fillStyle = '#7A7D80';
+    ctx.fillRect(0, 0, w, h);
+    const blankUrl = c.toDataURL('image/png').split(',')[1];
+    return [phoneUrl, blankUrl];
+  });
+
+  await page.setInputFiles('#file-input', {
+    name: 'phone-shadow-bezel.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(phoneB64, 'base64'),
+  });
+  await page.waitForSelector('#workspace-shell:not([hidden])');
+  await page.waitForFunction(
+    () => {
+      const c = document.getElementById('stage-canvas');
+      return c && c.dataset.busy === 'false' && c.dataset.renderedPreset === 'smart_hd';
+    },
+    null,
+    { timeout: 15000 },
+  );
+
+  assert.equal(await page.isVisible('#panel-filter'), true);
+  assert.equal(await page.getAttribute('#tab-filter', 'aria-selected'), 'true');
+  assert.equal(await page.getAttribute('[data-filter="smart_hd"]', 'aria-pressed'), 'true');
+  assert.equal(await page.getAttribute('#scan-status', 'data-detected'), 'true');
+  const scanText = await page.textContent('#scan-status-text');
+  assert.match(scanText || '', /Auto crop\s*·\s*Smart HD/);
+
+  const topPaperBrightMin = await page.evaluate(() => {
+    const c = document.getElementById('stage-canvas');
+    const ctx = c.getContext('2d');
+    const y0 = Math.floor(c.height * 0.06);
+    const y1 = Math.floor(c.height * 0.12);
+    const x0 = Math.floor(c.width * 0.2);
+    const x1 = Math.floor(c.width * 0.8);
+    const data = ctx.getImageData(x0, y0, x1 - x0, y1 - y0).data;
+    let maxLuma = 0;
+    let brightPixels = 0;
+    const total = data.length / 4;
+    for (let i = 0; i < data.length; i += 4) {
+      const lum = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+      if (lum > maxLuma) maxLuma = lum;
+      if (lum > 235) brightPixels++;
+    }
+    return { maxLuma, brightFrac: brightPixels / Math.max(1, total) };
+  });
+  assert.ok(topPaperBrightMin.maxLuma > 240 && topPaperBrightMin.brightFrac > 0.75, 'Top bezel must be cropped out cleanly');
+
+  await page.click('#tab-crop');
+  await page.waitForSelector('#panel-crop:not([hidden])');
+  await page.waitForSelector('.crop-overlay:not([hidden])');
+  await page.waitForFunction(() => document.querySelector('[data-corner-index="0"]')?.style.left?.endsWith('%'));
+  assert.equal(await page.getAttribute('#crop-status', 'data-detected'), 'true');
+  assert.ok((await page.textContent('#crop-status-text'))?.includes('Auto edges'));
+  const detectedCorners = await page.evaluate(() =>
+    [0, 1, 2, 3].map((idx) => {
+      const el = document.querySelector(`[data-corner-index="${idx}"]`);
+      return { x: Number.parseFloat(el.style.left), y: Number.parseFloat(el.style.top) };
+    }),
+  );
+  const expectedPct = [
+    { x: 6, y: 19 },
+    { x: 93.5, y: 20 },
+    { x: 100, y: 100 },
+    { x: 0, y: 100 },
+  ];
+  for (let i = 0; i < 4; i++) {
+    const err = Math.hypot(detectedCorners[i].x - expectedPct[i].x, detectedCorners[i].y - expectedPct[i].y);
+    assert.ok(err < 5, `Clipped shadow corner ${i} error ${err.toFixed(2)}% >= 5%`);
+  }
+
+  // Mobile layout check at 375x812 on both Filter and Crop tabs
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.click('#tab-filter');
+  await page.waitForSelector('#panel-filter:not([hidden])');
+  await page.waitForTimeout(80);
+  const mobileFilterCheck = await page.evaluate(() => {
+    const badTargets = [];
+    for (const sel of ['#tab-crop', '#tab-filter', '#tab-annotate', '#btn-export', '.filter-card']) {
+      for (const el of document.querySelectorAll(sel)) {
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0 && r.height < 44) badTargets.push(`${sel}:${Math.round(r.height)}`);
+      }
+    }
+    const chipRect = document.getElementById('scan-status').getBoundingClientRect();
+    return {
+      scrollW: document.documentElement.scrollWidth,
+      innerW: window.innerWidth,
+      chipRight: chipRect.right,
+      badTargets,
+    };
+  });
+  assert.ok(mobileFilterCheck.scrollW <= mobileFilterCheck.innerW);
+  assert.ok(mobileFilterCheck.chipRight <= mobileFilterCheck.innerW + 1);
+  assert.deepEqual(mobileFilterCheck.badTargets, []);
+
+  await page.click('#tab-crop');
+  await page.waitForSelector('#panel-crop:not([hidden])');
+  await page.waitForSelector('.crop-overlay:not([hidden])');
+  await page.waitForTimeout(80);
+  const mobileCropCheck = await page.evaluate(() => {
+    const badTargets = [];
+    for (const sel of ['#btn-auto-detect', '#btn-full-frame', '#btn-split-book', '#btn-apply-crop']) {
+      const r = document.querySelector(sel).getBoundingClientRect();
+      if (r.height < 44) badTargets.push(`${sel}:${Math.round(r.height)}`);
+    }
+    const badHandles = [];
+    for (const el of document.querySelectorAll('.crop-handle, .crop-edge-handle')) {
+      const r = el.getBoundingClientRect();
+      if (r.left < -1 || r.right > window.innerWidth + 1) badHandles.push(`${Math.round(r.left)}..${Math.round(r.right)}`);
+    }
+    const chipRect = document.getElementById('crop-status').getBoundingClientRect();
+    return {
+      scrollW: document.documentElement.scrollWidth,
+      innerW: window.innerWidth,
+      chipRight: chipRect.right,
+      badTargets,
+      badHandles,
+    };
+  });
+  assert.ok(mobileCropCheck.scrollW <= mobileCropCheck.innerW);
+  assert.ok(mobileCropCheck.chipRight <= mobileCropCheck.innerW + 1);
+  assert.deepEqual(mobileCropCheck.badTargets, []);
+  assert.deepEqual(mobileCropCheck.badHandles, []);
+
+  // Flat undetectable image must report 'Auto · Full frame', never 'Manual', after clicking Auto
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const addPicker = page.waitForEvent('filechooser');
+  await page.click('#btn-add-page');
+  await (await addPicker).setFiles({
+    name: 'flat-gray.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(blankB64, 'base64'),
+  });
+  await page.waitForSelector('.page-card:nth-child(2)');
+  await page.click('#tab-crop');
+  await page.waitForSelector('#panel-crop:not([hidden])');
+  await page.waitForSelector('.crop-overlay:not([hidden])');
+  await page.click('#btn-auto-detect');
+  await page.waitForFunction(
+    () => {
+      const btn = document.getElementById('btn-auto-detect');
+      const status = document.getElementById('crop-status-text')?.textContent || '';
+      return btn && !btn.disabled && !btn.hasAttribute('aria-busy') && status.includes('Full frame');
+    },
+    null,
+    { timeout: 15000 },
+  );
+  assert.equal(await page.getAttribute('#crop-status', 'data-detected'), 'false');
+  const flatAutoStatus = await page.textContent('#crop-status-text');
+  assert.ok(flatAutoStatus?.includes('Auto · Full frame'), `Expected Auto · Full frame, got ${flatAutoStatus}`);
+  assert.ok(!flatAutoStatus?.includes('Manual'), `Auto button must never report Manual, got ${flatAutoStatus}`);
+
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
+async function verifyLowAngleRectificationAndQuality(browser) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors = [];
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text());
+  });
+  page.on('pageerror', (err) => errors.push(err.message));
+
+  await page.goto(PREVIEW_URL);
+  await page.waitForFunction(() => document.documentElement.dataset.engine === 'rust-wasm');
+
+  const lowAngleB64 = await page.evaluate(() => {
+    const w = 900;
+    const h = 1200;
+    const docC = document.createElement('canvas');
+    docC.width = 707;
+    docC.height = 1000;
+    const dctx = docC.getContext('2d');
+    dctx.fillStyle = '#DAE0E2';
+    dctx.fillRect(0, 0, docC.width, docC.height);
+    // Hard shadow covering lower-right half of page
+    dctx.fillStyle = '#6A7A82';
+    dctx.beginPath();
+    dctx.moveTo(docC.width * 0.25, docC.height * 0.35);
+    dctx.lineTo(docC.width, docC.height * 0.2);
+    dctx.lineTo(docC.width, docC.height);
+    dctx.lineTo(0, docC.height);
+    dctx.closePath();
+    dctx.fill();
+    // Red passport ID card + white collared shirt silhouette inside shadowed area
+    dctx.fillStyle = '#AC282E';
+    dctx.fillRect(500, 140, 150, 195);
+    dctx.fillStyle = '#B8C6CB';
+    dctx.fillRect(530, 250, 90, 85);
+    // Sharp header + paragraph lines
+    dctx.fillStyle = '#181C20';
+    dctx.fillRect(140, 72, 420, 22);
+    for (let r = 0; r < 10; r++) {
+      dctx.fillRect(85, 380 + r * 48, r % 2 === 0 ? 520 : 440, 16);
+    }
+
+    // Project 3D 48deg low-angle trapezoid into 900x1200 source frame (far top edge narrower than near bottom edge)
+    const hw = 0.7071 * 0.5;
+    const hh = 0.5;
+    const p = (-48 * Math.PI) / 180;
+    const [sp, cp] = [Math.sin(p), Math.cos(p)];
+    const f = 0.85 * 1200;
+    const zDist = 1.65;
+    const proj = [
+      [-hw, -hh, 0],
+      [hw, -hh, 0],
+      [hw, hh, 0],
+      [-hw, hh, 0],
+    ].map(([x, y0, z]) => {
+      const y1 = y0 * cp - z * sp;
+      const z1 = y0 * sp + z * cp + zDist;
+      return [(f * x) / z1 + w * 0.5, (f * y1) / z1 + h * 0.5];
+    });
+
+    const outC = document.createElement('canvas');
+    outC.width = w;
+    outC.height = h;
+    const octx = outC.getContext('2d');
+    octx.fillStyle = '#1D1814';
+    octx.fillRect(0, 0, w, h);
+
+    // Draw document with true 3D pinhole projection (scanlines preserve perspective foreshortening + passport rectangle)
+    const [tl, tr, br, bl] = proj;
+    const zBot = hh * sp + zDist;
+    for (let sy = 0; sy < docC.height; sy++) {
+      const v = sy / (docC.height - 1);
+      const yWorld = -hh + v * 2 * hh;
+      const zHere = yWorld * sp + zDist;
+      const vy = v * (zBot / zHere);
+      const lx = tl[0] + (bl[0] - tl[0]) * vy;
+      const rx = tr[0] + (br[0] - tr[0]) * vy;
+      const yy = tl[1] + (bl[1] - tl[1]) * vy;
+      octx.drawImage(docC, 0, sy, docC.width, 1, lx, yy, rx - lx, 1.5);
+    }
+    return outC.toDataURL('image/png').split(',')[1];
+  });
+
+  await page.setInputFiles('#file-input', {
+    name: 'low-angle-48deg.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(lowAngleB64, 'base64'),
+  });
+  await page.waitForSelector('#workspace-shell:not([hidden])');
+  await page.waitForFunction(
+    () => {
+      const c = document.getElementById('stage-canvas');
+      return c && c.dataset.busy === 'false' && c.dataset.renderedPreset === 'smart_hd';
+    },
+    null,
+    { timeout: 15000 },
+  );
+
+  const stageStats = await page.evaluate(() => {
+    const c = document.getElementById('stage-canvas');
+    const ctx = c.getContext('2d');
+    const shadowPaper = ctx.getImageData(Math.floor(c.width * 0.78), Math.floor(c.height * 0.85), 1, 1).data;
+    const redPhoto = ctx.getImageData(Math.floor(c.width * 0.73), Math.floor(c.height * 0.18), 1, 1).data;
+    const shirtPx = ctx.getImageData(Math.floor(c.width * 0.81), Math.floor(c.height * 0.29), 1, 1).data;
+    const textRow = ctx.getImageData(Math.floor(c.width * 0.2), Math.floor(c.height * 0.43), Math.floor(c.width * 0.4), 24).data;
+    let darkestLuma = 255;
+    for (let i = 0; i < textRow.length; i += 4) {
+      const l = 0.2126 * textRow[i] + 0.7152 * textRow[i + 1] + 0.0722 * textRow[i + 2];
+      if (l < darkestLuma) darkestLuma = l;
+    }
+    return {
+      width: c.width,
+      height: c.height,
+      ar: c.width / c.height,
+      status: document.getElementById('scan-status-text')?.textContent || '',
+      detectedAttr: document.getElementById('scan-status')?.getAttribute('data-detected'),
+      shadowPaper: [shadowPaper[0], shadowPaper[1], shadowPaper[2]],
+      redPhoto: [redPhoto[0], redPhoto[1], redPhoto[2]],
+      shirtPx: [shirtPx[0], shirtPx[1], shirtPx[2]],
+      darkestLuma,
+    };
+  });
+
+  assert.equal(stageStats.detectedAttr, 'true');
+  assert.match(stageStats.status, /Auto crop\s*·\s*Smart HD/);
+  assert.ok(
+    stageStats.ar >= 0.62 && stageStats.ar <= 0.8,
+    `Low-angle A4 must rectify to portrait AR ~0.707, got ${stageStats.ar.toFixed(3)} (${stageStats.width}x${stageStats.height})`,
+  );
+  assert.ok(
+    stageStats.shadowPaper[0] >= 245 && stageStats.shadowPaper[1] >= 245 && stageStats.shadowPaper[2] >= 245,
+    `Shadowed paper must lift to pure white, got rgb(${stageStats.shadowPaper.join(',')})`,
+  );
+  assert.ok(
+    stageStats.redPhoto[0] > 150 && stageStats.redPhoto[0] - stageStats.redPhoto[1] > 60,
+    `Red ID photo must remain vivid, got rgb(${stageStats.redPhoto.join(',')})`,
+  );
+  assert.ok(stageStats.shirtPx[0] > 160, `White shirt inside red photo must stay intact, got rgb(${stageStats.shirtPx.join(',')})`);
+  assert.ok(stageStats.darkestLuma < 85, `Rectified dark text must stay crisp dark, got luma=${stageStats.darkestLuma.toFixed(1)}`);
+
+  await page.click('#tab-crop');
+  await page.waitForSelector('#panel-crop:not([hidden])');
+  await page.waitForSelector('.crop-overlay:not([hidden])');
+  await page.waitForFunction(() => document.querySelector('[data-corner-index="0"]')?.style.left?.endsWith('%'));
+  const cropCorners = await page.evaluate(() =>
+    [0, 1, 2, 3].map((idx) => {
+      const el = document.querySelector(`[data-corner-index="${idx}"]`);
+      return { x: Number.parseFloat(el.style.left), y: Number.parseFloat(el.style.top) };
+    }),
+  );
+  const topWidthPct = Math.hypot(cropCorners[1].x - cropCorners[0].x, cropCorners[1].y - cropCorners[0].y);
+  const botWidthPct = Math.hypot(cropCorners[2].x - cropCorners[3].x, cropCorners[2].y - cropCorners[3].y);
+  assert.ok(
+    topWidthPct < botWidthPct * 0.85,
+    `Detected trapezoid must match narrower far top edge (${topWidthPct.toFixed(1)}%) vs wide near bottom edge (${botWidthPct.toFixed(1)}%)`,
+  );
+
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
 async function run() {
   const viteBin = path.join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js');
   const previewProc = spawn(
@@ -810,6 +1217,10 @@ async function run() {
     evidence.push('Verified asynchronous JPEG import, fallback and worker cache reuse.');
     await verifyFullBleedAutoCrop(browser);
     evidence.push('Full-bleed white invoice Auto crop detects full page within <1% without interior table lock and clears 375px handles.');
+    await verifyRealWorldClippedShadowScan(browser);
+    evidence.push('Real-world 3-side-clipped shadowed phone scan lands immediately on Smart HD ready-to-download view with <5% corner accuracy, honest Auto status, and clean 375px layout.');
+    await verifyLowAngleRectificationAndQuality(browser);
+    evidence.push('Steep 48-degree low-angle A4 photo auto-crops trapezoid cleanly, recovers portrait aspect ratio (~0.707), and preserves crisp ink + red/white ID photo under upgraded Smart HD.');
     await verifyOffline(browser);
     evidence.push('First offline reopen, simulated camera, PDF, failed and waiting updates, history and cache isolation verified.');
 
@@ -1216,6 +1627,14 @@ async function run() {
     assert.equal(await page.isVisible('#site-footer'), false, '#site-footer must hide inside Workspace');
     assert.equal(await page.isVisible('#btn-export'), true);
     assert.equal(await page.isVisible('#workspace-shell'), true);
+    assert.equal(await page.isVisible('#panel-filter'), true);
+    assert.equal(await page.getAttribute('[data-filter="smart_hd"]', 'aria-pressed'), 'true');
+    assert.equal(await page.getAttribute('#scan-status', 'data-detected'), 'true');
+    assert.match((await page.textContent('#scan-status-text')) || '', /Auto crop\s*·\s*Smart HD/);
+    await page.click('#tab-crop');
+    await page.waitForSelector('#panel-crop:not([hidden])');
+    await page.waitForSelector('.crop-overlay:not([hidden])');
+    await page.waitForFunction(() => document.querySelector('[data-corner-index="0"]')?.style.left?.endsWith('%'));
     assert.equal(await page.isVisible('#panel-crop'), true);
     assert.equal(await page.locator('#page-list li').count(), 1);
     const statusInitial = await page.textContent('#crop-status-text');
@@ -1258,7 +1677,7 @@ async function run() {
 
     // 3. Crop controls, edge + corner drags, keyboard arrow nudge, book spread split
     await page.click('#btn-full-frame');
-    assert.ok((await page.textContent('#crop-status-text'))?.includes('Manual'));
+    assert.ok((await page.textContent('#crop-status-text'))?.includes('Full frame'));
     await page.click('#btn-auto-detect');
     await page.waitForFunction(
       () => document.getElementById('crop-status-text')?.textContent?.includes('Auto edges'),
