@@ -640,6 +640,143 @@ async function verifyScanPipeline(browser) {
   await page.close();
 }
 
+async function verifyFullBleedAutoCrop(browser) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors = [];
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text());
+  });
+  page.on('pageerror', (err) => errors.push(err.message));
+
+  await page.goto(PREVIEW_URL);
+  await page.waitForFunction(() => document.documentElement.dataset.engine === 'rust-wasm');
+
+  const invoiceB64 = await page.evaluate(() => {
+    const w = 880;
+    const h = 1140;
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#141414';
+    ctx.fillRect(0, 0, w, 2);
+
+    const drawLines = (x0, y0, x1, y1, count, seed) => {
+      let s = seed;
+      ctx.fillStyle = '#1E2226';
+      for (let i = 0; i < count; i++) {
+        s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+        const frac = 0.55 + 0.45 * (s / 4294967296);
+        const y = y0 + (y1 - y0) * (i / Math.max(1, count - 1));
+        ctx.fillRect(x0, y, (x1 - x0) * frac, 10);
+      }
+    };
+
+    ctx.fillStyle = '#6E3CAF';
+    ctx.fillRect(w * 0.82, h * 0.04, w * 0.1, h * 0.06);
+    drawLines(w * 0.06, h * 0.043, w * 0.55, h * 0.24, 10, 11);
+
+    const tx0 = w * 0.06;
+    const ty0 = h * 0.28;
+    const tw = w * 0.88;
+    const th = h * 0.34;
+    ctx.fillStyle = '#F0F2F6';
+    ctx.fillRect(tx0, ty0, tw, th);
+    ctx.strokeStyle = '#6E737D';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(tx0, ty0, tw, th);
+    drawLines(w * 0.09, h * 0.32, w * 0.9, h * 0.58, 9, 13);
+    drawLines(w * 0.06, h * 0.68, w * 0.72, h * 0.88, 6, 17);
+
+    ctx.fillStyle = '#282828';
+    ctx.font = 'bold 20px sans-serif';
+    ctx.fillText('Page 2', w * 0.84, h * 0.955);
+    return c.toDataURL('image/png').split(',')[1];
+  });
+
+  await page.setInputFiles('#file-input', {
+    name: 'aws-invoice.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(invoiceB64, 'base64'),
+  });
+  await page.waitForSelector('#workspace-shell:not([hidden])');
+
+  const assertFullFrameCorners = async (label) => {
+    const corners = await page.evaluate(() =>
+      [0, 1, 2, 3].map((idx) => {
+        const el = document.querySelector(`[data-corner-index="${idx}"]`);
+        return {
+          x: Number.parseFloat(el.style.left),
+          y: Number.parseFloat(el.style.top),
+        };
+      }),
+    );
+    const expected = [
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 100, y: 100 },
+      { x: 0, y: 100 },
+    ];
+    for (let i = 0; i < 4; i++) {
+      const err = Math.hypot(corners[i].x - expected[i].x, corners[i].y - expected[i].y);
+      assert.ok(err < 1, `${label} corner ${i} error ${err.toFixed(2)}% >= 1%`);
+    }
+  };
+
+  assert.equal(await page.getAttribute('#crop-status', 'data-detected'), 'true');
+  assert.equal(await page.getAttribute('#crop-status', 'role'), 'status');
+  assert.equal(await page.getAttribute('#crop-status', 'aria-live'), 'polite');
+  assert.ok((await page.textContent('#crop-status-text'))?.includes('Auto full page'));
+  await assertFullFrameCorners('Initial full-bleed invoice upload');
+
+  const tlBox = await page.locator('[data-corner-index="0"]').boundingBox();
+  assert.ok(tlBox);
+  await page.mouse.move(tlBox.x + tlBox.width / 2, tlBox.y + tlBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(tlBox.x + tlBox.width / 2 + 40, tlBox.y + tlBox.height / 2 + 40, { steps: 4 });
+  await page.mouse.up();
+  assert.ok((await page.textContent('#crop-status-text'))?.includes('Manual'));
+
+  await page.click('#btn-auto-detect');
+  await page.waitForFunction(
+    () => {
+      const btn = document.getElementById('btn-auto-detect');
+      const status = document.getElementById('crop-status-text')?.textContent || '';
+      return btn && !btn.disabled && !btn.hasAttribute('aria-busy') && status.includes('Auto full page');
+    },
+    null,
+    { timeout: 15000 },
+  );
+  assert.equal(await page.getAttribute('#crop-status', 'data-detected'), 'true');
+  await assertFullFrameCorners('Auto re-detect on full-bleed invoice');
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.waitForTimeout(80);
+  const mobileCropCheck = await page.evaluate(() => {
+    const badHandles = [];
+    for (const el of document.querySelectorAll('.crop-handle, .crop-edge-handle')) {
+      const r = el.getBoundingClientRect();
+      if (r.left < -1 || r.right > window.innerWidth + 1) {
+        badHandles.push(`${Math.round(r.left)}..${Math.round(r.right)}`);
+      }
+    }
+    return {
+      scrollW: document.documentElement.scrollWidth,
+      innerW: window.innerWidth,
+      overflowSvg: getComputedStyle(document.querySelector('.crop-svg')).overflow,
+      badHandles,
+    };
+  });
+  assert.ok(mobileCropCheck.scrollW <= mobileCropCheck.innerW, `Mobile crop overflow: ${mobileCropCheck.scrollW} > ${mobileCropCheck.innerW}`);
+  assert.equal(mobileCropCheck.overflowSvg, 'visible');
+  assert.deepEqual(mobileCropCheck.badHandles, [], `Mobile full-frame crop handles clipped: ${mobileCropCheck.badHandles.join(', ')}`);
+
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
 async function run() {
   const viteBin = path.join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js');
   const previewProc = spawn(
@@ -671,6 +808,8 @@ async function run() {
     evidence.push('Simulated offline iPhone PWA: PNG and long JPEG, explicit share gesture, retry and download.');
     await verifyScanPipeline(browser);
     evidence.push('Verified asynchronous JPEG import, fallback and worker cache reuse.');
+    await verifyFullBleedAutoCrop(browser);
+    evidence.push('Full-bleed white invoice Auto crop detects full page within <1% without interior table lock and clears 375px handles.');
     await verifyOffline(browser);
     evidence.push('First offline reopen, simulated camera, PDF, failed and waiting updates, history and cache isolation verified.');
 

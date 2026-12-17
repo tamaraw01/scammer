@@ -172,6 +172,55 @@ describe('rustEngine (compiled scammer_wasm.wasm)', () => {
     for (let row = 130; row < 275; row += 18) fillRect(darkCard, 80, row, 220, row + 5, [238, 242, 248]);
     await verify('wasm_dark_card', darkCard, qDark, 0.03);
 
+    // Full-bleed white invoice pages (with text and tinted table) & 1-edge clipped doc via Rust WASM
+    const fullFrame: Quad = [
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+      { x: 1, y: 1 },
+      { x: 0, y: 1 },
+    ];
+    const drawTextLines = (rgba: Uint8ClampedArray, x0: number, y0: number, x1: number, y1: number, lines: number, seed: number) => {
+      let s = seed;
+      for (let i = 0; i < lines; i++) {
+        s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+        const frac = 0.55 + 0.45 * (s / 4294967296);
+        const y = y0 + (y1 - y0) * (i / Math.max(1, lines - 1));
+        fillRect(rgba, Math.floor(x0), Math.floor(y), Math.ceil(x0 + (x1 - x0) * frac), Math.ceil(y + 4), [30, 34, 38]);
+      }
+    };
+    const page2 = makeCanvas([255, 255, 255]);
+    fillRect(page2, 0, 0, w, 2, [20, 20, 20]);
+    drawTextLines(page2, w * 0.055, h * 0.043, w * 0.92, h * 0.64, 34, 7);
+    fillRect(page2, Math.floor(w * 0.84), Math.floor(h * 0.945), Math.ceil(w * 0.93), Math.ceil(h * 0.96), [40, 40, 40]);
+    await verify('wasm_fullbleed_page2', page2, fullFrame, 0.015);
+
+    const page1 = makeCanvas([255, 255, 255]);
+    fillRect(page1, Math.floor(w * 0.82), Math.floor(h * 0.04), Math.ceil(w * 0.92), Math.ceil(h * 0.1), [110, 60, 175]);
+    drawTextLines(page1, w * 0.06, h * 0.06, w * 0.55, h * 0.24, 8, 11);
+    const tx0 = Math.floor(w * 0.06);
+    const ty0 = Math.floor(h * 0.28);
+    const tx1 = Math.ceil(w * 0.94);
+    const ty1 = Math.ceil(h * 0.62);
+    fillRect(page1, tx0, ty0, tx1, ty1, [240, 242, 246]);
+    fillRect(page1, tx0, ty0, tx1, ty0 + 3, [110, 115, 125]);
+    fillRect(page1, tx0, ty1 - 3, tx1, ty1, [110, 115, 125]);
+    fillRect(page1, tx0, ty0, tx0 + 3, ty1, [110, 115, 125]);
+    fillRect(page1, tx1 - 3, ty0, tx1, ty1, [110, 115, 125]);
+    drawTextLines(page1, w * 0.09, h * 0.32, w * 0.9, h * 0.58, 9, 13);
+    drawTextLines(page1, w * 0.06, h * 0.68, w * 0.7, h * 0.88, 5, 17);
+    await verify('wasm_fullbleed_page1_table', page1, fullFrame, 0.015);
+
+    const qClipped: Quad = [
+      { x: 0.1, y: 0.1 },
+      { x: 0.9, y: 0.1 },
+      { x: 0.9, y: 1 },
+      { x: 0.1, y: 1 },
+    ];
+    const clipped = makeCanvas([60, 52, 44]);
+    fillQuad(clipped, qClipped, [248, 246, 240]);
+    drawTextLines(clipped, w * 0.16, h * 0.16, w * 0.84, h * 0.92, 20, 31);
+    await verify('wasm_1_edge_clipped', clipped, qClipped, 0.03);
+
     console.log(`Measured 320x420 WASM corner detection latency -> clutter: ${msClutter.toFixed(1)} ms, shadow: ${msShadow.toFixed(1)} ms`);
   });
 

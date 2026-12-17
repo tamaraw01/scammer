@@ -52,7 +52,7 @@ describe('geometry', () => {
     const flat = new Uint8ClampedArray(120 * 120 * 4).fill(180);
     const fallback = detectDocumentCorners(flat, 120, 120);
     expect(fallback.confidence).toBe('fallback');
-    expect(fallback.corners[0].x).toBeCloseTo(0.06, 4);
+    expect(fallback.corners[0].x).toBeCloseTo(0, 4);
   });
 
   it('computes bounded rectified output dimensions', () => {
@@ -435,6 +435,129 @@ describe('geometry', () => {
     }
     const noiseRes = detectDocumentCorners(noise, w, h);
     expect(noiseRes.confidence).toBe('fallback');
-    expect(noiseRes.corners[0].x).toBeCloseTo(0.06, 4);
+    expect(noiseRes.corners[0].x).toBeCloseTo(0, 4);
+  });
+
+  it('detects full-bleed digital pages and 1-2 edge clipped scans without locking onto interior tables', () => {
+    const w = 198;
+    const h = 256;
+    const makeCanvas = (rgb: [number, number, number]): Uint8ClampedArray => {
+      const out = new Uint8ClampedArray(w * h * 4);
+      for (let i = 0; i < out.length; i += 4) {
+        out[i] = rgb[0];
+        out[i + 1] = rgb[1];
+        out[i + 2] = rgb[2];
+        out[i + 3] = 255;
+      }
+      return out;
+    };
+    const fillRect = (rgba: Uint8ClampedArray, x0: number, y0: number, x1: number, y1: number, rgb: [number, number, number]) => {
+      for (let y = Math.max(0, Math.floor(y0)); y < Math.min(h, Math.ceil(y1)); y++) {
+        for (let x = Math.max(0, Math.floor(x0)); x < Math.min(w, Math.ceil(x1)); x++) {
+          const idx = (y * w + x) * 4;
+          rgba[idx] = rgb[0];
+          rgba[idx + 1] = rgb[1];
+          rgba[idx + 2] = rgb[2];
+        }
+      }
+    };
+    const drawTextLines = (rgba: Uint8ClampedArray, x0: number, y0: number, x1: number, y1: number, lines: number, seed: number) => {
+      let s = seed;
+      for (let i = 0; i < lines; i++) {
+        s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+        const frac = 0.55 + 0.45 * (s / 4294967296);
+        const y = y0 + (y1 - y0) * (i / Math.max(1, lines - 1));
+        fillRect(rgba, x0, y, x0 + (x1 - x0) * frac, y + 3, [30, 34, 38]);
+      }
+    };
+    const assertClose = (label: string, rgba: Uint8ClampedArray, expected: Quad, tol: number) => {
+      const res = detectDocumentCorners(rgba, w, h);
+      expect(res.confidence, label).toBe('detected');
+      const maxErr = Math.max(...[0, 1, 2, 3].map((i) => Math.hypot(res.corners[i].x - expected[i].x, res.corners[i].y - expected[i].y)));
+      expect(maxErr, `${label} max corner error ${maxErr.toFixed(4)}`).toBeLessThan(tol);
+    };
+    const fullFrame: Quad = [
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+      { x: 1, y: 1 },
+      { x: 0, y: 1 },
+    ];
+
+    // 1. Full-bleed white invoice text page (AWS Page 2 pattern)
+    const page2 = makeCanvas([255, 255, 255]);
+    fillRect(page2, 0, 0, w, 1, [20, 20, 20]);
+    drawTextLines(page2, w * 0.055, h * 0.043, w * 0.92, h * 0.64, 34, 7);
+    fillRect(page2, w * 0.84, h * 0.945, w * 0.93, h * 0.96, [40, 40, 40]);
+    assertClose('fullbleed_invoice_page2', page2, fullFrame, 0.015);
+
+    // 2. Full-bleed white invoice with tinted bordered summary table (AWS Page 1 pattern)
+    const page1 = makeCanvas([255, 255, 255]);
+    fillRect(page1, w * 0.82, h * 0.04, w * 0.92, h * 0.1, [110, 60, 175]);
+    drawTextLines(page1, w * 0.06, h * 0.06, w * 0.55, h * 0.24, 8, 11);
+    const tx0 = w * 0.06;
+    const ty0 = h * 0.28;
+    const tx1 = w * 0.94;
+    const ty1 = h * 0.62;
+    fillRect(page1, tx0, ty0, tx1, ty1, [240, 242, 246]);
+    fillRect(page1, tx0, ty0, tx1, ty0 + 2, [110, 115, 125]);
+    fillRect(page1, tx0, ty1 - 2, tx1, ty1, [110, 115, 125]);
+    fillRect(page1, tx0, ty0, tx0 + 2, ty1, [110, 115, 125]);
+    fillRect(page1, tx1 - 2, ty0, tx1, ty1, [110, 115, 125]);
+    drawTextLines(page1, w * 0.09, h * 0.32, w * 0.9, h * 0.58, 9, 13);
+    drawTextLines(page1, w * 0.06, h * 0.68, w * 0.7, h * 0.88, 5, 17);
+    assertClose('fullbleed_invoice_with_table', page1, fullFrame, 0.015);
+
+    // 3. Full-bleed white page with thin 2px decorative border frame
+    const framed = makeCanvas([255, 255, 255]);
+    const fx0 = w * 0.08;
+    const fy0 = h * 0.08;
+    const fx1 = w * 0.92;
+    const fy1 = h * 0.92;
+    fillRect(framed, fx0, fy0, fx1, fy0 + 2, [60, 60, 60]);
+    fillRect(framed, fx0, fy1 - 2, fx1, fy1, [60, 60, 60]);
+    fillRect(framed, fx0, fy0, fx0 + 2, fy1, [60, 60, 60]);
+    fillRect(framed, fx1 - 2, fy0, fx1, fy1, [60, 60, 60]);
+    drawTextLines(framed, w * 0.14, h * 0.16, w * 0.86, h * 0.84, 16, 47);
+    assertClose('fullbleed_printed_frame', framed, fullFrame, 0.015);
+
+    // 4. Full-bleed off-white vignetted paper + text
+    const vignetted = makeCanvas([244, 242, 237]);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const dx = x / w - 0.5;
+        const dy = y / h - 0.5;
+        const v = Math.round(244 - 22 * (dx * dx + dy * dy));
+        const idx = (y * w + x) * 4;
+        vignetted[idx] = v;
+        vignetted[idx + 1] = Math.max(0, v - 2);
+        vignetted[idx + 2] = Math.max(0, v - 7);
+      }
+    }
+    drawTextLines(vignetted, w * 0.07, h * 0.07, w * 0.93, h * 0.9, 28, 41);
+    assertClose('fullbleed_vignetted_paper', vignetted, fullFrame, 0.015);
+
+    // 5. Partial-frame: bottom edge clipped by frame y=1.0
+    const clippedBotExpected: Quad = [
+      { x: 0.1, y: 0.1 },
+      { x: 0.9, y: 0.1 },
+      { x: 0.9, y: 1 },
+      { x: 0.1, y: 1 },
+    ];
+    const clippedBot = makeCanvas([60, 52, 44]);
+    fillRect(clippedBot, w * 0.1, h * 0.1, w * 0.9, h, [248, 246, 240]);
+    drawTextLines(clippedBot, w * 0.16, h * 0.16, w * 0.84, h * 0.92, 20, 31);
+    assertClose('partial_1_edge_clipped', clippedBot, clippedBotExpected, 0.03);
+
+    // 6. Partial-frame: left & bottom edges clipped by frame
+    const clipped2Expected: Quad = [
+      { x: 0, y: 0.12 },
+      { x: 0.88, y: 0.12 },
+      { x: 0.88, y: 1 },
+      { x: 0, y: 1 },
+    ];
+    const clipped2 = makeCanvas([52, 46, 42]);
+    fillRect(clipped2, 0, h * 0.12, w * 0.88, h, [250, 248, 242]);
+    drawTextLines(clipped2, w * 0.08, h * 0.18, w * 0.82, h * 0.92, 18, 37);
+    assertClose('partial_2_edges_clipped', clipped2, clipped2Expected, 0.03);
   });
 });

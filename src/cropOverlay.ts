@@ -93,10 +93,10 @@ export function createCropOverlay(
   const loupeCtx = loupe.getContext('2d');
 
   let currentCorners: Quad = [
-    { x: 0.06, y: 0.06 },
-    { x: 0.94, y: 0.06 },
-    { x: 0.94, y: 0.94 },
-    { x: 0.06, y: 0.94 },
+    { x: 0, y: 0 },
+    { x: 1, y: 0 },
+    { x: 1, y: 1 },
+    { x: 0, y: 1 },
   ];
   let activeSourceCanvas: HTMLCanvasElement | null = null;
   let activeEdgeDrag: EdgeIndex | null = null;
