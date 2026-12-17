@@ -113,6 +113,20 @@ fn dist2(dx: f32, dy: f32) -> f32 {
     (dx * dx + dy * dy).sqrt()
 }
 
+#[inline(always)]
+fn rgb_dist(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let dr = a[0] - b[0];
+    let dg = a[1] - b[1];
+    let db = a[2] - b[2];
+    (dr * dr + dg * dg + db * db).sqrt() * (1.0 / 1.732_050_8)
+}
+
+struct BorderSubstrate {
+    border_rgb: [f32; 3],
+    border_luma: f32,
+    uniform_paper_perimeter: bool,
+}
+
 fn shell_sort_by<T, F: FnMut(&T, &T) -> bool>(slice: &mut [T], mut less: F) {
     let n = slice.len();
     let mut gap = n / 2;
@@ -830,12 +844,12 @@ fn generate_hough_candidates(
     for edges in edge_sets {
         pooled.extend(extract_hough_lines(edges, sw, sh));
     }
-    if pooled.len() < 4 {
+    if pooled.len() < 2 {
         return;
     }
 
     shell_sort_by(&mut pooled, |a, b| a.strength > b.strength);
-    let mut lines: Vec<FittedLine> = Vec::with_capacity(20);
+    let mut lines: Vec<FittedLine> = Vec::with_capacity(24);
     for cand in pooled {
         let dup = lines.iter().any(|&k| {
             let ang = line_acute_angle_deg(k, cand);
@@ -854,34 +868,28 @@ fn generate_hough_candidates(
         }
     }
 
-    let min_sep = 0.10 * (sw.min(sh) as f32);
-    let mut pairs: Vec<(f32, usize, usize)> = Vec::new();
-    for i in 0..lines.len() {
-        for j in (i + 1)..lines.len() {
-            if line_acute_angle_deg(lines[i], lines[j]) > 36.0 {
-                continue;
-            }
-            let li = lines[i];
-            let mut lj = lines[j];
-            if li.nx * lj.nx + li.ny * lj.ny < 0.0 {
-                lj.nx = -lj.nx;
-                lj.ny = -lj.ny;
-            }
-            let mut anx = li.nx + lj.nx;
-            let mut any = li.ny + lj.ny;
-            let alen = dist2(anx, any).max(1e-6);
-            anx /= alen;
-            any /= alen;
-            let sep = ((lj.mid_x - li.mid_x) * anx + (lj.mid_y - li.mid_y) * any).abs();
-            if sep >= min_sep {
-                pairs.push((li.strength + lj.strength, i, j));
-            }
-        }
+    let real_count = lines.len();
+    let fw = (sw - 1) as f32;
+    let fh = (sh - 1) as f32;
+    let frame_specs = [
+        (1.0_f32, 0.0_f32, 0.0_f32, 0.0_f32, fh * 0.5, fh * 0.5),
+        (1.0, 0.0, fw, fw, fh * 0.5, fh * 0.5),
+        (0.0, 1.0, 0.0, fw * 0.5, 0.0, fw * 0.5),
+        (0.0, 1.0, fh, fw * 0.5, fh, fw * 0.5),
+    ];
+    for &(nx, ny, d, mid_x, mid_y, strength) in &frame_specs {
+        let (cnx, cny, cd) = canonicalize_line(nx, ny, d);
+        lines.push(FittedLine {
+            nx: cnx,
+            ny: cny,
+            d: cd,
+            mid_x,
+            mid_y,
+            strength,
+        });
     }
 
-    shell_sort_by(&mut pairs, |a, b| a.0 > b.0);
-    pairs.truncate(24);
-
+    let min_sep = 0.10 * (sw.min(sh) as f32);
     let pair_avg_normal = |idx_a: usize, idx_b: usize| -> (f32, f32) {
         let la = lines[idx_a];
         let mut lb = lines[idx_b];
@@ -895,22 +903,70 @@ fn generate_hough_candidates(
         (ax / alen, ay / alen)
     };
 
-    for (p1, &(_, a1, b1)) in pairs.iter().enumerate() {
+    let mut real_pairs: Vec<(f32, usize, usize)> = Vec::new();
+    for i in 0..real_count {
+        for j in (i + 1)..real_count {
+            if line_acute_angle_deg(lines[i], lines[j]) > 36.0 {
+                continue;
+            }
+            let (anx, any) = pair_avg_normal(i, j);
+            let sep = ((lines[j].mid_x - lines[i].mid_x) * anx
+                + (lines[j].mid_y - lines[i].mid_y) * any)
+                .abs();
+            if sep >= min_sep {
+                real_pairs.push((lines[i].strength + lines[j].strength, i, j));
+            }
+        }
+    }
+    shell_sort_by(&mut real_pairs, |a, b| a.0 > b.0);
+    real_pairs.truncate(24);
+
+    // Pair top real lines with near-parallel image boundaries for 1- or 2-edge clipped docs.
+    let mut frame_pairs: Vec<(f32, usize, usize)> = Vec::new();
+    for i in 0..real_count.min(12) {
+        for j in real_count..lines.len() {
+            if line_acute_angle_deg(lines[i], lines[j]) > 18.0 {
+                continue;
+            }
+            let (anx, any) = pair_avg_normal(i, j);
+            let sep = ((lines[j].mid_x - lines[i].mid_x) * anx
+                + (lines[j].mid_y - lines[i].mid_y) * any)
+                .abs();
+            if sep >= min_sep {
+                frame_pairs.push((lines[i].strength, i, j));
+            }
+        }
+    }
+    shell_sort_by(&mut frame_pairs, |a, b| a.0 > b.0);
+    frame_pairs.truncate(12);
+
+    let emit_pair_quad = |a1: usize, b1: usize, a2: usize, b2: usize, out: &mut Vec<Quad>| {
+        if a1 == a2 || a1 == b2 || b1 == a2 || b1 == b2 {
+            return;
+        }
         let n1 = pair_avg_normal(a1, b1);
-        for &(_, a2, b2) in pairs.iter().skip(p1 + 1) {
-            if a1 == a2 || a1 == b2 || b1 == a2 || b1 == b2 {
-                continue;
-            }
-            let n2 = pair_avg_normal(a2, b2);
-            let dot = (n1.0 * n2.0 + n1.1 * n2.1).abs();
-            if dot > FRAC_1_SQRT_2 {
-                continue;
-            }
-            let Some(c0) = intersect_lines(lines[a1], lines[a2]) else { continue };
-            let Some(c1) = intersect_lines(lines[a1], lines[b2]) else { continue };
-            let Some(c2) = intersect_lines(lines[b1], lines[b2]) else { continue };
-            let Some(c3) = intersect_lines(lines[b1], lines[a2]) else { continue };
-            push_quad_from_px([c0, c1, c2, c3], sw, sh, candidates);
+        let n2 = pair_avg_normal(a2, b2);
+        if (n1.0 * n2.0 + n1.1 * n2.1).abs() > FRAC_1_SQRT_2 {
+            return;
+        }
+        let Some(c0) = intersect_lines(lines[a1], lines[a2]) else { return };
+        let Some(c1) = intersect_lines(lines[a1], lines[b2]) else { return };
+        let Some(c2) = intersect_lines(lines[b1], lines[b2]) else { return };
+        let Some(c3) = intersect_lines(lines[b1], lines[a2]) else { return };
+        push_quad_from_px([c0, c1, c2, c3], sw, sh, out);
+    };
+
+    for (p1, &(_, a1, b1)) in real_pairs.iter().enumerate() {
+        for &(_, a2, b2) in real_pairs.iter().skip(p1 + 1) {
+            emit_pair_quad(a1, b1, a2, b2, candidates);
+        }
+        for &(_, a2, b2) in &frame_pairs {
+            emit_pair_quad(a1, b1, a2, b2, candidates);
+        }
+    }
+    for (p1, &(_, a1, b1)) in frame_pairs.iter().enumerate() {
+        for &(_, a2, b2) in frame_pairs.iter().skip(p1 + 1) {
+            emit_pair_quad(a1, b1, a2, b2, candidates);
         }
     }
 }
@@ -1186,11 +1242,9 @@ fn generate_contour_candidates(
 
     let mut masks: Vec<Vec<bool>> = Vec::with_capacity(4);
     let mut color_dist = vec![0.0_f32; len];
-    for i in 0..len {
-        let dr = closed_rgb[0][i] - med_r;
-        let dg = closed_rgb[1][i] - med_g;
-        let db = closed_rgb[2][i] - med_b;
-        color_dist[i] = ((dr * dr + dg * dg + db * db).sqrt()) * (1.0 / 1.732_050_8);
+    let med_rgb = [med_r, med_g, med_b];
+    for (i, slot) in color_dist.iter_mut().enumerate() {
+        *slot = rgb_dist([closed_rgb[0][i], closed_rgb[1][i], closed_rgb[2][i]], med_rgb);
     }
     let (t_dist, _, _) = otsu_threshold(&color_dist);
     if t_dist >= 14.0 {
@@ -1320,6 +1374,119 @@ fn generate_contour_candidates(
     }
 }
 
+fn analyze_border_substrate(sharp_rgb: &[Vec<f32>; 3], sw: usize, sh: usize) -> BorderSubstrate {
+    let inset = 2usize;
+    let ring = 3usize.max(sw.min(sh) / 48);
+    let x_end = sw.saturating_sub(inset);
+    let y_end = sh.saturating_sub(inset);
+    let strips = [
+        (inset, inset, x_end, (inset + ring).min(sh)),
+        (inset, sh.saturating_sub(inset + ring), x_end, y_end),
+        (inset, inset, (inset + ring).min(sw), y_end),
+        (sw.saturating_sub(inset + ring), inset, x_end, y_end),
+    ];
+
+    let mut side_rgb = [[0.0_f32; 3]; 4];
+    let mut all_r = Vec::new();
+    let mut all_g = Vec::new();
+    let mut all_b = Vec::new();
+    let mut sr = Vec::new();
+    let mut sg = Vec::new();
+    let mut sb = Vec::new();
+    let mut sl = Vec::new();
+    let mut max_side_mad = 0.0_f32;
+
+    for (idx_s, &(sx0, sy0, sx1, sy1)) in strips.iter().enumerate() {
+        sr.clear();
+        sg.clear();
+        sb.clear();
+        sl.clear();
+        for y in sy0..sy1 {
+            let row = y * sw;
+            for x in sx0..sx1 {
+                let i = row + x;
+                let r = sharp_rgb[0][i];
+                let g = sharp_rgb[1][i];
+                let b = sharp_rgb[2][i];
+                sr.push(r);
+                sg.push(g);
+                sb.push(b);
+                sl.push(luma_rgb(r, g, b));
+                all_r.push(r);
+                all_g.push(g);
+                all_b.push(b);
+            }
+        }
+        side_rgb[idx_s] = [histogram_median(&sr), histogram_median(&sg), histogram_median(&sb)];
+        let med_l = histogram_median(&sl);
+        for v in &mut sl {
+            *v = (*v - med_l).abs();
+        }
+        max_side_mad = max_side_mad.max(histogram_median(&sl));
+    }
+
+    let br = histogram_median(&all_r);
+    let bg = histogram_median(&all_g);
+    let bb = histogram_median(&all_b);
+    let border_luma = luma_rgb(br, bg, bb);
+
+    let mut side_spread = 0.0_f32;
+    for i in 0..4 {
+        for j in (i + 1)..4 {
+            let [ar, ag, ab] = side_rgb[i];
+            let [br, bg, bb] = side_rgb[j];
+            side_spread = side_spread
+                .max((ar - br).abs())
+                .max((ag - bg).abs())
+                .max((ab - bb).abs());
+        }
+    }
+
+    BorderSubstrate {
+        border_rgb: [br, bg, bb],
+        border_luma,
+        uniform_paper_perimeter: border_luma >= 190.0 && max_side_mad <= 14.0 && side_spread <= 28.0,
+    }
+}
+
+fn is_full_bleed_document(
+    substrate: &BorderSubstrate,
+    sharp_rgb: &[Vec<f32>; 3],
+    sw: usize,
+    sh: usize,
+) -> bool {
+    if !substrate.uniform_paper_perimeter {
+        return false;
+    }
+    let x0 = ((sw as f32 * 0.06).floor() as usize).clamp(1, sw.saturating_sub(2));
+    let x1 = ((sw as f32 * 0.94).ceil() as usize).clamp(x0 + 1, sw.saturating_sub(1));
+    let y0 = ((sh as f32 * 0.06).floor() as usize).clamp(1, sh.saturating_sub(2));
+    let y1 = ((sh as f32 * 0.94).ceil() as usize).clamp(y0 + 1, sh.saturating_sub(1));
+
+    let mut total = 0usize;
+    let mut paper = 0usize;
+    let mut ink = 0usize;
+    for y in (y0..y1).step_by(2) {
+        let row = y * sw;
+        for x in (x0..x1).step_by(2) {
+            let i = row + x;
+            let px = [sharp_rgb[0][i], sharp_rgb[1][i], sharp_rgb[2][i]];
+            if rgb_dist(px, substrate.border_rgb) <= 34.0 {
+                paper += 1;
+            }
+            if luma_rgb(px[0], px[1], px[2]) < substrate.border_luma - 36.0 {
+                ink += 1;
+            }
+            total += 1;
+        }
+    }
+    if total == 0 {
+        return false;
+    }
+    let inv = 1.0 / total as f32;
+    (paper as f32 * inv) >= 0.40 && (ink as f32 * inv) >= 0.004
+}
+
 #[allow(clippy::too_many_arguments)]
 fn evaluate_step_view(
     rgb: &[Vec<f32>; 3],
@@ -1332,9 +1499,19 @@ fn evaluate_step_view(
     log_lut: &[f32; 256],
 ) -> f32 {
     const SAMPLES: usize = 24;
-    let mut step_vecs = [[0.0_f32; 4]; 4 * SAMPLES];
+    let clipped_count = border_clipped_side.iter().filter(|&&b| b).count();
+    if clipped_count >= 3 {
+        return 0.0;
+    }
+
+    let fw = (sw - 1) as f32;
+    let fh = (sh - 1) as f32;
+    let mut step_near = [[0.0_f32; 4]; 4 * SAMPLES];
+    let mut step_far = [[0.0_f32; 4]; 4 * SAMPLES];
     let mut valid_step = [false; 4 * SAMPLES];
     let mut v_mean = [0.0_f32; 4];
+    let mut sum_in = [0.0_f32; 3];
+    let mut sum_out = [0.0_f32; 3];
     let mut valid_cnt = 0usize;
 
     let mut side_geom = [((0.0_f32, 0.0_f32), (0.0_f32, 0.0_f32), (0.0_f32, 0.0_f32)); 4];
@@ -1350,18 +1527,23 @@ fn evaluate_step_view(
         let nx = ty;
         let ny = -tx;
         side_geom[e] = (a, (tx, ty), (nx, ny));
+        if border_clipped_side[e] {
+            continue;
+        }
 
         for s in 0..SAMPLES {
             let t = 0.08 + 0.84 * (s as f32 / (SAMPLES - 1) as f32);
             let px_s = a.0 + dx * t;
             let py_s = a.1 + dy * t;
-            let out_x = (px_s + nx * 5.0).clamp(0.0, (sw - 1) as f32);
-            let out_y = (py_s + ny * 5.0).clamp(0.0, (sh - 1) as f32);
+            let out_x = (px_s + nx * 5.0).clamp(0.0, fw);
+            let out_y = (py_s + ny * 5.0).clamp(0.0, fh);
             if dist2(out_x - px_s, out_y - py_s) < 1.5 {
                 continue;
             }
-            let in_x = (px_s - nx * 5.0).clamp(0.0, (sw - 1) as f32);
-            let in_y = (py_s - ny * 5.0).clamp(0.0, (sh - 1) as f32);
+            let in_x = (px_s - nx * 5.0).clamp(0.0, fw);
+            let in_y = (py_s - ny * 5.0).clamp(0.0, fh);
+            let far_x = (px_s + nx * 11.0).clamp(0.0, fw);
+            let far_y = (py_s + ny * 11.0).clamp(0.0, fh);
 
             let ri = sample_bilinear(&rgb[0], sw, sh, in_x, in_y);
             let gi = sample_bilinear(&rgb[1], sw, sh, in_x, in_y);
@@ -1369,29 +1551,47 @@ fn evaluate_step_view(
             let ro = sample_bilinear(&rgb[0], sw, sh, out_x, out_y);
             let go = sample_bilinear(&rgb[1], sw, sh, out_x, out_y);
             let bo = sample_bilinear(&rgb[2], sw, sh, out_x, out_y);
+            let rf = sample_bilinear(&rgb[0], sw, sh, far_x, far_y);
+            let gf = sample_bilinear(&rgb[1], sw, sh, far_x, far_y);
+            let bf = sample_bilinear(&rgb[2], sw, sh, far_x, far_y);
+
             let li = log_lut[(luma_rgb(ri, gi, bi).clamp(0.0, 255.0)) as usize];
             let lo = log_lut[(luma_rgb(ro, go, bo).clamp(0.0, 255.0)) as usize];
+            let lf = log_lut[(luma_rgb(rf, gf, bf).clamp(0.0, 255.0)) as usize];
 
             let k = e * SAMPLES + s;
-            let v = [ri - ro, gi - go, bi - bo, li - lo];
-            step_vecs[k] = v;
+            let v_n = [ri - ro, gi - go, bi - bo, li - lo];
+            let v_f = [ri - rf, gi - gf, bi - bf, li - lf];
+            step_near[k] = v_n;
+            step_far[k] = v_f;
             valid_step[k] = true;
             for c in 0..4 {
-                v_mean[c] += v[c];
+                v_mean[c] += v_n[c];
             }
+            sum_in[0] += ri;
+            sum_in[1] += gi;
+            sum_in[2] += bi;
+            sum_out[0] += ro;
+            sum_out[1] += go;
+            sum_out[2] += bo;
             valid_cnt += 1;
         }
     }
 
-    if valid_cnt == 0 {
+    if valid_cnt < 16 {
         return 0.0;
     }
     let inv_cnt = 1.0 / valid_cnt as f32;
+    let in_mean = [sum_in[0] * inv_cnt, sum_in[1] * inv_cnt, sum_in[2] * inv_cnt];
+    let out_mean = [sum_out[0] * inv_cnt, sum_out[1] * inv_cnt, sum_out[2] * inv_cnt];
+    if clipped_count > 0 && rgb_dist(in_mean, out_mean) < 18.0 {
+        return 0.0;
+    }
+
     let mut u_norm_sq = 0.0_f32;
-    for (c, slot) in v_mean.iter_mut().enumerate() {
+    for slot in &mut v_mean {
         *slot *= inv_cnt;
         u_norm_sq += *slot * *slot;
-        let _ = c;
     }
     if u_norm_sq < 1e-4 {
         return 0.0;
@@ -1407,8 +1607,37 @@ fn evaluate_step_view(
     let mut side_scores = [0.0_f32; 4];
     let mut step_sum_all = 0.0_f32;
     let mut step_cnt_all = 0usize;
+    let mut min_visible_side = f32::INFINITY;
 
     for e in 0..4 {
+        if border_clipped_side[e] {
+            let a = px[e];
+            let b = px[(e + 1) % 4];
+            let dx = b.0 - a.0;
+            let dy = b.1 - a.1;
+            let (_, _, (nx, ny)) = side_geom[e];
+            let mut match_cnt = 0usize;
+            for s in 0..SAMPLES {
+                let t = 0.08 + 0.84 * (s as f32 / (SAMPLES - 1) as f32);
+                let in_x = (a.0 + dx * t - nx * 4.0).clamp(0.0, fw);
+                let in_y = (a.1 + dy * t - ny * 4.0).clamp(0.0, fh);
+                let sample = [
+                    sample_bilinear(&rgb[0], sw, sh, in_x, in_y),
+                    sample_bilinear(&rgb[1], sw, sh, in_x, in_y),
+                    sample_bilinear(&rgb[2], sw, sh, in_x, in_y),
+                ];
+                if rgb_dist(sample, in_mean) < rgb_dist(sample, out_mean) * 0.85 {
+                    match_cnt += 1;
+                }
+            }
+            let doc_match = match_cnt as f32 / SAMPLES as f32;
+            if doc_match < 0.65 {
+                return 0.0;
+            }
+            side_scores[e] = (0.48 * doc_match).min(0.45);
+            continue;
+        }
+
         let mut step_sum = 0.0_f32;
         let mut step_cnt = 0usize;
         for s in 0..SAMPLES {
@@ -1416,9 +1645,13 @@ fn evaluate_step_view(
             if !valid_step[k] {
                 continue;
             }
-            let v = step_vecs[k];
-            let dot = v[0] * u_mean[0] + v[1] * u_mean[1] + v[2] * u_mean[2] + v[3] * u_mean[3];
-            let proj = dot.max(0.0) * 0.5;
+            let vn = step_near[k];
+            let vf = step_far[k];
+            let dot_n = vn[0] * u_mean[0] + vn[1] * u_mean[1] + vn[2] * u_mean[2] + vn[3] * u_mean[3];
+            let dot_f = vf[0] * u_mean[0] + vf[1] * u_mean[1] + vf[2] * u_mean[2] + vf[3] * u_mean[3];
+            let proj_n = dot_n.max(0.0) * 0.5;
+            let proj_f = dot_f.max(0.0) * 0.5;
+            let proj = 0.20 * proj_n + 0.80 * proj_n.min(proj_f);
             step_sum += proj / (proj + 26.0);
             step_cnt += 1;
         }
@@ -1429,9 +1662,9 @@ fn evaluate_step_view(
         };
         step_sum_all += step_sum;
         step_cnt_all += step_cnt;
-        let mut side_e = edge_parts[e] * (0.15 + 0.85 * mean_step_e);
-        if border_clipped_side[e] {
-            side_e = side_e.min(0.42);
+        let side_e = edge_parts[e] * (0.15 + 0.85 * mean_step_e);
+        if side_e < min_visible_side {
+            min_visible_side = side_e;
         }
         side_scores[e] = side_e;
     }
@@ -1441,6 +1674,14 @@ fn evaluate_step_view(
     } else {
         0.0
     };
+    if clipped_count == 0 {
+        if min_visible_side < 0.14 || mean_step_all < 0.18 {
+            return 0.0;
+        }
+    } else if min_visible_side < 0.24 || mean_step_all < 0.22 {
+        return 0.0;
+    }
+
     let mut min_side = f32::INFINITY;
     let mut second_min_side = f32::INFINITY;
     for &s in &side_scores {
@@ -1451,9 +1692,6 @@ fn evaluate_step_view(
             second_min_side = s;
         }
     }
-    if min_side < 0.14 || mean_step_all < 0.18 {
-        return 0.0;
-    }
     let mean_side = (side_scores[0] + side_scores[1] + side_scores[2] + side_scores[3]) * 0.25;
     let boundary_score = 0.50 * mean_side + 0.35 * min_side + 0.15 * second_min_side;
 
@@ -1462,6 +1700,9 @@ fn evaluate_step_view(
     let fh_m2 = (sh - 2) as f32;
 
     for e in 0..4 {
+        if border_clipped_side[e] {
+            continue;
+        }
         let a = px[e];
         let b = px[(e + 1) % 4];
         let (_, (tx, ty), (nx, ny)) = side_geom[e];
@@ -1475,13 +1716,13 @@ fn evaluate_step_view(
                 if ex < 1.5 || ex > fw_m2 || ey < 1.5 || ey > fh_m2 {
                     continue;
                 }
-                let out_x = (ex + nx * 5.0).clamp(0.0, (sw - 1) as f32);
-                let out_y = (ey + ny * 5.0).clamp(0.0, (sh - 1) as f32);
+                let out_x = (ex + nx * 5.0).clamp(0.0, fw);
+                let out_y = (ey + ny * 5.0).clamp(0.0, fh);
                 if dist2(out_x - ex, out_y - ey) < 1.5 {
                     continue;
                 }
-                let in_x = (ex - nx * 5.0).clamp(0.0, (sw - 1) as f32);
-                let in_y = (ey - ny * 5.0).clamp(0.0, (sh - 1) as f32);
+                let in_x = (ex - nx * 5.0).clamp(0.0, fw);
+                let in_y = (ey - ny * 5.0).clamp(0.0, fh);
 
                 let mut best_aligned = 0.0_f32;
                 for off in -2isize..=2 {
@@ -1535,11 +1776,15 @@ fn evaluate_step_view(
     (boundary_score - t_penalty).max(0.0)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn score_quad(
     q: &Quad,
     sharp_grad: &GradField,
+    sharp_rgb: &[Vec<f32>; 3],
     closed_rgb: &[Vec<f32>; 3],
     opened_rgb: &[Vec<f32>; 3],
+    closed_luma: &[f32],
+    substrate: &BorderSubstrate,
     sw: usize,
     sh: usize,
     log_lut: &[f32; 256],
@@ -1553,6 +1798,105 @@ fn score_quad(
         (q[2].x * fw, q[2].y * fh),
         (q[3].x * fw, q[3].y * fh),
     ];
+
+    let area = quad_area(q);
+    if substrate.uniform_paper_perimeter && area < 0.88 {
+        let mut interior = [(0.0_f32, [0.0_f32; 3]); 25];
+        let mut n_in = 0usize;
+        for gy in 0..5 {
+            let v = 0.20 + 0.15 * gy as f32;
+            for gx in 0..5 {
+                let u = 0.20 + 0.15 * gx as f32;
+                let sx = ((1.0 - v) * ((1.0 - u) * px[0].0 + u * px[1].0)
+                    + v * ((1.0 - u) * px[3].0 + u * px[2].0))
+                    .clamp(0.0, fw);
+                let sy = ((1.0 - v) * ((1.0 - u) * px[0].1 + u * px[1].1)
+                    + v * ((1.0 - u) * px[3].1 + u * px[2].1))
+                    .clamp(0.0, fh);
+                let r = sample_bilinear(&closed_rgb[0], sw, sh, sx, sy);
+                let g = sample_bilinear(&closed_rgb[1], sw, sh, sx, sy);
+                let b = sample_bilinear(&closed_rgb[2], sw, sh, sx, sy);
+                interior[n_in] = (luma_rgb(r, g, b), [r, g, b]);
+                n_in += 1;
+            }
+        }
+        for i in 1..n_in {
+            let mut j = i;
+            while j > 0 && interior[j].0 < interior[j - 1].0 {
+                interior.swap(j, j - 1);
+                j -= 1;
+            }
+        }
+        let (in_luma, in_surface) = interior[(n_in * 2) / 3];
+        let in_border_dist = rgb_dist(in_surface, substrate.border_rgb);
+        if in_luma <= substrate.border_luma + 6.0 && in_border_dist < 42.0 {
+            return 0.0;
+        }
+
+        let mut min_x = px[0].0;
+        let mut max_x = px[0].0;
+        let mut min_y = px[0].1;
+        let mut max_y = px[0].1;
+        for &(x, y) in &px[1..] {
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+        }
+        let pad = 3usize;
+        let gap = 4usize;
+        let x_end = sw.saturating_sub(pad);
+        let y_end = sh.saturating_sub(pad);
+        let qx0 = (min_x.floor() as usize).clamp(pad, x_end);
+        let qx1 = (max_x.ceil() as usize).clamp(qx0, x_end);
+        let qy0 = (min_y.floor() as usize).clamp(pad, y_end);
+        let qy1 = (max_y.ceil() as usize).clamp(qy0, y_end);
+
+        let ext_boxes = [
+            (pad, pad, x_end, qy0.saturating_sub(gap)),
+            (pad, (qy1 + gap).min(y_end), x_end, y_end),
+            (pad, qy0, qx0.saturating_sub(gap), qy1),
+            ((qx1 + gap).min(x_end), qy0, x_end, qy1),
+        ];
+        let mut regions_with_text = 0usize;
+        let mut total_strokes = 0usize;
+        let mut total_sampled = 0usize;
+        for &(rx0, ry0, rx1, ry1) in &ext_boxes {
+            if rx1 < rx0 + 8 || ry1 < ry0 + 8 {
+                continue;
+            }
+            let mut sampled = 0usize;
+            let mut strokes = 0usize;
+            for y in (ry0..ry1).step_by(2) {
+                let row = y * sw;
+                for x in (rx0..rx1).step_by(2) {
+                    let i = row + x;
+                    let sl = luma_rgb(sharp_rgb[0][i], sharp_rgb[1][i], sharp_rgb[2][i]);
+                    if sl < substrate.border_luma - 45.0
+                        && (closed_luma[i] >= substrate.border_luma - 65.0
+                            || closed_luma[i] - sl >= 35.0)
+                    {
+                        strokes += 1;
+                    }
+                    sampled += 1;
+                }
+            }
+            if sampled > 0 {
+                total_sampled += sampled;
+                total_strokes += strokes;
+                if strokes >= 6 && (strokes as f32 / sampled as f32) >= 0.006 {
+                    regions_with_text += 1;
+                }
+            }
+        }
+        if regions_with_text >= 2
+            || (total_strokes >= 25
+                && total_sampled > 0
+                && (total_strokes as f32 / total_sampled as f32) >= 0.012)
+        {
+            return 0.0;
+        }
+    }
 
     let mut edge_parts = [0.0_f32; 4];
     let mut border_clipped = [false; 4];
@@ -1636,7 +1980,6 @@ fn score_quad(
         return 0.0;
     }
 
-    let area = quad_area(q);
     let area_mod = area.sqrt().sqrt();
 
     let mut angle_excess = 0.0_f32;
@@ -1701,6 +2044,20 @@ fn refine_quad_edges(q: Quad, sharp_grad: &GradField, sw: usize, sh: usize) -> O
             mid_y: 0.5 * (a.1 + b.1),
             strength: 1.0,
         };
+
+        let mut border_cnt = 0usize;
+        for s in 0..SAMPLES {
+            let t = 0.10 + 0.80 * (s as f32 / (SAMPLES - 1) as f32);
+            let px_s = a.0 + dx * t;
+            let py_s = a.1 + dy * t;
+            if px_s <= 1.5 || px_s >= fw - 1.5 || py_s <= 1.5 || py_s >= fh - 1.5 {
+                border_cnt += 1;
+            }
+        }
+        if (border_cnt as f32 / SAMPLES as f32) > 0.60 {
+            refined_lines[e] = fallback_line;
+            continue;
+        }
 
         let mut snaps: Vec<(f32, f32, f32, f32)> = Vec::with_capacity(SAMPLES);
         for s in 0..SAMPLES {
@@ -1775,7 +2132,7 @@ pub fn detect_document_corners(rgba: &[u8], width: u32, height: u32) -> (Quad, D
         .and_then(|p| p.checked_mul(4))
         .unwrap_or(usize::MAX);
     if width < 16 || height < 16 || rgba.len() < expected {
-        return (create_inset_quad(0.06), DetectionConfidence::Fallback);
+        return (create_inset_quad(0.0), DetectionConfidence::Fallback);
     }
 
     let src_w = width as usize;
@@ -1842,10 +2199,22 @@ pub fn detect_document_corners(rgba: &[u8], width: u32, height: u32) -> (Quad, D
         }
     }
 
+    let substrate = analyze_border_substrate(&sharp_rgb, sw, sh);
     let mut best_quad: Option<Quad> = None;
     let mut best_score = 0.0_f32;
     for cand in candidates {
-        let score = score_quad(&cand, &sharp_grad, &closed_rgb, &opened_rgb, sw, sh, &log_lut);
+        let score = score_quad(
+            &cand,
+            &sharp_grad,
+            &sharp_rgb,
+            &closed_rgb,
+            &opened_rgb,
+            &closed_luma,
+            &substrate,
+            sw,
+            sh,
+            &log_lut,
+        );
         if score > best_score {
             best_score = score;
             best_quad = Some(cand);
@@ -1853,14 +2222,31 @@ pub fn detect_document_corners(rgba: &[u8], width: u32, height: u32) -> (Quad, D
     }
 
     let Some(winner) = best_quad else {
-        return (create_inset_quad(0.06), DetectionConfidence::Fallback);
+        if is_full_bleed_document(&substrate, &sharp_rgb, sw, sh) {
+            return (create_inset_quad(0.0), DetectionConfidence::Detected);
+        }
+        return (create_inset_quad(0.0), DetectionConfidence::Fallback);
     };
     if best_score < 0.22 {
-        return (create_inset_quad(0.06), DetectionConfidence::Fallback);
+        if is_full_bleed_document(&substrate, &sharp_rgb, sw, sh) {
+            return (create_inset_quad(0.0), DetectionConfidence::Detected);
+        }
+        return (create_inset_quad(0.0), DetectionConfidence::Fallback);
     }
 
     if let Some(refined) = refine_quad_edges(winner, &sharp_grad, sw, sh) {
-        let refined_score = score_quad(&refined, &sharp_grad, &closed_rgb, &opened_rgb, sw, sh, &log_lut);
+        let refined_score = score_quad(
+            &refined,
+            &sharp_grad,
+            &sharp_rgb,
+            &closed_rgb,
+            &opened_rgb,
+            &closed_luma,
+            &substrate,
+            sw,
+            sh,
+            &log_lut,
+        );
         if refined_score >= best_score * 0.98 {
             return (refined, DetectionConfidence::Detected);
         }
@@ -2099,7 +2485,7 @@ mod tests {
         let blank = vec![200u8; (w * h * 4) as usize];
         let (fb_corners, fb_conf) = detect_document_corners(&blank, w, h);
         assert_eq!(fb_conf, DetectionConfidence::Fallback);
-        assert_eq!(fb_corners, create_inset_quad(0.06));
+        assert_eq!(fb_corners, create_inset_quad(0.0));
     }
 
     #[test]
@@ -2462,7 +2848,7 @@ mod tests {
         let blank = make_canvas(w, h, [200, 200, 200]);
         let (fb1, conf1) = detect_document_corners(&blank, w, h);
         assert_eq!(conf1, DetectionConfidence::Fallback);
-        assert_eq!(fb1, create_inset_quad(0.06));
+        assert_eq!(fb1, create_inset_quad(0.0));
 
         let mut noise = vec![255u8; (w * h * 4) as usize];
         let mut rng = 0x1234_5678u32;
@@ -2477,6 +2863,136 @@ mod tests {
         }
         let (fb2, conf2) = detect_document_corners(&noise, w, h);
         assert_eq!(conf2, DetectionConfidence::Fallback, "random noise must return Fallback");
-        assert_eq!(fb2, create_inset_quad(0.06));
+        assert_eq!(fb2, create_inset_quad(0.0));
+    }
+
+    fn draw_text_lines(
+        rgba: &mut [u8],
+        w: u32,
+        h: u32,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        lines: usize,
+        seed: u32,
+    ) {
+        let mut s = seed;
+        for i in 0..lines {
+            s = s.wrapping_mul(1664525).wrapping_add(1013904223);
+            let frac = 0.55 + 0.45 * ((s >> 8) as f32 / ((1u32 << 24) as f32));
+            let y = y0 + (y1 - y0) * (i as f32 / (lines.saturating_sub(1).max(1) as f32));
+            let lx1 = x0 + (x1 - x0) * frac;
+            fill_rect(
+                rgba,
+                w,
+                h,
+                [
+                    x0.max(0.0) as u32,
+                    y.max(0.0) as u32,
+                    lx1.ceil().max(0.0) as u32,
+                    (y + 3.0).ceil().max(0.0) as u32,
+                ],
+                [30, 34, 38],
+            );
+        }
+    }
+
+    #[test]
+    fn detects_fullbleed_and_clipped_documents_without_interior_lock() {
+        let w = 198u32;
+        let h = 256u32;
+        let fw = w as f32;
+        let fh = h as f32;
+        let full_frame = create_inset_quad(0.0);
+
+        // 1. Full-bleed white invoice text page (AWS Page 2 pattern)
+        let mut page2 = make_canvas(w, h, [255, 255, 255]);
+        fill_rect(&mut page2, w, h, [0, 0, w, 1], [20, 20, 20]);
+        draw_text_lines(&mut page2, w, h, fw * 0.055, fh * 0.043, fw * 0.92, fh * 0.64, 34, 7);
+        fill_rect(
+            &mut page2,
+            w,
+            h,
+            [(fw * 0.84) as u32, (fh * 0.945) as u32, (fw * 0.93) as u32, (fh * 0.96) as u32],
+            [40, 40, 40],
+        );
+        assert_quad_close("fullbleed_invoice_page2", &page2, w, h, full_frame, 0.015);
+
+        // 2. Full-bleed white invoice with tinted bordered summary table (AWS Page 1 pattern)
+        let mut page1 = make_canvas(w, h, [255, 255, 255]);
+        fill_rect(
+            &mut page1,
+            w,
+            h,
+            [(fw * 0.82) as u32, (fh * 0.04) as u32, (fw * 0.92) as u32, (fh * 0.10) as u32],
+            [110, 60, 175],
+        );
+        draw_text_lines(&mut page1, w, h, fw * 0.06, fh * 0.06, fw * 0.55, fh * 0.24, 8, 11);
+        let tx0 = (fw * 0.06) as u32;
+        let ty0 = (fh * 0.28) as u32;
+        let tx1 = (fw * 0.94) as u32;
+        let ty1 = (fh * 0.62) as u32;
+        fill_rect(&mut page1, w, h, [tx0, ty0, tx1, ty1], [240, 242, 246]);
+        fill_rect(&mut page1, w, h, [tx0, ty0, tx1, ty0 + 2], [110, 115, 125]);
+        fill_rect(&mut page1, w, h, [tx0, ty1 - 2, tx1, ty1], [110, 115, 125]);
+        fill_rect(&mut page1, w, h, [tx0, ty0, tx0 + 2, ty1], [110, 115, 125]);
+        fill_rect(&mut page1, w, h, [tx1 - 2, ty0, tx1, ty1], [110, 115, 125]);
+        draw_text_lines(&mut page1, w, h, fw * 0.09, fh * 0.32, fw * 0.90, fh * 0.58, 9, 13);
+        draw_text_lines(&mut page1, w, h, fw * 0.06, fh * 0.68, fw * 0.70, fh * 0.88, 5, 17);
+        assert_quad_close("fullbleed_invoice_with_table", &page1, w, h, full_frame, 0.015);
+
+        // 3. Full-bleed white page with thin 2px decorative frame
+        let mut framed = make_canvas(w, h, [255, 255, 255]);
+        let fx0 = (fw * 0.08) as u32;
+        let fy0 = (fh * 0.08) as u32;
+        let fx1 = (fw * 0.92) as u32;
+        let fy1 = (fh * 0.92) as u32;
+        fill_rect(&mut framed, w, h, [fx0, fy0, fx1, fy0 + 2], [60, 60, 60]);
+        fill_rect(&mut framed, w, h, [fx0, fy1 - 2, fx1, fy1], [60, 60, 60]);
+        fill_rect(&mut framed, w, h, [fx0, fy0, fx0 + 2, fy1], [60, 60, 60]);
+        fill_rect(&mut framed, w, h, [fx1 - 2, fy0, fx1, fy1], [60, 60, 60]);
+        draw_text_lines(&mut framed, w, h, fw * 0.14, fh * 0.16, fw * 0.86, fh * 0.84, 16, 47);
+        assert_quad_close("fullbleed_printed_frame", &framed, w, h, full_frame, 0.015);
+
+        // 4. Full-bleed off-white vignetted paper + text
+        let mut vignetted = make_canvas(w, h, [244, 242, 237]);
+        for y in 0..h {
+            for x in 0..w {
+                let dx = x as f32 / fw - 0.5;
+                let dy = y as f32 / fh - 0.5;
+                let v = (244.0 - 22.0 * (dx * dx + dy * dy)).round() as u8;
+                let idx = ((y * w + x) * 4) as usize;
+                vignetted[idx] = v;
+                vignetted[idx + 1] = v.saturating_sub(2);
+                vignetted[idx + 2] = v.saturating_sub(7);
+            }
+        }
+        draw_text_lines(&mut vignetted, w, h, fw * 0.07, fh * 0.07, fw * 0.93, fh * 0.90, 28, 41);
+        assert_quad_close("fullbleed_vignetted_paper", &vignetted, w, h, full_frame, 0.015);
+
+        // 5. Partial-frame: bottom edge clipped by frame y=1.0
+        let clipped_bot_expected = [
+            Point::new(0.10, 0.10),
+            Point::new(0.90, 0.10),
+            Point::new(0.90, 1.00),
+            Point::new(0.10, 1.00),
+        ];
+        let mut clipped_bot = make_canvas(w, h, [60, 52, 44]);
+        fill_quad(&mut clipped_bot, w, h, clipped_bot_expected, [248, 246, 240]);
+        draw_text_lines(&mut clipped_bot, w, h, fw * 0.16, fh * 0.16, fw * 0.84, fh * 0.92, 20, 31);
+        assert_quad_close("partial_1_edge_clipped", &clipped_bot, w, h, clipped_bot_expected, 0.03);
+
+        // 6. Partial-frame: left & bottom edges clipped by frame
+        let clipped_2_expected = [
+            Point::new(0.00, 0.12),
+            Point::new(0.88, 0.12),
+            Point::new(0.88, 1.00),
+            Point::new(0.00, 1.00),
+        ];
+        let mut clipped_2 = make_canvas(w, h, [52, 46, 42]);
+        fill_quad(&mut clipped_2, w, h, clipped_2_expected, [250, 248, 242]);
+        draw_text_lines(&mut clipped_2, w, h, fw * 0.08, fh * 0.18, fw * 0.82, fh * 0.92, 18, 37);
+        assert_quad_close("partial_2_edges_clipped", &clipped_2, w, h, clipped_2_expected, 0.03);
     }
 }

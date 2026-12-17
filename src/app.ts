@@ -73,6 +73,7 @@ import {
   type ImageExportScope,
   type PdfExportOptions,
   type PdfExportScope,
+  type Quad,
   type ScanPage,
   type TextAnnotation,
   type WatermarkOptions,
@@ -1026,27 +1027,36 @@ btnAutoDetect.addEventListener('click', async () => {
   const initialCornersKey = JSON.stringify(active.corners);
   const initialRotation = active.rotation;
   const initialPagesCount = initialSnap.pages.length;
-  const sample = await extractDetectionSample(active);
-  const res = await detectDocumentCornersAccelerated(sample.data, sample.width, sample.height);
-  if (seq !== autoDetectSeq) return;
-  const latestSnap = manager.getSnapshot();
-  const latest = latestSnap.pages.find((p) => p.id === latestSnap.activePageId);
-  if (
-    !latest ||
-    latest.id !== pageId ||
-    latestSnap.view !== 'workspace' ||
-    latestSnap.mode !== 'crop' ||
-    latestSnap.pages.length !== initialPagesCount ||
-    JSON.stringify(latest.corners) !== initialCornersKey ||
-    latest.rotation !== initialRotation
-  ) {
-    return;
+  btnAutoDetect.disabled = true;
+  btnAutoDetect.setAttribute('aria-busy', 'true');
+  try {
+    const sample = await extractDetectionSample(active);
+    const res = await detectDocumentCornersAccelerated(sample.data, sample.width, sample.height);
+    if (seq !== autoDetectSeq) return;
+    const latestSnap = manager.getSnapshot();
+    const latest = latestSnap.pages.find((p) => p.id === latestSnap.activePageId);
+    if (
+      !latest ||
+      latest.id !== pageId ||
+      latestSnap.view !== 'workspace' ||
+      latestSnap.mode !== 'crop' ||
+      latestSnap.pages.length !== initialPagesCount ||
+      JSON.stringify(latest.corners) !== initialCornersKey ||
+      latest.rotation !== initialRotation
+    ) {
+      return;
+    }
+    manager.updatePage(pageId, () => ({
+      corners: res.corners,
+      detectionConfidence: res.confidence,
+    }));
+    void refreshThumbnail(pageId);
+  } finally {
+    if (seq === autoDetectSeq) {
+      btnAutoDetect.disabled = false;
+      btnAutoDetect.removeAttribute('aria-busy');
+    }
   }
-  manager.updatePage(pageId, () => ({
-    corners: res.corners,
-    detectionConfidence: res.confidence,
-  }));
-  void refreshThumbnail(pageId);
 });
 
 btnFullFrame.addEventListener('click', () => {
@@ -2424,6 +2434,19 @@ async function renderActiveStage(snap: WorkspaceSnapshot): Promise<void> {
   }
 }
 
+function isFullFrameQuad(corners: Quad): boolean {
+  return (
+    Math.abs(corners[0].x) <= 0.005 &&
+    Math.abs(corners[0].y) <= 0.005 &&
+    Math.abs(corners[1].x - 1) <= 0.005 &&
+    Math.abs(corners[1].y) <= 0.005 &&
+    Math.abs(corners[2].x - 1) <= 0.005 &&
+    Math.abs(corners[2].y - 1) <= 0.005 &&
+    Math.abs(corners[3].x) <= 0.005 &&
+    Math.abs(corners[3].y - 1) <= 0.005
+  );
+}
+
 manager.subscribe((snap) => {
   if (document.activeElement !== docTitleInput && docTitleInput.value !== snap.documentTitle) {
     docTitleInput.value = snap.documentTitle;
@@ -2506,7 +2529,9 @@ manager.subscribe((snap) => {
       cropStatus.dataset.detected = active.detectionConfidence === 'detected' ? 'true' : 'false';
       cropStatusText.textContent =
         active.detectionConfidence === 'detected'
-          ? `Auto edges (${dispW}x${dispH})`
+          ? isFullFrameQuad(active.corners)
+            ? `Auto full page (${dispW}x${dispH})`
+            : `Auto edges (${dispW}x${dispH})`
           : `Manual (${dispW}x${dispH})`;
 
       for (const [presetId, btn] of filterButtons.entries()) {

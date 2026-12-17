@@ -196,6 +196,21 @@ function lumaRgb(r: number, g: number, b: number): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
+const INV_SQRT3 = 1 / Math.sqrt(3);
+
+function rgbDist(a: readonly [number, number, number], b: readonly [number, number, number]): number {
+  const dr = a[0] - b[0];
+  const dg = a[1] - b[1];
+  const db = a[2] - b[2];
+  return Math.sqrt(dr * dr + dg * dg + db * db) * INV_SQRT3;
+}
+
+interface BorderSubstrate {
+  borderRgb: [number, number, number];
+  borderLuma: number;
+  uniformPaperPerimeter: boolean;
+}
+
 function sampleBilinear(buf: Float32Array, w: number, h: number, x: number, y: number): number {
   const cx = Math.max(0, Math.min(w - 1, x));
   const cy = Math.max(0, Math.min(h - 1, y));
@@ -831,7 +846,7 @@ function generateHoughCandidates(edgeSets: EdgePixel[][], sw: number, sh: number
   for (const edges of edgeSets) {
     pooled.push(...extractHoughLines(edges, sw, sh));
   }
-  if (pooled.length < 4) return;
+  if (pooled.length < 2) return;
 
   pooled.sort((a, b) => b.strength - a.strength);
   const lines: FittedLine[] = [];
@@ -848,33 +863,21 @@ function generateHoughCandidates(edgeSets: EdgePixel[][], sw: number, sh: number
     }
   }
 
-  const minSep = 0.1 * Math.min(sw, sh);
-  const pairs: Array<{ strength: number; i: number; j: number }> = [];
-  for (let i = 0; i < lines.length; i++) {
-    for (let j = i + 1; j < lines.length; j++) {
-      if (lineAcuteAngleDeg(lines[i], lines[j]) > 36) continue;
-      const li = lines[i];
-      let ljNx = lines[j].nx;
-      let ljNy = lines[j].ny;
-      if (li.nx * ljNx + li.ny * ljNy < 0) {
-        ljNx = -ljNx;
-        ljNy = -ljNy;
-      }
-      let anx = li.nx + ljNx;
-      let any = li.ny + ljNy;
-      const alen = Math.max(1e-6, Math.hypot(anx, any));
-      anx /= alen;
-      any /= alen;
-      const sep = Math.abs((lines[j].midX - li.midX) * anx + (lines[j].midY - li.midY) * any);
-      if (sep >= minSep) {
-        pairs.push({ strength: li.strength + lines[j].strength, i, j });
-      }
-    }
+  const realCount = lines.length;
+  const fw = sw - 1;
+  const fh = sh - 1;
+  const frameSpecs: Array<[number, number, number, number, number, number]> = [
+    [1, 0, 0, 0, fh * 0.5, fh * 0.5],
+    [1, 0, fw, fw, fh * 0.5, fh * 0.5],
+    [0, 1, 0, fw * 0.5, 0, fw * 0.5],
+    [0, 1, fh, fw * 0.5, fh, fw * 0.5],
+  ];
+  for (const [nx, ny, d, midX, midY, strength] of frameSpecs) {
+    const canon = canonicalizeLine(nx, ny, d);
+    lines.push({ ...canon, midX, midY, strength });
   }
 
-  pairs.sort((a, b) => b.strength - a.strength);
-  if (pairs.length > 24) pairs.length = 24;
-
+  const minSep = 0.1 * Math.min(sw, sh);
   const pairAvgNormal = (aIdx: number, bIdx: number): [number, number] => {
     const la = lines[aIdx];
     let lbNx = lines[bIdx].nx;
@@ -889,21 +892,63 @@ function generateHoughCandidates(edgeSets: EdgePixel[][], sw: number, sh: number
     return [ax / alen, ay / alen];
   };
 
-  for (let p1 = 0; p1 < pairs.length; p1++) {
-    const { i: a1, j: b1 } = pairs[p1];
-    const n1 = pairAvgNormal(a1, b1);
-    for (let p2 = p1 + 1; p2 < pairs.length; p2++) {
-      const { i: a2, j: b2 } = pairs[p2];
-      if (a1 === a2 || a1 === b2 || b1 === a2 || b1 === b2) continue;
-      const n2 = pairAvgNormal(a2, b2);
-      if (Math.abs(n1[0] * n2[0] + n1[1] * n2[1]) > Math.SQRT1_2) continue;
-      const c0 = intersectLines(lines[a1], lines[a2]);
-      const c1 = intersectLines(lines[a1], lines[b2]);
-      const c2 = intersectLines(lines[b1], lines[b2]);
-      const c3 = intersectLines(lines[b1], lines[a2]);
-      if (c0 && c1 && c2 && c3) {
-        pushQuadFromPx([c0, c1, c2, c3], sw, sh, candidates);
+  const realPairs: Array<{ strength: number; i: number; j: number }> = [];
+  for (let i = 0; i < realCount; i++) {
+    for (let j = i + 1; j < realCount; j++) {
+      if (lineAcuteAngleDeg(lines[i], lines[j]) > 36) continue;
+      const [anx, any] = pairAvgNormal(i, j);
+      const sep = Math.abs((lines[j].midX - lines[i].midX) * anx + (lines[j].midY - lines[i].midY) * any);
+      if (sep >= minSep) {
+        realPairs.push({ strength: lines[i].strength + lines[j].strength, i, j });
       }
+    }
+  }
+  realPairs.sort((a, b) => b.strength - a.strength);
+  if (realPairs.length > 24) realPairs.length = 24;
+
+  // Pair top real lines with near-parallel image boundaries for 1- or 2-edge clipped docs.
+  const framePairs: Array<{ strength: number; i: number; j: number }> = [];
+  const topReal = Math.min(12, realCount);
+  for (let i = 0; i < topReal; i++) {
+    for (let j = realCount; j < lines.length; j++) {
+      if (lineAcuteAngleDeg(lines[i], lines[j]) > 18) continue;
+      const [anx, any] = pairAvgNormal(i, j);
+      const sep = Math.abs((lines[j].midX - lines[i].midX) * anx + (lines[j].midY - lines[i].midY) * any);
+      if (sep >= minSep) {
+        framePairs.push({ strength: lines[i].strength, i, j });
+      }
+    }
+  }
+  framePairs.sort((a, b) => b.strength - a.strength);
+  if (framePairs.length > 12) framePairs.length = 12;
+
+  const emitPairQuad = (a1: number, b1: number, a2: number, b2: number): void => {
+    if (a1 === a2 || a1 === b2 || b1 === a2 || b1 === b2) return;
+    const n1 = pairAvgNormal(a1, b1);
+    const n2 = pairAvgNormal(a2, b2);
+    if (Math.abs(n1[0] * n2[0] + n1[1] * n2[1]) > Math.SQRT1_2) return;
+    const c0 = intersectLines(lines[a1], lines[a2]);
+    const c1 = intersectLines(lines[a1], lines[b2]);
+    const c2 = intersectLines(lines[b1], lines[b2]);
+    const c3 = intersectLines(lines[b1], lines[a2]);
+    if (c0 && c1 && c2 && c3) {
+      pushQuadFromPx([c0, c1, c2, c3], sw, sh, candidates);
+    }
+  };
+
+  for (let p1 = 0; p1 < realPairs.length; p1++) {
+    const { i: a1, j: b1 } = realPairs[p1];
+    for (let p2 = p1 + 1; p2 < realPairs.length; p2++) {
+      emitPairQuad(a1, b1, realPairs[p2].i, realPairs[p2].j);
+    }
+    for (const fp of framePairs) {
+      emitPairQuad(a1, b1, fp.i, fp.j);
+    }
+  }
+  for (let p1 = 0; p1 < framePairs.length; p1++) {
+    const { i: a1, j: b1 } = framePairs[p1];
+    for (let p2 = p1 + 1; p2 < framePairs.length; p2++) {
+      emitPairQuad(a1, b1, framePairs[p2].i, framePairs[p2].j);
     }
   }
 }
@@ -1145,12 +1190,9 @@ function generateContourCandidates(
 
   const masks: Uint8Array[] = [];
   const colorDist = new Float32Array(len);
-  const invSqrt3 = 1 / Math.sqrt(3);
+  const medRgb: [number, number, number] = [medR, medG, medB];
   for (let i = 0; i < len; i++) {
-    const dr = closedRgb[0][i] - medR;
-    const dg = closedRgb[1][i] - medG;
-    const db = closedRgb[2][i] - medB;
-    colorDist[i] = Math.sqrt(dr * dr + dg * dg + db * db) * invSqrt3;
+    colorDist[i] = rgbDist([closedRgb[0][i], closedRgb[1][i], closedRgb[2][i]], medRgb);
   }
   const distOtsu = otsuThreshold(colorDist);
   if (distOtsu.thresh >= 14) {
@@ -1277,6 +1319,108 @@ function generateContourCandidates(
   }
 }
 
+function analyzeBorderSubstrate(
+  sharpRgb: [Float32Array, Float32Array, Float32Array],
+  sw: number,
+  sh: number,
+): BorderSubstrate {
+  const inset = 2;
+  const ring = Math.max(3, Math.floor(Math.min(sw, sh) / 48));
+  const xEnd = Math.max(inset, sw - inset);
+  const yEnd = Math.max(inset, sh - inset);
+  const strips: Array<[number, number, number, number]> = [
+    [inset, inset, xEnd, Math.min(sh, inset + ring)],
+    [inset, Math.max(0, sh - inset - ring), xEnd, yEnd],
+    [inset, inset, Math.min(sw, inset + ring), yEnd],
+    [Math.max(0, sw - inset - ring), inset, xEnd, yEnd],
+  ];
+
+  const sideRgb: Array<[number, number, number]> = [];
+  const allR: number[] = [];
+  const allG: number[] = [];
+  const allB: number[] = [];
+  let maxSideMad = 0;
+
+  for (const [sx0, sy0, sx1, sy1] of strips) {
+    const sr: number[] = [];
+    const sg: number[] = [];
+    const sb: number[] = [];
+    const sl: number[] = [];
+    for (let y = sy0; y < sy1; y++) {
+      const row = y * sw;
+      for (let x = sx0; x < sx1; x++) {
+        const i = row + x;
+        const r = sharpRgb[0][i];
+        const g = sharpRgb[1][i];
+        const b = sharpRgb[2][i];
+        sr.push(r);
+        sg.push(g);
+        sb.push(b);
+        sl.push(lumaRgb(r, g, b));
+        allR.push(r);
+        allG.push(g);
+        allB.push(b);
+      }
+    }
+    sideRgb.push([histogramMedian(sr), histogramMedian(sg), histogramMedian(sb)]);
+    const medL = histogramMedian(sl);
+    for (let i = 0; i < sl.length; i++) sl[i] = Math.abs(sl[i] - medL);
+    maxSideMad = Math.max(maxSideMad, histogramMedian(sl));
+  }
+
+  const br = histogramMedian(allR);
+  const bg = histogramMedian(allG);
+  const bb = histogramMedian(allB);
+  const borderLuma = lumaRgb(br, bg, bb);
+
+  let sideSpread = 0;
+  for (let i = 0; i < 4; i++) {
+    for (let j = i + 1; j < 4; j++) {
+      sideSpread = Math.max(
+        sideSpread,
+        Math.abs(sideRgb[i][0] - sideRgb[j][0]),
+        Math.abs(sideRgb[i][1] - sideRgb[j][1]),
+        Math.abs(sideRgb[i][2] - sideRgb[j][2]),
+      );
+    }
+  }
+
+  return {
+    borderRgb: [br, bg, bb],
+    borderLuma,
+    uniformPaperPerimeter: borderLuma >= 190 && maxSideMad <= 14 && sideSpread <= 28,
+  };
+}
+
+function isFullBleedDocument(
+  substrate: BorderSubstrate,
+  sharpRgb: [Float32Array, Float32Array, Float32Array],
+  sw: number,
+  sh: number,
+): boolean {
+  if (!substrate.uniformPaperPerimeter) return false;
+  const x0 = Math.max(1, Math.min(Math.max(1, sw - 2), Math.floor(sw * 0.06)));
+  const x1 = Math.max(x0 + 1, Math.min(sw - 1, Math.ceil(sw * 0.94)));
+  const y0 = Math.max(1, Math.min(Math.max(1, sh - 2), Math.floor(sh * 0.06)));
+  const y1 = Math.max(y0 + 1, Math.min(sh - 1, Math.ceil(sh * 0.94)));
+
+  let total = 0;
+  let paper = 0;
+  let ink = 0;
+  for (let y = y0; y < y1; y += 2) {
+    const row = y * sw;
+    for (let x = x0; x < x1; x += 2) {
+      const i = row + x;
+      const px: [number, number, number] = [sharpRgb[0][i], sharpRgb[1][i], sharpRgb[2][i]];
+      if (rgbDist(px, substrate.borderRgb) <= 34) paper++;
+      if (lumaRgb(px[0], px[1], px[2]) < substrate.borderLuma - 36) ink++;
+      total++;
+    }
+  }
+  if (total === 0) return false;
+  return paper / total >= 0.4 && ink / total >= 0.004;
+}
+
 function evaluateStepView(
   rgb: [Float32Array, Float32Array, Float32Array],
   sharpGrad: GradField,
@@ -1288,9 +1432,17 @@ function evaluateStepView(
   logLut: Float32Array,
 ): number {
   const SAMPLES = 24;
-  const stepVecs = new Float32Array(4 * SAMPLES * 4);
+  const clippedCount = borderClippedSide.filter(Boolean).length;
+  if (clippedCount >= 3) return 0;
+
+  const fw = sw - 1;
+  const fh = sh - 1;
+  const stepNear = new Float32Array(4 * SAMPLES * 4);
+  const stepFar = new Float32Array(4 * SAMPLES * 4);
   const validStep = new Uint8Array(4 * SAMPLES);
   const vMean = [0, 0, 0, 0];
+  const sumIn = [0, 0, 0];
+  const sumOut = [0, 0, 0];
   let validCnt = 0;
 
   const sideTx = [0, 0, 0, 0];
@@ -1312,16 +1464,19 @@ function evaluateStepView(
     sideTy[e] = ty;
     sideNx[e] = nx;
     sideNy[e] = ny;
+    if (borderClippedSide[e]) continue;
 
     for (let s = 0; s < SAMPLES; s++) {
       const t = 0.08 + 0.84 * (s / (SAMPLES - 1));
       const pxs = a[0] + dx * t;
       const pys = a[1] + dy * t;
-      const outX = Math.max(0, Math.min(sw - 1, pxs + nx * 5));
-      const outY = Math.max(0, Math.min(sh - 1, pys + ny * 5));
+      const outX = Math.max(0, Math.min(fw, pxs + nx * 5));
+      const outY = Math.max(0, Math.min(fh, pys + ny * 5));
       if (Math.hypot(outX - pxs, outY - pys) < 1.5) continue;
-      const inX = Math.max(0, Math.min(sw - 1, pxs - nx * 5));
-      const inY = Math.max(0, Math.min(sh - 1, pys - ny * 5));
+      const inX = Math.max(0, Math.min(fw, pxs - nx * 5));
+      const inY = Math.max(0, Math.min(fh, pys - ny * 5));
+      const farX = Math.max(0, Math.min(fw, pxs + nx * 11));
+      const farY = Math.max(0, Math.min(fh, pys + ny * 11));
 
       const ri = sampleBilinear(rgb[0], sw, sh, inX, inY);
       const gi = sampleBilinear(rgb[1], sw, sh, inX, inY);
@@ -1329,8 +1484,12 @@ function evaluateStepView(
       const ro = sampleBilinear(rgb[0], sw, sh, outX, outY);
       const go = sampleBilinear(rgb[1], sw, sh, outX, outY);
       const bo = sampleBilinear(rgb[2], sw, sh, outX, outY);
+      const rf = sampleBilinear(rgb[0], sw, sh, farX, farY);
+      const gf = sampleBilinear(rgb[1], sw, sh, farX, farY);
+      const bf = sampleBilinear(rgb[2], sw, sh, farX, farY);
       const li = logLut[Math.floor(Math.max(0, Math.min(255, lumaRgb(ri, gi, bi))))];
       const lo = logLut[Math.floor(Math.max(0, Math.min(255, lumaRgb(ro, go, bo))))];
+      const lf = logLut[Math.floor(Math.max(0, Math.min(255, lumaRgb(rf, gf, bf))))];
 
       const k = e * SAMPLES + s;
       const off = k * 4;
@@ -1338,21 +1497,35 @@ function evaluateStepView(
       const v1 = gi - go;
       const v2 = bi - bo;
       const v3 = li - lo;
-      stepVecs[off] = v0;
-      stepVecs[off + 1] = v1;
-      stepVecs[off + 2] = v2;
-      stepVecs[off + 3] = v3;
+      stepNear[off] = v0;
+      stepNear[off + 1] = v1;
+      stepNear[off + 2] = v2;
+      stepNear[off + 3] = v3;
+      stepFar[off] = ri - rf;
+      stepFar[off + 1] = gi - gf;
+      stepFar[off + 2] = bi - bf;
+      stepFar[off + 3] = li - lf;
       validStep[k] = 1;
       vMean[0] += v0;
       vMean[1] += v1;
       vMean[2] += v2;
       vMean[3] += v3;
+      sumIn[0] += ri;
+      sumIn[1] += gi;
+      sumIn[2] += bi;
+      sumOut[0] += ro;
+      sumOut[1] += go;
+      sumOut[2] += bo;
       validCnt++;
     }
   }
 
-  if (validCnt === 0) return 0;
+  if (validCnt < 16) return 0;
   const invCnt = 1 / validCnt;
+  const inMean: [number, number, number] = [sumIn[0] * invCnt, sumIn[1] * invCnt, sumIn[2] * invCnt];
+  const outMean: [number, number, number] = [sumOut[0] * invCnt, sumOut[1] * invCnt, sumOut[2] * invCnt];
+  if (clippedCount > 0 && rgbDist(inMean, outMean) < 18) return 0;
+
   vMean[0] *= invCnt;
   vMean[1] *= invCnt;
   vMean[2] *= invCnt;
@@ -1365,37 +1538,74 @@ function evaluateStepView(
   const sideScores = [0, 0, 0, 0];
   let stepSumAll = 0;
   let stepCntAll = 0;
+  let minVisibleSide = Number.POSITIVE_INFINITY;
 
   for (let e = 0; e < 4; e++) {
+    if (borderClippedSide[e]) {
+      const a = px[e];
+      const b = px[(e + 1) % 4];
+      const dx = b[0] - a[0];
+      const dy = b[1] - a[1];
+      const nx = sideNx[e];
+      const ny = sideNy[e];
+      let matchCnt = 0;
+      for (let s = 0; s < SAMPLES; s++) {
+        const t = 0.08 + 0.84 * (s / (SAMPLES - 1));
+        const inX = Math.max(0, Math.min(fw, a[0] + dx * t - nx * 4));
+        const inY = Math.max(0, Math.min(fh, a[1] + dy * t - ny * 4));
+        const sample: [number, number, number] = [
+          sampleBilinear(rgb[0], sw, sh, inX, inY),
+          sampleBilinear(rgb[1], sw, sh, inX, inY),
+          sampleBilinear(rgb[2], sw, sh, inX, inY),
+        ];
+        if (rgbDist(sample, inMean) < rgbDist(sample, outMean) * 0.85) matchCnt++;
+      }
+      const docMatch = matchCnt / SAMPLES;
+      if (docMatch < 0.65) return 0;
+      sideScores[e] = Math.min(0.45, 0.48 * docMatch);
+      continue;
+    }
+
     let stepSum = 0;
     let stepCnt = 0;
     for (let s = 0; s < SAMPLES; s++) {
       const k = e * SAMPLES + s;
       if (!validStep[k]) continue;
       const off = k * 4;
-      const dot =
-        stepVecs[off] * uMean[0] +
-        stepVecs[off + 1] * uMean[1] +
-        stepVecs[off + 2] * uMean[2] +
-        stepVecs[off + 3] * uMean[3];
-      const proj = Math.max(0, dot) * 0.5;
+      const dotN =
+        stepNear[off] * uMean[0] +
+        stepNear[off + 1] * uMean[1] +
+        stepNear[off + 2] * uMean[2] +
+        stepNear[off + 3] * uMean[3];
+      const dotF =
+        stepFar[off] * uMean[0] +
+        stepFar[off + 1] * uMean[1] +
+        stepFar[off + 2] * uMean[2] +
+        stepFar[off + 3] * uMean[3];
+      const projN = Math.max(0, dotN) * 0.5;
+      const projF = Math.max(0, dotF) * 0.5;
+      const proj = 0.2 * projN + 0.8 * Math.min(projN, projF);
       stepSum += proj / (proj + 26);
       stepCnt++;
     }
     const meanStepE = stepCnt > 0 ? stepSum / stepCnt : 0;
     stepSumAll += stepSum;
     stepCntAll += stepCnt;
-    let sideE = edgeParts[e] * (0.15 + 0.85 * meanStepE);
-    if (borderClippedSide[e]) sideE = Math.min(0.42, sideE);
+    const sideE = edgeParts[e] * (0.15 + 0.85 * meanStepE);
+    if (sideE < minVisibleSide) minVisibleSide = sideE;
     sideScores[e] = sideE;
   }
 
   const meanStepAll = stepCntAll > 0 ? stepSumAll / stepCntAll : 0;
+  if (clippedCount === 0) {
+    if (minVisibleSide < 0.14 || meanStepAll < 0.18) return 0;
+  } else if (minVisibleSide < 0.24 || meanStepAll < 0.22) {
+    return 0;
+  }
+
   const sorted = sideScores.slice().sort((a, b) => a - b);
   const minSide = sorted[0];
   const secondMinSide = sorted[1];
-  if (minSide < 0.14 || meanStepAll < 0.18) return 0;
-
   const meanSide = (sideScores[0] + sideScores[1] + sideScores[2] + sideScores[3]) * 0.25;
   const boundaryScore = 0.5 * meanSide + 0.35 * minSide + 0.15 * secondMinSide;
 
@@ -1404,6 +1614,7 @@ function evaluateStepView(
   const fhM2 = sh - 2;
 
   for (let e = 0; e < 4; e++) {
+    if (borderClippedSide[e]) continue;
     const a = px[e];
     const b = px[(e + 1) % 4];
     const tx = sideTx[e];
@@ -1421,11 +1632,11 @@ function evaluateStepView(
         const ex = base[0] + dirSign * stepPx * tx;
         const ey = base[1] + dirSign * stepPx * ty;
         if (ex < 1.5 || ex > fwM2 || ey < 1.5 || ey > fhM2) continue;
-        const outX = Math.max(0, Math.min(sw - 1, ex + nx * 5));
-        const outY = Math.max(0, Math.min(sh - 1, ey + ny * 5));
+        const outX = Math.max(0, Math.min(fw, ex + nx * 5));
+        const outY = Math.max(0, Math.min(fh, ey + ny * 5));
         if (Math.hypot(outX - ex, outY - ey) < 1.5) continue;
-        const inX = Math.max(0, Math.min(sw - 1, ex - nx * 5));
-        const inY = Math.max(0, Math.min(sh - 1, ey - ny * 5));
+        const inX = Math.max(0, Math.min(fw, ex - nx * 5));
+        const inY = Math.max(0, Math.min(fh, ey - ny * 5));
 
         let bestAligned = 0;
         for (let off = -2; off <= 2; off++) {
@@ -1477,8 +1688,11 @@ function evaluateStepView(
 function scoreQuad(
   q: Quad,
   sharpGrad: GradField,
+  sharpRgb: [Float32Array, Float32Array, Float32Array],
   closedRgb: [Float32Array, Float32Array, Float32Array],
   openedRgb: [Float32Array, Float32Array, Float32Array],
+  closedLuma: Float32Array,
+  substrate: BorderSubstrate,
   sw: number,
   sh: number,
   logLut: Float32Array,
@@ -1492,6 +1706,81 @@ function scoreQuad(
     [q[2].x * fw, q[2].y * fh],
     [q[3].x * fw, q[3].y * fh],
   ];
+
+  const area = quadArea(q);
+  if (substrate.uniformPaperPerimeter && area < 0.88) {
+    const interior: Array<{ luma: number; rgb: [number, number, number] }> = [];
+    for (let gy = 0; gy < 5; gy++) {
+      const v = 0.2 + 0.15 * gy;
+      for (let gx = 0; gx < 5; gx++) {
+        const u = 0.2 + 0.15 * gx;
+        const sx = Math.max(
+          0,
+          Math.min(fw, (1 - v) * ((1 - u) * px[0][0] + u * px[1][0]) + v * ((1 - u) * px[3][0] + u * px[2][0])),
+        );
+        const sy = Math.max(
+          0,
+          Math.min(fh, (1 - v) * ((1 - u) * px[0][1] + u * px[1][1]) + v * ((1 - u) * px[3][1] + u * px[2][1])),
+        );
+        const r = sampleBilinear(closedRgb[0], sw, sh, sx, sy);
+        const g = sampleBilinear(closedRgb[1], sw, sh, sx, sy);
+        const b = sampleBilinear(closedRgb[2], sw, sh, sx, sy);
+        interior.push({ luma: lumaRgb(r, g, b), rgb: [r, g, b] });
+      }
+    }
+    interior.sort((a, b) => a.luma - b.luma);
+    const upper = interior[Math.floor((interior.length * 2) / 3)];
+    if (upper.luma <= substrate.borderLuma + 6 && rgbDist(upper.rgb, substrate.borderRgb) < 42) {
+      return 0;
+    }
+
+    const minX = Math.min(px[0][0], px[1][0], px[2][0], px[3][0]);
+    const maxX = Math.max(px[0][0], px[1][0], px[2][0], px[3][0]);
+    const minY = Math.min(px[0][1], px[1][1], px[2][1], px[3][1]);
+    const maxY = Math.max(px[0][1], px[1][1], px[2][1], px[3][1]);
+    const pad = 3;
+    const gap = 4;
+    const xEnd = Math.max(pad, sw - pad);
+    const yEnd = Math.max(pad, sh - pad);
+    const qx0 = Math.max(pad, Math.min(xEnd, Math.floor(minX)));
+    const qx1 = Math.max(qx0, Math.min(xEnd, Math.ceil(maxX)));
+    const qy0 = Math.max(pad, Math.min(yEnd, Math.floor(minY)));
+    const qy1 = Math.max(qy0, Math.min(yEnd, Math.ceil(maxY)));
+
+    const extBoxes: Array<[number, number, number, number]> = [
+      [pad, pad, xEnd, Math.max(0, qy0 - gap)],
+      [pad, Math.min(yEnd, qy1 + gap), xEnd, yEnd],
+      [pad, qy0, Math.max(0, qx0 - gap), qy1],
+      [Math.min(xEnd, qx1 + gap), qy0, xEnd, qy1],
+    ];
+    let regionsWithText = 0;
+    let totalStrokes = 0;
+    let totalSampled = 0;
+    for (const [rx0, ry0, rx1, ry1] of extBoxes) {
+      if (rx1 < rx0 + 8 || ry1 < ry0 + 8) continue;
+      let sampled = 0;
+      let strokes = 0;
+      for (let y = ry0; y < ry1; y += 2) {
+        const row = y * sw;
+        for (let x = rx0; x < rx1; x += 2) {
+          const i = row + x;
+          const sl = lumaRgb(sharpRgb[0][i], sharpRgb[1][i], sharpRgb[2][i]);
+          if (sl < substrate.borderLuma - 45 && (closedLuma[i] >= substrate.borderLuma - 65 || closedLuma[i] - sl >= 35)) {
+            strokes++;
+          }
+          sampled++;
+        }
+      }
+      if (sampled > 0) {
+        totalSampled += sampled;
+        totalStrokes += strokes;
+        if (strokes >= 6 && strokes / sampled >= 0.006) regionsWithText++;
+      }
+    }
+    if (regionsWithText >= 2 || (totalStrokes >= 25 && totalSampled > 0 && totalStrokes / totalSampled >= 0.012)) {
+      return 0;
+    }
+  }
 
   const edgeParts = [0, 0, 0, 0];
   const borderClipped = [false, false, false, false];
@@ -1542,7 +1831,7 @@ function scoreQuad(
   const base = Math.max(closedBase, openedBase);
   if (base <= 0) return 0;
 
-  const areaMod = Math.sqrt(Math.sqrt(quadArea(q)));
+  const areaMod = Math.sqrt(Math.sqrt(area));
   let angleExcess = 0;
   for (let i = 0; i < 4; i++) {
     const prev = px[(i + 3) % 4];
@@ -1593,6 +1882,18 @@ function refineQuadEdges(q: Quad, sharpGrad: GradField, sw: number, sh: number):
       midY: 0.5 * (a[1] + b[1]),
       strength: 1,
     };
+
+    let borderCnt = 0;
+    for (let s = 0; s < SAMPLES; s++) {
+      const t = 0.1 + 0.8 * (s / (SAMPLES - 1));
+      const pxs = a[0] + dx * t;
+      const pys = a[1] + dy * t;
+      if (pxs <= 1.5 || pxs >= fw - 1.5 || pys <= 1.5 || pys >= fh - 1.5) borderCnt++;
+    }
+    if (borderCnt / SAMPLES > 0.6) {
+      refinedLines.push(fallbackLine);
+      continue;
+    }
 
     const snaps: Array<[number, number, number, number]> = [];
     for (let s = 0; s < SAMPLES; s++) {
@@ -1653,7 +1954,7 @@ export function detectDocumentCorners(
   height: number,
 ): { corners: Quad; confidence: 'detected' | 'fallback' } {
   if (width < 16 || height < 16 || rgba.length < width * height * 4) {
-    return { corners: createInsetQuad(0.06), confidence: 'fallback' };
+    return { corners: createInsetQuad(0), confidence: 'fallback' };
   }
 
   const peak = Math.max(width, height);
@@ -1706,10 +2007,11 @@ export function detectDocumentCorners(
     if (!dup) candidates.push(cand);
   }
 
+  const substrate = analyzeBorderSubstrate(sharpRgb, sw, sh);
   let bestQuad: Quad | null = null;
   let bestScore = 0;
   for (const cand of candidates) {
-    const score = scoreQuad(cand, sharpGrad, closedRgb, openedRgb, sw, sh, logLut);
+    const score = scoreQuad(cand, sharpGrad, sharpRgb, closedRgb, openedRgb, closedLuma, substrate, sw, sh, logLut);
     if (score > bestScore) {
       bestScore = score;
       bestQuad = cand;
@@ -1717,12 +2019,15 @@ export function detectDocumentCorners(
   }
 
   if (!bestQuad || bestScore < 0.22) {
-    return { corners: createInsetQuad(0.06), confidence: 'fallback' };
+    return {
+      corners: createInsetQuad(0),
+      confidence: isFullBleedDocument(substrate, sharpRgb, sw, sh) ? 'detected' : 'fallback',
+    };
   }
 
   const refined = refineQuadEdges(bestQuad, sharpGrad, sw, sh);
   if (refined) {
-    const refinedScore = scoreQuad(refined, sharpGrad, closedRgb, openedRgb, sw, sh, logLut);
+    const refinedScore = scoreQuad(refined, sharpGrad, sharpRgb, closedRgb, openedRgb, closedLuma, substrate, sw, sh, logLut);
     if (refinedScore >= bestScore * 0.98) {
       return { corners: refined, confidence: 'detected' };
     }
