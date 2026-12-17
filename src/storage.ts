@@ -1,7 +1,8 @@
+import { recommendFilterPreset } from './filters';
 import { DETECTION_MAX_DIM } from './geometry';
 import { dataUrlToUint8Array } from './pdfExporter';
 import { detectDocumentCornersAccelerated } from './rustEngine';
-import type { AppTheme, Quad, ScanPage } from './types';
+import type { AppTheme, FilterPreset, Quad, ScanPage } from './types';
 import { DEFAULT_ADJUSTMENTS } from './types';
 
 const DB_NAME = 'scammer-local-db';
@@ -26,6 +27,8 @@ export interface DecodedPageInput {
   sourceHeight: number;
   corners: Quad;
   detectionConfidence: 'detected' | 'fallback';
+  cropSource?: 'auto' | 'manual' | 'full';
+  recommendedPreset?: FilterPreset;
 }
 
 export interface SavedDocumentRecord {
@@ -179,6 +182,7 @@ export async function decodeImageFile(file: File, maxDim = 1800): Promise<Decode
     }
     ctx.drawImage(loaded.img, 0, 0, targetW, targetH);
     const [source, detection] = await Promise.all([encodeSourceJpeg(canvas), detectionPromise]);
+    const recommendedPreset = recommendFilterPreset(detImageData.data, detW, detH, detection.corners);
 
     return {
       name: file.name.replace(/\.[^.]+$/, '') || 'Page',
@@ -187,6 +191,8 @@ export async function decodeImageFile(file: File, maxDim = 1800): Promise<Decode
       sourceHeight: targetH,
       corners: detection.corners,
       detectionConfidence: detection.confidence,
+      cropSource: 'auto',
+      recommendedPreset,
     };
   } finally {
     detectCanvas.width = 0;
@@ -208,7 +214,8 @@ export function buildScanPage(id: string, input: DecodedPageInput): ScanPage {
     sourceHeight: input.sourceHeight,
     corners: input.corners,
     detectionConfidence: input.detectionConfidence,
-    preset: 'smart_hd',
+    cropSource: input.cropSource ?? 'auto',
+    preset: input.recommendedPreset ?? 'smart_hd',
     adjustments: { ...DEFAULT_ADJUSTMENTS },
     rotation: 0,
     annotations: [],

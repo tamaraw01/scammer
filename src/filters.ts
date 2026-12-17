@@ -1,9 +1,24 @@
-import type { Adjustments, FilterPreset, Rotation } from './types';
+import type { Adjustments, FilterPreset, Quad, Rotation } from './types';
 
 function clampByte(v: number): number {
   if (v < 0) return 0;
   if (v > 255) return 255;
   return v | 0;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+const SMART_HD_NEUTRAL_LUT = new Float32Array(257);
+const SMART_HD_COLOR_LUT = new Float32Array(257);
+const SMART_HD_PHOTO_LUT = new Float32Array(257);
+for (let i = 0; i <= 256; i++) {
+  const v = i / 256;
+  SMART_HD_NEUTRAL_LUT[i] = Math.pow(v, 1.48);
+  SMART_HD_COLOR_LUT[i] = Math.pow(v, 1.14);
+  SMART_HD_PHOTO_LUT[i] = Math.pow(v, 1.06);
 }
 
 function buildLuminance(rgba: Uint8ClampedArray, len: number): Uint8Array {
@@ -147,6 +162,853 @@ function sampleBgField(bg: BgField, x: number, y: number): number {
   return top + (bot - top) * ty;
 }
 
+interface SmartHdField {
+  data: Float32Array;
+  w: number;
+  h: number;
+  scale: number;
+}
+
+function sampleSmartHdField(field: SmartHdField, x: number, y: number): number {
+  if (field.scale <= 1) {
+    return field.data[y * field.w + x];
+  }
+  const invScale = 1 / field.scale;
+  const fx = Math.max(0, Math.min(field.w - 1, (x + 0.5) * invScale - 0.5));
+  const fy = Math.max(0, Math.min(field.h - 1, (y + 0.5) * invScale - 0.5));
+  const x0 = fx | 0;
+  const y0 = fy | 0;
+  const x1 = Math.min(field.w - 1, x0 + 1);
+  const y1 = Math.min(field.h - 1, y0 + 1);
+  const tx = fx - x0;
+  const ty = fy - y0;
+
+  const c00 = field.data[y0 * field.w + x0];
+  const c10 = field.data[y0 * field.w + x1];
+  const c01 = field.data[y1 * field.w + x0];
+  const c11 = field.data[y1 * field.w + x1];
+  const top = c00 + (c10 - c00) * tx;
+  const bot = c01 + (c11 - c01) * tx;
+  return top + (bot - top) * ty;
+}
+
+function boxBlurF323x3(src: Float32Array, w: number, h: number, passes: number): Float32Array {
+  let cur = new Float32Array(src);
+  let nxt = new Float32Array(w * h);
+  const wm1 = w - 1;
+  const hm1 = h - 1;
+  for (let p = 0; p < passes; p++) {
+    for (let y = 0; y < h; y++) {
+      const ym = Math.max(0, y - 1) * w;
+      const y0 = y * w;
+      const yp = Math.min(hm1, y + 1) * w;
+      for (let x = 0; x < w; x++) {
+        const xm = Math.max(0, x - 1);
+        const xp = Math.min(wm1, x + 1);
+        nxt[y0 + x] =
+          (cur[ym + xm] +
+            cur[ym + x] +
+            cur[ym + xp] +
+            cur[y0 + xm] +
+            cur[y0 + x] +
+            cur[y0 + xp] +
+            cur[yp + xm] +
+            cur[yp + x] +
+            cur[yp + xp]) /
+          9;
+      }
+    }
+    const swap = cur;
+    cur = nxt;
+    nxt = swap;
+  }
+  return cur;
+}
+
+function edgePreserveSmooth3x3(src: Float32Array, w: number, h: number, passes: number): Float32Array {
+  let cur = new Float32Array(src);
+  let nxt = new Float32Array(w * h);
+  const wm1 = w - 1;
+  const hm1 = h - 1;
+  for (let p = 0; p < passes; p++) {
+    for (let y = 0; y < h; y++) {
+      const ym = Math.max(0, y - 1) * w;
+      const y0 = y * w;
+      const yp = Math.min(hm1, y + 1) * w;
+      for (let x = 0; x < w; x++) {
+        const xm = Math.max(0, x - 1);
+        const xp = Math.min(wm1, x + 1);
+        const center = cur[y0 + x];
+        let sum = 0;
+        let cnt = 0;
+        const vals = [
+          cur[ym + xm],
+          cur[ym + x],
+          cur[ym + xp],
+          cur[y0 + xm],
+          center,
+          cur[y0 + xp],
+          cur[yp + xm],
+          cur[yp + x],
+          cur[yp + xp],
+        ];
+        for (let k = 0; k < 9; k++) {
+          const v = vals[k];
+          if (Math.abs(v - center) <= 26) {
+            sum += v;
+            cnt++;
+          }
+        }
+        nxt[y0 + x] = sum / Math.max(1, cnt);
+      }
+    }
+    const swap = cur;
+    cur = nxt;
+    nxt = swap;
+  }
+  return cur;
+}
+
+// Four-axis nearest unmasked paper average seeds photo/graphic interiors before closing or SOR.
+function fillMaskedFromBoundaryU8(src: Uint8Array, mask: Uint8Array, w: number, h: number): Uint8Array {
+  const n = w * h;
+  const out = new Uint8Array(src);
+  const sum = new Float32Array(n);
+  const cnt = new Uint8Array(n);
+
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    let last = -1;
+    for (let x = 0; x < w; x++) {
+      const i = row + x;
+      if (mask[i] === 0) last = src[i];
+      else if (last >= 0) {
+        sum[i] += last;
+        cnt[i]++;
+      }
+    }
+    last = -1;
+    for (let x = w - 1; x >= 0; x--) {
+      const i = row + x;
+      if (mask[i] === 0) last = src[i];
+      else if (last >= 0) {
+        sum[i] += last;
+        cnt[i]++;
+      }
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let last = -1;
+    for (let y = 0; y < h; y++) {
+      const i = y * w + x;
+      if (mask[i] === 0) last = src[i];
+      else if (last >= 0) {
+        sum[i] += last;
+        cnt[i]++;
+      }
+    }
+    last = -1;
+    for (let y = h - 1; y >= 0; y--) {
+      const i = y * w + x;
+      if (mask[i] === 0) last = src[i];
+      else if (last >= 0) {
+        sum[i] += last;
+        cnt[i]++;
+      }
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    if (mask[i] !== 0 && cnt[i] > 0) {
+      out[i] = clampByte(sum[i] / cnt[i] + 0.5);
+    }
+  }
+  return out;
+}
+
+function fillMaskedFromBoundaryF32(bg: Float32Array, mask: Uint8Array, w: number, h: number): void {
+  const n = w * h;
+  const sum = new Float32Array(n);
+  const cnt = new Uint8Array(n);
+
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    let last = -1;
+    for (let x = 0; x < w; x++) {
+      const i = row + x;
+      if (mask[i] === 0) last = bg[i];
+      else if (last >= 0) {
+        sum[i] += last;
+        cnt[i]++;
+      }
+    }
+    last = -1;
+    for (let x = w - 1; x >= 0; x--) {
+      const i = row + x;
+      if (mask[i] === 0) last = bg[i];
+      else if (last >= 0) {
+        sum[i] += last;
+        cnt[i]++;
+      }
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let last = -1;
+    for (let y = 0; y < h; y++) {
+      const i = y * w + x;
+      if (mask[i] === 0) last = bg[i];
+      else if (last >= 0) {
+        sum[i] += last;
+        cnt[i]++;
+      }
+    }
+    last = -1;
+    for (let y = h - 1; y >= 0; y--) {
+      const i = y * w + x;
+      if (mask[i] === 0) last = bg[i];
+      else if (last >= 0) {
+        sum[i] += last;
+        cnt[i]++;
+      }
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    if (mask[i] !== 0 && cnt[i] > 0) {
+      bg[i] = sum[i] / cnt[i];
+    }
+  }
+}
+
+function detectSmartHdPhotoMasks(
+  dsR: Uint8Array,
+  dsG: Uint8Array,
+  dsB: Uint8Array,
+  bw: number,
+  bh: number,
+): { inpaintMask: Uint8Array; photoMask: Float32Array } {
+  const n = bw * bh;
+  const lumHist = new Uint32Array(256);
+  for (let i = 0; i < n; i++) {
+    lumHist[clampByte(0.299 * dsR[i] + 0.587 * dsG[i] + 0.114 * dsB[i])]++;
+  }
+  const p72Target = Math.floor((n * 72) / 100);
+  let acc = 0;
+  let pThresh = 180;
+  for (let v = 0; v < 256; v++) {
+    acc += lumHist[v];
+    if (acc >= p72Target) {
+      pThresh = v;
+      break;
+    }
+  }
+  // Median (R - B) on bright paper pixels cancels warm tungsten paper tint in skin detection.
+  const rbHist = new Uint32Array(511);
+  let rbCount = 0;
+  for (let i = 0; i < n; i++) {
+    const l = clampByte(0.299 * dsR[i] + 0.587 * dsG[i] + 0.114 * dsB[i]);
+    if (l >= pThresh) {
+      const rb = Math.max(0, Math.min(510, dsR[i] - dsB[i] + 255));
+      rbHist[rb]++;
+      rbCount++;
+    }
+  }
+  let paperRb = 0;
+  if (rbCount > 0) {
+    const mid = Math.floor(rbCount / 2);
+    let rAcc = 0;
+    for (let bin = 0; bin < 511; bin++) {
+      rAcc += rbHist[bin];
+      if (rAcc >= mid) {
+        paperRb = bin - 255;
+        break;
+      }
+    }
+  }
+
+  const seeds = new Uint8Array(n);
+  const skinSeeds = new Uint8Array(n);
+  const dsLum = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const r = dsR[i];
+    const g = dsG[i];
+    const b = dsB[i];
+    dsLum[i] = 0.299 * r + 0.587 * g + 0.114 * b;
+    const mx = Math.max(r, g, b);
+    const mn = Math.min(r, g, b);
+    const chroma = mx - mn;
+    const sat = mx > 1 ? chroma / mx : 0;
+    // Deep cool sky shadows on white paper can reach sat ~0.52 with g ~ b >> r;
+    // require stronger chroma/sat for dark cyan so shadows never seed photo masks.
+    const isCoolShadowCyan = g > r && b > r && Math.abs(g - b) <= 16 && mx < 165 && paperRb <= 6;
+    const isVivid = isCoolShadowCyan ? sat >= 0.64 && chroma >= 55 : sat >= 0.45 && chroma >= 40;
+    const isSkin = r > g && g > b && sat >= 0.28 && r - b - paperRb >= 34 && mx >= 55 && mx <= 232;
+    if (isSkin) skinSeeds[i] = 1;
+    if (isVivid || isSkin) seeds[i] = 1;
+  }
+
+  const cleanSeeds = new Uint8Array(n);
+  for (let y = 0; y < bh; y++) {
+    const y0 = Math.max(0, y - 1);
+    const y1 = Math.min(bh - 1, y + 1);
+    for (let x = 0; x < bw; x++) {
+      const idx = y * bw + x;
+      if (seeds[idx] === 0) continue;
+      const x0 = Math.max(0, x - 1);
+      const x1 = Math.min(bw - 1, x + 1);
+      let cnt = 0;
+      for (let ny = y0; ny <= y1; ny++) {
+        const row = ny * bw;
+        for (let nx = x0; nx <= x1; nx++) cnt += seeds[row + nx];
+      }
+      if (cnt >= 3) cleanSeeds[idx] = 1;
+    }
+  }
+
+  const dilSeeds = new Uint8Array(n);
+  for (let y = 0; y < bh; y++) {
+    const y0 = Math.max(0, y - 1);
+    const y1 = Math.min(bh - 1, y + 1);
+    for (let x = 0; x < bw; x++) {
+      const x0 = Math.max(0, x - 1);
+      const x1 = Math.min(bw - 1, x + 1);
+      let hit = 0;
+      for (let ny = y0; ny <= y1 && !hit; ny++) {
+        const row = ny * bw;
+        for (let nx = x0; nx <= x1; nx++) {
+          if (cleanSeeds[row + nx] !== 0) {
+            hit = 1;
+            break;
+          }
+        }
+      }
+      dilSeeds[y * bw + x] = hit;
+    }
+  }
+
+  const visited = new Uint8Array(n);
+  const photoBin = new Uint8Array(n);
+  const queue = new Int32Array(n);
+  const maxBboxArea = Math.floor(n / 2);
+
+  for (let start = 0; start < n; start++) {
+    if (dilSeeds[start] === 0 || visited[start] !== 0) continue;
+    let head = 0;
+    let tail = 0;
+    queue[tail++] = start;
+    visited[start] = 1;
+    let minX = bw;
+    let maxX = 0;
+    let minY = bh;
+    let maxY = 0;
+    let seedCnt = 0;
+    let skinCnt = 0;
+
+    while (head < tail) {
+      const cur = queue[head++];
+      const cy = Math.floor(cur / bw);
+      const cx = cur - cy * bw;
+      if (cleanSeeds[cur] !== 0) {
+        seedCnt++;
+        if (skinSeeds[cur] !== 0) skinCnt++;
+        if (cx < minX) minX = cx;
+        if (cx > maxX) maxX = cx;
+        if (cy < minY) minY = cy;
+        if (cy > maxY) maxY = cy;
+      }
+      if (cx > 0) {
+        const ni = cur - 1;
+        if (dilSeeds[ni] !== 0 && visited[ni] === 0) {
+          visited[ni] = 1;
+          queue[tail++] = ni;
+        }
+      }
+      if (cx + 1 < bw) {
+        const ni = cur + 1;
+        if (dilSeeds[ni] !== 0 && visited[ni] === 0) {
+          visited[ni] = 1;
+          queue[tail++] = ni;
+        }
+      }
+      if (cy > 0) {
+        const ni = cur - bw;
+        if (dilSeeds[ni] !== 0 && visited[ni] === 0) {
+          visited[ni] = 1;
+          queue[tail++] = ni;
+        }
+      }
+      if (cy + 1 < bh) {
+        const ni = cur + bw;
+        if (dilSeeds[ni] !== 0 && visited[ni] === 0) {
+          visited[ni] = 1;
+          queue[tail++] = ni;
+        }
+      }
+    }
+
+    if (seedCnt < 16) continue;
+    const cbw = maxX - minX + 1;
+    const cbh = maxY - minY + 1;
+    const bboxArea = cbw * cbh;
+    const fillRatio = seedCnt / Math.max(1, bboxArea);
+    const aspect = Math.max(cbw / Math.max(1, cbh), cbh / Math.max(1, cbw));
+
+    // Complete rectangular photo bounding boxes so faces and white/light-blue shirts stay protected.
+    if (
+      cbw >= 8 &&
+      cbh >= 8 &&
+      seedCnt >= 28 &&
+      bboxArea <= maxBboxArea &&
+      fillRatio >= 0.22 &&
+      aspect <= 3.5
+    ) {
+      let extMaxY = maxY;
+      // Extend portrait boxes downward across light-colored shirts bounded by photo edges.
+      if (skinCnt >= 6 && cbh < Math.floor(cbw * 1.38) && maxY + 1 < bh) {
+        const yLimit = Math.min(bh - 1, minY + Math.round(cbw * 1.48));
+        const bx0 = cbw > 2 ? minX + 1 : minX;
+        const bx1 = cbw > 2 ? maxX - 1 : maxX;
+        let misses = 0;
+        for (let y = maxY + 1; y <= yLimit; y++) {
+          const row = y * bw;
+          let bandSum = 0;
+          let bandCnt = 0;
+          for (let x = bx0; x <= bx1; x++) {
+            bandSum += dsLum[row + x];
+            bandCnt++;
+          }
+          const bandLum = bandSum / Math.max(1, bandCnt);
+
+          let marginSum = 0;
+          let marginCnt = 0;
+          if (minX >= 4) {
+            const lx0 = Math.max(0, minX - 8);
+            const lx1 = Math.max(0, minX - 2);
+            for (let x = lx0; x < lx1; x++) {
+              marginSum += dsLum[row + x];
+              marginCnt++;
+            }
+          }
+          if (maxX + 4 < bw) {
+            const rx0 = maxX + 3;
+            const rx1 = Math.min(bw, maxX + 9);
+            for (let x = rx0; x < rx1; x++) {
+              marginSum += dsLum[row + x];
+              marginCnt++;
+            }
+          }
+          if (marginCnt === 0) break;
+          const marginLum = marginSum / marginCnt;
+          const diff = marginLum - bandLum;
+
+          let borderEdge = 0;
+          if (minX >= 3 && minX + 2 < bw) {
+            const oxEnd = Math.min(bw - 3, minX + 1);
+            for (let ox = Math.max(2, minX - 1); ox <= oxEnd; ox++) {
+              borderEdge = Math.max(borderEdge, Math.abs(dsLum[row + ox + 2] - dsLum[row + ox - 2]));
+            }
+          }
+          if (maxX >= 3 && maxX + 2 < bw) {
+            const oxEnd = Math.min(bw - 3, maxX + 1);
+            for (let ox = Math.max(2, maxX - 1); ox <= oxEnd; ox++) {
+              borderEdge = Math.max(borderEdge, Math.abs(dsLum[row + ox + 2] - dsLum[row + ox - 2]));
+            }
+          }
+
+          if (diff >= 9.5 || (borderEdge >= 10 && diff >= 4)) {
+            extMaxY = y;
+            misses = 0;
+          } else {
+            misses++;
+            if (misses >= 2) break;
+          }
+        }
+      }
+      for (let y = minY; y <= extMaxY; y++) {
+        const row = y * bw;
+        for (let x = minX; x <= maxX; x++) photoBin[row + x] = 1;
+      }
+    } else if (seedCnt >= 36 && cbw >= 6 && cbh >= 6 && bboxArea <= maxBboxArea) {
+      for (let k = 0; k < tail; k++) {
+        const cur = queue[k];
+        if (cleanSeeds[cur] !== 0) photoBin[cur] = 1;
+      }
+    }
+  }
+
+  const inpaintMask = new Uint8Array(n);
+  let maskedCount = 0;
+  for (let y = 0; y < bh; y++) {
+    const y0 = Math.max(0, y - 1);
+    const y1 = Math.min(bh - 1, y + 1);
+    for (let x = 0; x < bw; x++) {
+      const x0 = Math.max(0, x - 1);
+      const x1 = Math.min(bw - 1, x + 1);
+      let hit = 0;
+      for (let ny = y0; ny <= y1 && !hit; ny++) {
+        const row = ny * bw;
+        for (let nx = x0; nx <= x1; nx++) {
+          if (photoBin[row + nx] !== 0) {
+            hit = 1;
+            break;
+          }
+        }
+      }
+      inpaintMask[y * bw + x] = hit;
+      maskedCount += hit;
+    }
+  }
+  if (maskedCount * 4 > n * 3) {
+    inpaintMask.fill(0);
+  }
+
+  const photoF32 = new Float32Array(n);
+  for (let i = 0; i < n; i++) photoF32[i] = photoBin[i];
+  const photoMask = boxBlurF323x3(photoF32, bw, bh, 2);
+  return { inpaintMask, photoMask };
+}
+
+function buildSmartHdRescueMask(
+  dsR: Uint8Array,
+  dsG: Uint8Array,
+  dsB: Uint8Array,
+  inpaintMask: Uint8Array,
+  bw: number,
+  bh: number,
+): Uint8Array {
+  const n = bw * bh;
+  const lum = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    lum[i] = 0.299 * dsR[i] + 0.587 * dsG[i] + 0.114 * dsB[i];
+  }
+  const rescue = new Uint8Array(n);
+  const wm1 = bw - 1;
+  const hm1 = bh - 1;
+  for (let y = 0; y < bh; y++) {
+    const ym = Math.max(0, y - 1) * bw;
+    const y0 = y * bw;
+    const yp = Math.min(hm1, y + 1) * bw;
+    for (let x = 0; x < bw; x++) {
+      const i = y0 + x;
+      if (inpaintMask[i] !== 0) continue;
+      // Gate shadow rescue across all channels jointly so dark ink under cyan glare
+      // (where R < 42 while G,B >= 60) never rescues G/B into ink strokes.
+      const minCh = Math.min(dsR[i], dsG[i], dsB[i]);
+      const val = lum[i];
+      if (minCh < 42 || val < 54) continue;
+      const xm = Math.max(0, x - 1);
+      const xp = Math.min(wm1, x + 1);
+      const v0 = lum[ym + xm];
+      const v1 = lum[ym + x];
+      const v2 = lum[ym + xp];
+      const v3 = lum[y0 + xm];
+      const v5 = lum[y0 + xp];
+      const v6 = lum[yp + xm];
+      const v7 = lum[yp + x];
+      const v8 = lum[yp + xp];
+      const mean3 = (v0 + v1 + v2 + v3 + val + v5 + v6 + v7 + v8) / 9;
+      const mn = Math.min(v0, v1, v2, v3, val, v5, v6, v7, v8);
+      const mx = Math.max(v0, v1, v2, v3, val, v5, v6, v7, v8);
+      if (mean3 - val <= 4 && mx - mn <= 38) {
+        rescue[i] = 1;
+      }
+    }
+  }
+  return rescue;
+}
+
+function buildSmartHdBgChannel(
+  ds: Uint8Array,
+  inpaintMask: Uint8Array,
+  rescueMask: Uint8Array,
+  bw: number,
+  bh: number,
+  rText: number,
+  tmp: Uint8Array,
+  dq: Int32Array,
+): Float32Array {
+  const n = bw * bh;
+  let hasMask = false;
+  for (let i = 0; i < n; i++) {
+    if (inpaintMask[i] !== 0) {
+      hasMask = true;
+      break;
+    }
+  }
+  const srcForClose = hasMask ? fillMaskedFromBoundaryU8(ds, inpaintMask, bw, bh) : ds;
+  const dilated = morphExtrema2d(srcForClose, bw, bh, rText, true, tmp, dq);
+  const closed = morphExtrema2d(dilated, bw, bh, rText, false, tmp, dq);
+  const bg = new Float32Array(n);
+  for (let i = 0; i < n; i++) bg[i] = closed[i];
+
+  // Concavity-aware shadow rescue tracks shadow wedges and sloped penumbras without lifting ink valleys.
+  for (let i = 0; i < n; i++) {
+    if (rescueMask[i] !== 0) {
+      const val = ds[i];
+      if (bg[i] - val > 14) {
+        bg[i] = val;
+      }
+    }
+  }
+
+  if (hasMask) {
+    fillMaskedFromBoundaryF32(bg, inpaintMask, bw, bh);
+    const omega = 1.65;
+    for (let it = 0; it < 40; it++) {
+      for (let y = 0; y < bh; y++) {
+        const row = y * bw;
+        for (let x = 0; x < bw; x++) {
+          const i = row + x;
+          if (inpaintMask[i] === 0) continue;
+          let s = 0;
+          let c = 0;
+          if (x > 0) {
+            s += bg[i - 1];
+            c++;
+          }
+          if (x + 1 < bw) {
+            s += bg[i + 1];
+            c++;
+          }
+          if (y > 0) {
+            s += bg[i - bw];
+            c++;
+          }
+          if (y + 1 < bh) {
+            s += bg[i + bw];
+            c++;
+          }
+          if (c > 0) {
+            const avg = s / c;
+            bg[i] = Math.max(20, Math.min(255, bg[i] + omega * (avg - bg[i])));
+          }
+        }
+      }
+    }
+  }
+
+  return n >= 9 ? edgePreserveSmooth3x3(bg, bw, bh, 2) : bg;
+}
+
+function evalLut257(lut: Float32Array, v: number, blackPt: number, whitePt: number): number {
+  const t = Math.max(0, Math.min(1, (v - blackPt) / Math.max(1, whitePt - blackPt)));
+  const idxF = t * 256;
+  const i0 = Math.min(255, idxF | 0);
+  const frac = idxF - i0;
+  return 255 * (lut[i0] + (lut[i0 + 1] - lut[i0]) * frac);
+}
+
+function applyMaskedUnsharpMask(
+  rgba: Uint8ClampedArray,
+  w: number,
+  h: number,
+  photoMask: SmartHdField,
+  baseAmount: number,
+): Uint8ClampedArray<ArrayBuffer> {
+  const out = new Uint8ClampedArray(rgba.length);
+  out.set(rgba);
+  if (baseAmount <= 0 || w < 3 || h < 3) return out;
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const pm = sampleSmartHdField(photoMask, x, y);
+      const amt = baseAmount * (1 - 0.7 * pm);
+      const c = (y * w + x) * 4;
+      const u = ((y - 1) * w + x) * 4;
+      const d = ((y + 1) * w + x) * 4;
+      const l = (y * w + (x - 1)) * 4;
+      const r = (y * w + (x + 1)) * 4;
+      for (let ch = 0; ch < 3; ch++) {
+        const blur = (rgba[c + ch] * 4 + rgba[u + ch] + rgba[d + ch] + rgba[l + ch] + rgba[r + ch]) * 0.125;
+        out[c + ch] = clampByte(rgba[c + ch] + amt * (rgba[c + ch] - blur));
+      }
+    }
+  }
+  return out;
+}
+
+function applySmartHdPipeline(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+): Uint8ClampedArray<ArrayBuffer> {
+  const maxDim = Math.max(width, height);
+  const scale = maxDim <= 256 || width < 8 || height < 8 ? 1 : Math.ceil(maxDim / 256);
+  const bw = Math.ceil(width / scale);
+  const bh = Math.ceil(height / scale);
+  const dsLen = bw * bh;
+
+  const dsR = new Uint8Array(dsLen);
+  const dsG = new Uint8Array(dsLen);
+  const dsB = new Uint8Array(dsLen);
+  for (let by = 0; by < bh; by++) {
+    const y0 = by * scale;
+    const y1 = Math.min(height, y0 + scale);
+    for (let bx = 0; bx < bw; bx++) {
+      const x0 = bx * scale;
+      const x1 = Math.min(width, x0 + scale);
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let cnt = 0;
+      for (let y = y0; y < y1; y++) {
+        const row = y * width;
+        for (let x = x0; x < x1; x++) {
+          const idx = (row + x) * 4;
+          sr += rgba[idx];
+          sg += rgba[idx + 1];
+          sb += rgba[idx + 2];
+          cnt++;
+        }
+      }
+      const denom = Math.max(1, cnt);
+      const bi = by * bw + bx;
+      dsR[bi] = (sr / denom) | 0;
+      dsG[bi] = (sg / denom) | 0;
+      dsB[bi] = (sb / denom) | 0;
+    }
+  }
+
+  const { inpaintMask, photoMask: photoMaskData } = detectSmartHdPhotoMasks(dsR, dsG, dsB, bw, bh);
+  const rescueMask = buildSmartHdRescueMask(dsR, dsG, dsB, inpaintMask, bw, bh);
+  const rText = Math.max(3, Math.min(6, Math.floor(Math.min(bw, bh) / 36)));
+  const tmp = new Uint8Array(dsLen);
+  const dq = new Int32Array(Math.max(bw, bh));
+
+  const bgR: SmartHdField = {
+    data: buildSmartHdBgChannel(dsR, inpaintMask, rescueMask, bw, bh, rText, tmp, dq),
+    w: bw,
+    h: bh,
+    scale,
+  };
+  const bgG: SmartHdField = {
+    data: buildSmartHdBgChannel(dsG, inpaintMask, rescueMask, bw, bh, rText, tmp, dq),
+    w: bw,
+    h: bh,
+    scale,
+  };
+  const bgB: SmartHdField = {
+    data: buildSmartHdBgChannel(dsB, inpaintMask, rescueMask, bw, bh, rText, tmp, dq),
+    w: bw,
+    h: bh,
+    scale,
+  };
+  const photoMask: SmartHdField = {
+    data: photoMaskData,
+    w: bw,
+    h: bh,
+    scale,
+  };
+
+  const out = new Uint8ClampedArray(rgba.length);
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      const idx = (row + x) * 4;
+      const rawR = rgba[idx];
+      const rawG = rgba[idx + 1];
+      const rawB = rgba[idx + 2];
+      const br = Math.max(28, sampleSmartHdField(bgR, x, y));
+      const bg = Math.max(28, sampleSmartHdField(bgG, x, y));
+      const bb = Math.max(28, sampleSmartHdField(bgB, x, y));
+      const pm = sampleSmartHdField(photoMask, x, y);
+
+      let dr = 0;
+      let dg = 0;
+      let db = 0;
+      if (pm < 0.995) {
+        const nr = Math.max(0, Math.min(255, rawR * (250 / br)));
+        const ng = Math.max(0, Math.min(255, rawG * (250 / bg)));
+        const nb = Math.max(0, Math.min(255, rawB * (250 / bb)));
+        const nMax = Math.max(nr, ng, nb);
+        const nMin = Math.min(nr, ng, nb);
+        const nChroma = nMax - nMin;
+
+        // Gate ink chroma on subtractive (bg - raw) as well as raw/bg so ambient sky glare
+        // and JPEG 4:2:0 chroma bleed keep shadowed black ink achromatic.
+        const subR = Math.max(0, br - rawR);
+        const subG = Math.max(0, bg - rawG);
+        const subB = Math.max(0, bb - rawB);
+        const subChroma = Math.max(subR, subG, subB) - Math.min(subR, subG, subB);
+        const effChroma = Math.min(nChroma, subChroma * 1.35);
+        const cMix = smoothstep(24, 68, effChroma);
+
+        const bgLum = Math.max(28, 0.299 * br + 0.587 * bg + 0.114 * bb);
+        const rawLum = 0.299 * rawR + 0.587 * rawG + 0.114 * rawB;
+        const lumN = Math.max(0, Math.min(255, rawLum * (250 / bgLum)));
+        const neutralN = 0.65 * lumN + 0.35 * nMin;
+        const gNeutral = evalLut257(SMART_HD_NEUTRAL_LUT, neutralN, 10, 240);
+
+        if (cMix > 0.01) {
+          let cr = evalLut257(SMART_HD_COLOR_LUT, nr, 4, 248);
+          let cg = evalLut257(SMART_HD_COLOR_LUT, ng, 4, 248);
+          let cb = evalLut257(SMART_HD_COLOR_LUT, nb, 4, 248);
+          const dl = 0.299 * cr + 0.587 * cg + 0.114 * cb;
+          const vib = 1 + 0.14 * cMix;
+          cr = Math.max(0, Math.min(255, dl + (cr - dl) * vib));
+          cg = Math.max(0, Math.min(255, dl + (cg - dl) * vib));
+          cb = Math.max(0, Math.min(255, dl + (cb - dl) * vib));
+          dr = gNeutral + (cr - gNeutral) * cMix;
+          dg = gNeutral + (cg - gNeutral) * cMix;
+          db = gNeutral + (cb - gNeutral) * cMix;
+        } else {
+          dr = gNeutral;
+          dg = gNeutral;
+          db = gNeutral;
+        }
+
+        const dl2 = 0.299 * dr + 0.587 * dg + 0.114 * db;
+        const dChroma = Math.max(dr, dg, db) - Math.min(dr, dg, db);
+        if (dl2 > 226 && dChroma < 28) {
+          const wLift = smoothstep(226, 244, dl2) * (1 - smoothstep(12, 28, dChroma));
+          dr += (255 - dr) * wLift;
+          dg += (255 - dg) * wLift;
+          db += (255 - db) * wLift;
+        }
+      }
+
+      let fr = dr;
+      let fg = dg;
+      let fb = db;
+      if (pm > 0.005) {
+        let pr = rawR * (236 / br);
+        let pg = rawG * (236 / bg);
+        let pb = rawB * (236 / bb);
+        const pMax = Math.max(pr, pg, pb);
+        // Soft highlight roll-off prevents red-channel early clipping on warm skin tones.
+        if (pMax > 235) {
+          const over = pMax - 235;
+          const target = 235 + 20 * (over / (over + 20));
+          const s = target / pMax;
+          pr *= s;
+          pg *= s;
+          pb *= s;
+        }
+        pr = evalLut257(SMART_HD_PHOTO_LUT, pr, 2, 253);
+        pg = evalLut257(SMART_HD_PHOTO_LUT, pg, 2, 253);
+        pb = evalLut257(SMART_HD_PHOTO_LUT, pb, 2, 253);
+        const pl = 0.299 * pr + 0.587 * pg + 0.114 * pb;
+        pr = Math.max(0, Math.min(255, pl + (pr - pl) * 1.06));
+        pg = Math.max(0, Math.min(255, pl + (pg - pl) * 1.06));
+        pb = Math.max(0, Math.min(255, pl + (pb - pl) * 1.06));
+        if (pm >= 0.995) {
+          fr = pr;
+          fg = pg;
+          fb = pb;
+        } else {
+          fr = dr * (1 - pm) + pr * pm;
+          fg = dg * (1 - pm) + pg * pm;
+          fb = db * (1 - pm) + pb * pm;
+        }
+      }
+
+      out[idx] = clampByte(fr);
+      out[idx + 1] = clampByte(fg);
+      out[idx + 2] = clampByte(fb);
+      out[idx + 3] = 255;
+    }
+  }
+
+  return applyMaskedUnsharpMask(out, width, height, photoMask, 0.3);
+}
+
 function applyUnsharpMask(rgba: Uint8ClampedArray, w: number, h: number, amount: number): Uint8ClampedArray<ArrayBuffer> {
   const out = new Uint8ClampedArray(rgba.length);
   out.set(rgba);
@@ -234,7 +1096,9 @@ export function applyFilterPipeline(
         out[idx + 3] = 255;
       }
     }
-  } else if (preset === 'deshadow' || preset === 'smart_hd' || preset === 'ink_save') {
+  } else if (preset === 'smart_hd') {
+    out = applySmartHdPipeline(rgba, width, height);
+  } else if (preset === 'deshadow' || preset === 'ink_save') {
     const rPlane = new Uint8Array(pixelCount);
     const gPlane = new Uint8Array(pixelCount);
     const bPlane = new Uint8Array(pixelCount);
@@ -253,31 +1117,30 @@ export function applyFilterPipeline(
       for (let x = 0; x < width; x++) {
         const i = y * width + x;
         const idx = i * 4;
-        let r = rgba[idx] * (246 / Math.max(52, sampleBgField(bgR, x, y)));
-        let g = rgba[idx + 1] * (246 / Math.max(52, sampleBgField(bgG, x, y)));
-        let b = rgba[idx + 2] * (246 / Math.max(52, sampleBgField(bgB, x, y)));
+        const sR = sampleBgField(bgR, x, y);
+        const sG = sampleBgField(bgG, x, y);
+        const sB = sampleBgField(bgB, x, y);
 
-        if (preset === 'smart_hd') {
-          const avg = (r + g + b) / 3;
-          if (avg > 214) {
-            r = 255;
-            g = 255;
-            b = 255;
-          } else {
-            r = (r - 128) * 1.24 + 122;
-            g = (g - 128) * 1.24 + 122;
-            b = (b - 128) * 1.24 + 122;
-          }
-        } else if (preset === 'ink_save') {
-          const gray = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        let r: number;
+        let g: number;
+        let b: number;
+
+        if (preset === 'ink_save') {
+          const r0 = rgba[idx] * (246 / Math.max(52, sR));
+          const g0 = rgba[idx + 1] * (246 / Math.max(52, sG));
+          const b0 = rgba[idx + 2] * (246 / Math.max(52, sB));
+          const gray = 0.2126 * r0 + 0.7152 * g0 + 0.0722 * b0;
           const v = gray > 186 ? 255 : Math.max(54, Math.min(240, (gray - 120) * 1.1 + 128));
           r = v;
           g = v;
           b = v;
         } else {
-          r = (r - 128) * 1.14 + 132;
-          g = (g - 128) * 1.14 + 132;
-          b = (b - 128) * 1.14 + 132;
+          const r0 = rgba[idx] * (246 / Math.max(52, sR));
+          const g0 = rgba[idx + 1] * (246 / Math.max(52, sG));
+          const b0 = rgba[idx + 2] * (246 / Math.max(52, sB));
+          r = (r0 - 128) * 1.14 + 132;
+          g = (g0 - 128) * 1.14 + 132;
+          b = (b0 - 128) * 1.14 + 132;
         }
 
         out[idx] = clampByte(r);
@@ -285,9 +1148,6 @@ export function applyFilterPipeline(
         out[idx + 2] = clampByte(b);
         out[idx + 3] = 255;
       }
-    }
-    if (preset === 'smart_hd') {
-      out = applyUnsharpMask(out, width, height, 0.55);
     }
   } else if (preset === 'enhance') {
     const lum = buildLuminance(rgba, pixelCount);
@@ -344,6 +1204,96 @@ export function applyFilterPipeline(
   }
 
   return out;
+}
+
+/**
+ * Picks an automatic initial filter preset from sampled interior pixels of a cropped quad.
+ */
+export function recommendFilterPreset(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  corners: Quad,
+): FilterPreset {
+  if (width <= 0 || height <= 0 || rgba.length < width * height * 4) {
+    return 'smart_hd';
+  }
+
+  const grid = 16;
+  const fw = width - 1;
+  const fh = height - 1;
+  const [tl, tr, br, bl] = corners;
+  const lumas: number[] = [];
+  const chromas: number[] = [];
+  const tileLumas: number[][] = Array.from({ length: 16 }, () => []);
+  let brightNeutralCount = 0;
+
+  for (let gy = 0; gy < grid; gy++) {
+    const v = 0.08 + 0.84 * (gy / (grid - 1));
+    const ty = Math.floor(gy / 4);
+    for (let gx = 0; gx < grid; gx++) {
+      const u = 0.08 + 0.84 * (gx / (grid - 1));
+      const tx = Math.floor(gx / 4);
+      const nx = (1 - v) * ((1 - u) * tl.x + u * tr.x) + v * ((1 - u) * bl.x + u * br.x);
+      const ny = (1 - v) * ((1 - u) * tl.y + u * tr.y) + v * ((1 - u) * bl.y + u * br.y);
+      const sx = Math.max(0, Math.min(fw, nx * fw));
+      const sy = Math.max(0, Math.min(fh, ny * fh));
+
+      const x0 = Math.floor(sx);
+      const y0 = Math.floor(sy);
+      const x1 = Math.min(fw, x0 + 1);
+      const y1 = Math.min(fh, y0 + 1);
+      const fx = sx - x0;
+      const fy = sy - y0;
+
+      const i00 = (y0 * width + x0) * 4;
+      const i10 = (y0 * width + x1) * 4;
+      const i01 = (y1 * width + x0) * 4;
+      const i11 = (y1 * width + x1) * 4;
+
+      const r =
+        (1 - fy) * ((1 - fx) * rgba[i00] + fx * rgba[i10]) +
+        fy * ((1 - fx) * rgba[i01] + fx * rgba[i11]);
+      const g =
+        (1 - fy) * ((1 - fx) * rgba[i00 + 1] + fx * rgba[i10 + 1]) +
+        fy * ((1 - fx) * rgba[i01 + 1] + fx * rgba[i11 + 1]);
+      const b =
+        (1 - fy) * ((1 - fx) * rgba[i00 + 2] + fx * rgba[i10 + 2]) +
+        fy * ((1 - fx) * rgba[i01 + 2] + fx * rgba[i11 + 2]);
+
+      const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+      lumas.push(luma);
+      chromas.push(chroma);
+      tileLumas[ty * 4 + tx].push(luma);
+      if (luma >= 190 && chroma <= 26) brightNeutralCount++;
+    }
+  }
+
+  lumas.sort((a, b) => a - b);
+  chromas.sort((a, b) => a - b);
+  const p25Luma = lumas[Math.floor(lumas.length * 0.25)];
+  const p85Luma = lumas[Math.floor(lumas.length * 0.85)];
+  const medianChroma = chromas[Math.floor(chromas.length * 0.5)];
+  const brightNeutralFrac = brightNeutralCount / lumas.length;
+
+  let minTileP80 = Infinity;
+  let maxTileP80 = -Infinity;
+  for (const tile of tileLumas) {
+    tile.sort((a, b) => a - b);
+    const p80 = tile[Math.floor(tile.length * 0.8)];
+    if (p80 < minTileP80) minTileP80 = p80;
+    if (p80 > maxTileP80) maxTileP80 = p80;
+  }
+  const illumSpread = maxTileP80 - minTileP80;
+
+  if (p85Luma >= 240 && p25Luma >= 220 && illumSpread <= 18) {
+    return 'original';
+  }
+  if (medianChroma >= 34 && brightNeutralFrac < 0.15 && !(p85Luma >= 180 && illumSpread >= 55)) {
+    return 'enhance';
+  }
+  return 'smart_hd';
 }
 
 export function rotateRgba(

@@ -332,6 +332,8 @@ const panelAnnotate = byId<HTMLDivElement>('panel-annotate');
 
 const cropStatus = byId<HTMLDivElement>('crop-status');
 const cropStatusText = byId<HTMLSpanElement>('crop-status-text');
+const scanStatus = byId<HTMLDivElement>('scan-status');
+const scanStatusText = byId<HTMLSpanElement>('scan-status-text');
 const btnAutoDetect = byId<HTMLButtonElement>('btn-auto-detect');
 const btnFullFrame = byId<HTMLButtonElement>('btn-full-frame');
 const btnSplitBook = byId<HTMLButtonElement>('btn-split-book');
@@ -784,6 +786,7 @@ const cropOverlay = createCropOverlay(canvasViewport, (nextCorners) => {
   manager.updatePage(active.id, () => ({
     corners: nextCorners,
     detectionConfidence: 'fallback',
+    cropSource: 'manual',
   }));
 });
 
@@ -1049,6 +1052,7 @@ btnAutoDetect.addEventListener('click', async () => {
     manager.updatePage(pageId, () => ({
       corners: res.corners,
       detectionConfidence: res.confidence,
+      cropSource: 'auto',
     }));
     void refreshThumbnail(pageId);
   } finally {
@@ -1065,6 +1069,7 @@ btnFullFrame.addEventListener('click', () => {
   manager.updatePage(active.id, () => ({
     corners: createInsetQuad(0),
     detectionConfidence: 'fallback',
+    cropSource: 'full',
   }));
   void refreshThumbnail(active.id);
 });
@@ -2138,7 +2143,7 @@ exportForm.addEventListener('submit', async (e) => {
 });
 
 function getStagePreviewMaxDim(): number {
-  return typeof window !== 'undefined' && window.innerWidth < 680 ? 880 : 1200;
+  return typeof window !== 'undefined' && window.innerWidth < 680 ? 1080 : 1400;
 }
 
 function getCropSourceMaxDim(): number {
@@ -2434,6 +2439,41 @@ async function renderActiveStage(snap: WorkspaceSnapshot): Promise<void> {
   }
 }
 
+const filterLabelById = new Map<FilterPreset, string>(FILTER_META.map((m) => [m.id, m.label]));
+
+function describePageCropStatus(
+  page: ScanPage,
+  dispW: number,
+  dispH: number,
+): { detected: boolean; cropText: string; scanText: string } {
+  const detected = page.detectionConfidence === 'detected';
+  const full = isFullFrameQuad(page.corners);
+  const source = page.cropSource ?? (detected ? 'auto' : 'manual');
+  const presetLabel = filterLabelById.get(page.preset) ?? 'Smart HD';
+
+  let shortCrop: string;
+  let cropText: string;
+  if (detected) {
+    shortCrop = full ? 'Auto full' : 'Auto crop';
+    cropText = full ? `Auto full page (${dispW}x${dispH})` : `Auto edges (${dispW}x${dispH})`;
+  } else if (source === 'auto') {
+    shortCrop = 'Auto full';
+    cropText = `Auto · Full frame (${dispW}x${dispH})`;
+  } else if (source === 'full') {
+    shortCrop = 'Full frame';
+    cropText = `Full frame (${dispW}x${dispH})`;
+  } else {
+    shortCrop = 'Manual crop';
+    cropText = `Manual (${dispW}x${dispH})`;
+  }
+
+  return {
+    detected,
+    cropText,
+    scanText: `${shortCrop} · ${presetLabel}`,
+  };
+}
+
 function isFullFrameQuad(corners: Quad): boolean {
   return (
     Math.abs(corners[0].x) <= 0.005 &&
@@ -2526,13 +2566,11 @@ manager.subscribe((snap) => {
       const swapDims = active.rotation === 90 || active.rotation === 270;
       const dispW = swapDims ? active.sourceHeight : active.sourceWidth;
       const dispH = swapDims ? active.sourceWidth : active.sourceHeight;
-      cropStatus.dataset.detected = active.detectionConfidence === 'detected' ? 'true' : 'false';
-      cropStatusText.textContent =
-        active.detectionConfidence === 'detected'
-          ? isFullFrameQuad(active.corners)
-            ? `Auto full page (${dispW}x${dispH})`
-            : `Auto edges (${dispW}x${dispH})`
-          : `Manual (${dispW}x${dispH})`;
+      const status = describePageCropStatus(active, dispW, dispH);
+      cropStatus.dataset.detected = status.detected ? 'true' : 'false';
+      cropStatusText.textContent = status.cropText;
+      scanStatus.dataset.detected = status.detected ? 'true' : 'false';
+      scanStatusText.textContent = status.scanText;
 
       for (const [presetId, btn] of filterButtons.entries()) {
         btn.setAttribute('aria-pressed', active.preset === presetId ? 'true' : 'false');
@@ -2602,6 +2640,16 @@ window.addEventListener('popstate', () => {
 syncAnnotControls();
 
 let availableUpdateVersion = '';
+let waitingSw: ServiceWorker | null = null;
+
+function promptPwaUpdate(worker: ServiceWorker): void {
+  waitingSw = worker;
+  updateMessage.textContent = 'A new version of Scammer is ready.';
+  btnDownloadUpdate.textContent = 'Reload';
+  btnDownloadUpdate.href = '#reload';
+  btnDownloadUpdate.removeAttribute('target');
+  updateBanner.hidden = false;
+}
 
 async function runSilentUpdateCheck(): Promise<void> {
   const res = await checkForAppUpdate();
@@ -2635,6 +2683,21 @@ btnAboutStart.addEventListener('click', () => {
 });
 
 btnDownloadUpdate.addEventListener('click', (e) => {
+  if (waitingSw && !isTauriRuntime()) {
+    e.preventDefault();
+    const targetSw = waitingSw;
+    waitingSw = null;
+    btnDownloadUpdate.setAttribute('aria-busy', 'true');
+    navigator.serviceWorker.addEventListener(
+      'controllerchange',
+      () => {
+        window.location.reload();
+      },
+      { once: true },
+    );
+    targetSw.postMessage({ type: 'SKIP_WAITING' });
+    return;
+  }
   if (!isTauriRuntime()) return;
   e.preventDefault();
   void openExternalUrlNative(btnDownloadUpdate.href).catch(() => {
@@ -2676,9 +2739,25 @@ if (
   window.addEventListener('load', () => {
     const base = import.meta.env.BASE_URL || './';
     const swUrl = `${base.endsWith('/') ? base : `${base}/`}sw.js`;
-    void navigator.serviceWorker.register(swUrl).catch(() => {
-      // Offline cache registration is optional; scanning works regardless.
-    });
+    void navigator.serviceWorker
+      .register(swUrl)
+      .then((reg) => {
+        if (reg.waiting && navigator.serviceWorker.controller) {
+          promptPwaUpdate(reg.waiting);
+        }
+        reg.addEventListener('updatefound', () => {
+          const sw = reg.installing;
+          if (!sw) return;
+          sw.addEventListener('statechange', () => {
+            if (sw.state === 'installed' && navigator.serviceWorker.controller) {
+              promptPwaUpdate(sw);
+            }
+          });
+        });
+      })
+      .catch(() => {
+        // Offline cache registration is optional; scanning works regardless.
+      });
   });
 }
 

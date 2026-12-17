@@ -451,13 +451,13 @@
         <section class="stage-pane" aria-label="Document canvas">
           <div class="stage-toolbar">
             <div class="mode-tabs" role="tablist" aria-label="Editing step">
-              <button type="button" id="tab-crop" class="tab-btn" role="tab" aria-selected="true" aria-controls="panel-crop">
+              <button type="button" id="tab-crop" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-crop">
                 <svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true">
                   <path d="M5.5 2.5v12h12M2.5 5.5h12v12" />
                 </svg>
                 <span>Crop</span>
               </button>
-              <button type="button" id="tab-filter" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-filter">
+              <button type="button" id="tab-filter" class="tab-btn" role="tab" aria-selected="true" aria-controls="panel-filter">
                 <svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true">
                   <circle cx="10" cy="10" r="6.5" />
                   <path d="M10 3.5v13a6.5 6.5 0 0 0 0-13z" fill="currentColor" />
@@ -510,7 +510,7 @@
         </section>
 
         <aside class="inspector-pane" aria-label="Active tools">
-          <div id="panel-crop" class="inspector-panel" role="tabpanel" aria-labelledby="tab-crop">
+          <div id="panel-crop" class="inspector-panel" role="tabpanel" aria-labelledby="tab-crop" hidden>
             <div class="panel-head-row">
               <h2 class="panel-heading">Crop</h2>
               <div id="crop-status" class="state-chip" data-detected="true" role="status" aria-live="polite">
@@ -536,8 +536,14 @@
             </button>
           </div>
 
-          <div id="panel-filter" class="inspector-panel" role="tabpanel" aria-labelledby="tab-filter" hidden>
-            <h2 class="panel-heading">Filter</h2>
+          <div id="panel-filter" class="inspector-panel" role="tabpanel" aria-labelledby="tab-filter">
+            <div class="panel-head-row">
+              <h2 class="panel-heading">Filter</h2>
+              <div id="scan-status" class="state-chip" data-detected="true" role="status" aria-live="polite">
+                <span class="state-dot" aria-hidden="true"></span>
+                <span id="scan-status-text">Auto crop · Smart HD</span>
+              </div>
+            </div>
             <div id="filter-grid" class="filter-grid"></div>
 
             <div class="slider-group">
@@ -783,9 +789,9 @@
             <div id="export-quality-group" class="slider-row">
               <div class="slider-header">
                 <label for="export-quality">Quality</label>
-                <span id="export-quality-val" class="tabular-val">88%</span>
+                <span id="export-quality-val" class="tabular-val">92%</span>
               </div>
-              <input id="export-quality" type="range" min="50" max="98" value="88" />
+              <input id="export-quality" type="range" min="50" max="98" value="92" />
             </div>
 
             <div class="checkbox-row">

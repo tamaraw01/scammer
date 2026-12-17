@@ -221,6 +221,79 @@ describe('rustEngine (compiled scammer_wasm.wasm)', () => {
     drawTextLines(clipped, w * 0.16, h * 0.16, w * 0.84, h * 0.92, 20, 31);
     await verify('wasm_1_edge_clipped', clipped, qClipped, 0.03);
 
+    // 3 real-world smartphone photo scenarios (3-side clipped + top bright bezel + diagonal phone shadow + wood desk + all-4 perspective)
+    const applyPhoneShadowAndDecor = (
+      rgba: Uint8ClampedArray,
+      cw: number,
+      ch: number,
+      poly: Quad,
+      paperRgb: [number, number, number],
+      shadowRgb: [number, number, number],
+    ) => {
+      const fw = cw - 1;
+      const fh = ch - 1;
+      const polyPx: Array<[number, number]> = poly.map((p) => [p.x * fw, p.y * fh]);
+      for (let y = 0; y < ch; y++) {
+        const yn = y / fh;
+        for (let x = 0; x < cw; x++) {
+          const xn = x / fw;
+          let inside = true;
+          for (let i = 0; i < 4; i++) {
+            const a = polyPx[i];
+            const b = polyPx[(i + 1) % 4];
+            if ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) < 0) {
+              inside = false;
+              break;
+            }
+          }
+          if (!inside) continue;
+          const inShadow = (xn >= 0.36 && yn >= 0.34 && 0.72 * xn + 0.56 * yn >= 0.58) || (yn >= 0.78 && 0.5 * xn + yn >= 0.88);
+          const col = inShadow ? shadowRgb : paperRgb;
+          const idx = (y * cw + x) * 4;
+          rgba[idx] = col[0];
+          rgba[idx + 1] = col[1];
+          rgba[idx + 2] = col[2];
+        }
+      }
+      fillRect(rgba, Math.floor(fw * 0.71), Math.floor(fh * 0.33), Math.floor(fw * 0.9), Math.floor(fh * 0.47), [138, 34, 40]);
+      drawTextLines(rgba, fw * 0.14, fh * 0.27, fw * 0.65, fh * 0.44, 6, 51);
+      drawTextLines(rgba, fw * 0.11, fh * 0.5, fw * 0.92, fh * 0.74, 8, 59);
+    };
+
+    const clippedPoly: Quad = [
+      { x: 0.06, y: 0.19 },
+      { x: 0.935, y: 0.2 },
+      { x: 1.171, y: 1 },
+      { x: -0.171, y: 1 },
+    ];
+    const clippedExpected: Quad = [
+      { x: 0.06, y: 0.19 },
+      { x: 0.935, y: 0.2 },
+      { x: 1, y: 1 },
+      { x: 0, y: 1 },
+    ];
+
+    const phoneS1 = makeCanvas([15, 17, 19]);
+    fillRect(phoneS1, 0, 0, w, Math.floor(h * 0.088), [190, 200, 226]);
+    fillRect(phoneS1, 0, Math.floor(h * 0.082), w, Math.floor(h * 0.095), [140, 150, 175]);
+    applyPhoneShadowAndDecor(phoneS1, w, h, clippedPoly, [206, 214, 216], [98, 114, 118]);
+    await verify('wasm_phone_3side_clipped_shadow_bezel', phoneS1, clippedExpected, 0.06);
+
+    const phoneS2 = makeCanvas([138, 102, 70]);
+    applyPhoneShadowAndDecor(phoneS2, w, h, clippedPoly, [212, 218, 216], [108, 118, 120]);
+    await verify('wasm_phone_3side_clipped_wood_desk', phoneS2, clippedExpected, 0.06);
+
+    const all4Expected: Quad = [
+      { x: 0.12, y: 0.22 },
+      { x: 0.86, y: 0.2 },
+      { x: 0.94, y: 0.9 },
+      { x: 0.06, y: 0.92 },
+    ];
+    const phoneS3 = makeCanvas([15, 17, 19]);
+    fillRect(phoneS3, 0, 0, w, Math.floor(h * 0.08), [185, 195, 225]);
+    applyPhoneShadowAndDecor(phoneS3, w, h, all4Expected, [208, 214, 216], [106, 118, 122]);
+    await verify('wasm_phone_perspective_all4_shadow_bezel', phoneS3, all4Expected, 0.05);
+
     console.log(`Measured 320x420 WASM corner detection latency -> clutter: ${msClutter.toFixed(1)} ms, shadow: ${msShadow.toFixed(1)} ms`);
   });
 
@@ -253,6 +326,93 @@ describe('rustEngine (compiled scammer_wasm.wasm)', () => {
     const hdRes = await processPageAccelerated(doc, w, h, quad, 512, 'smart_hd', DEFAULT_ADJUSTMENTS, 0);
     const deshadowRes = await processPageAccelerated(doc, w, h, quad, 512, 'deshadow', DEFAULT_ADJUSTMENTS, 0);
     expect(hdRes.data.length).toBe(deshadowRes.data.length);
+  });
+
+  it('rectifies steep low-angle and side-angle shots to true physical aspect ratio with WASM/TS parity', async () => {
+    const w = 360;
+    const h = 480;
+    const projectQuad = (pitchDeg: number, yawDeg: number): Quad => {
+      const hw = 0.7071 * 0.5;
+      const hh = 0.5;
+      const pts3d = [
+        [-hw, -hh, 0],
+        [hw, -hh, 0],
+        [hw, hh, 0],
+        [-hw, hh, 0],
+      ];
+      const p = (pitchDeg * Math.PI) / 180;
+      const y = (yawDeg * Math.PI) / 180;
+      const [sp, cp] = [Math.sin(p), Math.cos(p)];
+      const [sy, cy] = [Math.sin(y), Math.cos(y)];
+      const f = 0.85 * Math.max(w, h);
+      return pts3d.map(([x, y0, z]) => {
+        const y1 = y0 * cp - z * sp;
+        const z1 = y0 * sp + z * cp;
+        const x2 = x * cy + z1 * sy;
+        const z2 = -x * sy + z1 * cy + 2.3;
+        return { x: ((f * x2) / z2 + w * 0.5) / w, y: ((f * y1) / z2 + h * 0.5) / h };
+      }) as Quad;
+    };
+
+    for (const [label, pitch, yaw] of [
+      ['wasm_low_angle_48deg', 48, 0],
+      ['wasm_side_angle_44deg', 0, 44],
+    ] as const) {
+      const expected = projectQuad(pitch, yaw);
+      const img = new Uint8ClampedArray(w * h * 4);
+      for (let i = 0; i < w * h; i++) {
+        img[i * 4] = 34;
+        img[i * 4 + 1] = 30;
+        img[i * 4 + 2] = 26;
+        img[i * 4 + 3] = 255;
+      }
+      const fw = w - 1;
+      const fh = h - 1;
+      const qpx = expected.map((pt) => [pt.x * fw, pt.y * fh] as [number, number]);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          let inside = true;
+          for (let i = 0; i < 4; i++) {
+            const a = qpx[i];
+            const b = qpx[(i + 1) % 4];
+            if ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) < 0) {
+              inside = false;
+              break;
+            }
+          }
+          if (inside) {
+            const idx = (y * w + x) * 4;
+            img[idx] = 244;
+            img[idx + 1] = 242;
+            img[idx + 2] = 238;
+          }
+        }
+      }
+
+      const detected = await detectDocumentCornersAccelerated(img, w, h);
+      expect(detected.confidence, label).toBe('detected');
+      const maxErr = Math.max(
+        ...[0, 1, 2, 3].map((i) => Math.hypot(detected.corners[i].x - expected[i].x, detected.corners[i].y - expected[i].y)),
+      );
+      expect(maxErr, `${label} err=${maxErr.toFixed(4)}`).toBeLessThan(0.045);
+
+      const wasmRes = await processPageAccelerated(
+        img,
+        w,
+        h,
+        detected.corners,
+        1200,
+        'smart_hd',
+        DEFAULT_ADJUSTMENTS,
+        0,
+      );
+      const tsDims = computeOutputDimensions(w, h, detected.corners, 1200);
+      expect(wasmRes.width, label).toBe(tsDims.width);
+      expect(wasmRes.height, label).toBe(tsDims.height);
+      const ar = wasmRes.width / wasmRes.height;
+      expect(ar, `${label} rectified AR=${ar.toFixed(3)}`).toBeGreaterThan(0.64);
+      expect(ar, `${label} rectified AR=${ar.toFixed(3)}`).toBeLessThan(0.78);
+    }
   });
 
   it('builds valid multi-page %PDF-1.4 binary via Rust WASM', async () => {
@@ -335,5 +495,77 @@ describe('rustEngine (compiled scammer_wasm.wasm)', () => {
     expect(wasmOut.height).toBe(dims.height);
     expect(wasmOut.data.length).toBe(tsOut.length);
     console.log(`Measured 1000x1400 Smart HD latency -> WASM: ${wasmMs.toFixed(1)} ms, TS fallback: ${tsMs.toFixed(1)} ms`);
+  });
+
+  it('maintains WASM/TS parity on shadowed portrait preservation and neutral black ink', async () => {
+    const w = 160;
+    const h = 200;
+    const src = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        let r = 206;
+        let g = 222;
+        let b = 212;
+        if (x >= 108 && x < 148 && y >= 22 && y < 60) {
+          if (x >= 120 && x < 136 && y >= 32 && y < 54) {
+            r = 96;
+            g = 76;
+            b = 67;
+          } else {
+            r = 122;
+            g = 52;
+            b = 48;
+          }
+        } else if (x >= 108 && x < 148 && y >= 60 && y < 84) {
+          r = 94;
+          g = 144;
+          b = 145;
+        } else if (y >= 108 && y < 112 && x >= 86 && x < 126) {
+          r = 16;
+          g = 62;
+          b = 62;
+        } else if (x >= 118 && y >= 166) {
+          r = 58;
+          g = 118;
+          b = 119;
+        } else if (x >= 68) {
+          r = 108;
+          g = 158;
+          b = 158;
+        }
+        src[idx] = r;
+        src[idx + 1] = g;
+        src[idx + 2] = b;
+        src[idx + 3] = 255;
+      }
+    }
+
+    const fullQuad: Quad = [
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+      { x: 1, y: 1 },
+      { x: 0, y: 1 },
+    ];
+    const wasmOut = await processPageAccelerated(src, w, h, fullQuad, 512, 'smart_hd', DEFAULT_ADJUSTMENTS, 0);
+    const tsOut = applyFilterPipeline(src, w, h, 'smart_hd', DEFAULT_ADJUSTMENTS);
+
+    const checkSamples = [
+      (182 * w + 138) * 4, // deep cyan shadow corner
+      (110 * w + 106) * 4, // neutral black ink in cyan shadow
+      (42 * w + 128) * 4, // portrait face
+      (72 * w + 128) * 4, // portrait light-blue shirt
+    ];
+    for (const off of checkSamples) {
+      for (let ch = 0; ch < 3; ch++) {
+        expect(Math.abs(wasmOut.data[off + ch] - tsOut[off + ch])).toBeLessThanOrEqual(4);
+      }
+    }
+    const ink = checkSamples[1];
+    expect(wasmOut.data[ink]).toBeLessThan(65);
+    expect(Math.abs(wasmOut.data[ink] - wasmOut.data[ink + 2])).toBeLessThanOrEqual(6);
+    const shirt = checkSamples[3];
+    expect(wasmOut.data[shirt]).toBeLessThan(240);
+    expect(wasmOut.data[shirt + 2]).toBeGreaterThan(wasmOut.data[shirt]);
   });
 });

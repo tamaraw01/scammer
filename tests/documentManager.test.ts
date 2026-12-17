@@ -157,6 +157,7 @@ describe('DocumentManager', () => {
     dm.startNewDocument('doc-2', [makePage('p2'), makePage('p3')], 'Lease Agreement');
     expect(dm.getSnapshot().documentId).toBe('doc-2');
     expect(dm.getSnapshot().pages.map((p) => p.id)).toEqual(['p2', 'p3']);
+    expect(dm.getSnapshot().mode).toBe('filter');
 
     dm.openDocument({
       id: 'doc-1',
@@ -166,7 +167,7 @@ describe('DocumentManager', () => {
     });
     expect(dm.getSnapshot().documentId).toBe('doc-1');
     expect(dm.getSnapshot().pages.map((p) => p.id)).toEqual(['p1']);
-    expect(dm.getSnapshot().mode).toBe('crop');
+    expect(dm.getSnapshot().mode).toBe('filter');
   });
 
   it('preserves empty and intermediate whitespace strings while editing document title', () => {

@@ -82,7 +82,7 @@ export class DocumentManager {
       activePageId,
       contentVersion: initial?.contentVersion ?? 0,
       view: initial?.view ?? (pages.length > 0 ? 'workspace' : 'home'),
-      mode: initial?.mode ?? 'crop',
+      mode: initial?.mode ?? 'filter',
       compareOriginal: initial?.compareOriginal ?? false,
       loadingLabel: initial?.loadingLabel ?? null,
       errorMessage: initial?.errorMessage ?? null,
@@ -163,7 +163,7 @@ export class DocumentManager {
     this.state.activePageId = cloned[cloned.length - 1]?.id ?? null;
     this.state.contentVersion += 1;
     this.state.view = cloned.length > 0 ? 'workspace' : 'home';
-    this.state.mode = 'crop';
+    this.state.mode = 'filter';
     this.state.compareOriginal = false;
     this.state.errorMessage = null;
     this.emit();
@@ -187,7 +187,7 @@ export class DocumentManager {
     this.state.activePageId = activePageId;
     this.state.contentVersion += 1;
     this.state.view = 'workspace';
-    this.state.mode = 'crop';
+    this.state.mode = 'filter';
     this.state.compareOriginal = false;
     this.state.errorMessage = null;
     this.emit();
@@ -227,10 +227,14 @@ export class DocumentManager {
   addPages(newPages: ScanPage[]) {
     if (newPages.length === 0) return;
     const cloned = newPages.map((p) => this.clonePage(p));
+    const enteringWorkspace = this.state.view !== 'workspace';
     this.state.pages = [...this.state.pages, ...cloned];
     this.state.activePageId = cloned[cloned.length - 1].id;
     this.state.contentVersion += 1;
     this.state.view = 'workspace';
+    if (enteringWorkspace) {
+      this.state.mode = 'filter';
+    }
     this.state.errorMessage = null;
     this.emit();
   }
@@ -321,6 +325,7 @@ export class DocumentManager {
       ...source,
       name: `${source.name} (Left)`,
       corners: leftQuad,
+      cropSource: 'manual',
     });
     const rightId = createId();
     const rightPage = this.clonePage({
@@ -328,6 +333,7 @@ export class DocumentManager {
       id: rightId,
       name: `${source.name} (Right)`,
       corners: rightQuad,
+      cropSource: 'manual',
       annotations: [],
     });
 

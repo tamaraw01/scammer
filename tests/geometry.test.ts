@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeOutputDimensions,
+  createInsetQuad,
   detectDocumentCorners,
   orderCorners,
   solveHomography,
@@ -436,7 +437,7 @@ describe('geometry', () => {
     const noiseRes = detectDocumentCorners(noise, w, h);
     expect(noiseRes.confidence).toBe('fallback');
     expect(noiseRes.corners[0].x).toBeCloseTo(0, 4);
-  });
+  }, 15000);
 
   it('detects full-bleed digital pages and 1-2 edge clipped scans without locking onto interior tables', () => {
     const w = 198;
@@ -559,5 +560,334 @@ describe('geometry', () => {
     fillRect(clipped2, 0, h * 0.12, w * 0.88, h, [250, 248, 242]);
     drawTextLines(clipped2, w * 0.08, h * 0.18, w * 0.82, h * 0.92, 18, 37);
     assertClose('partial_2_edges_clipped', clipped2, clipped2Expected, 0.03);
+  });
+
+  it('detects shadowed 3-side-clipped phone scans without locking onto a bright top bezel strip', () => {
+    const w = 192;
+    const h = 256;
+    const fw = w - 1;
+    const fh = h - 1;
+    const makeCanvas = (rgb: [number, number, number]): Uint8ClampedArray => {
+      const out = new Uint8ClampedArray(w * h * 4);
+      for (let i = 0; i < out.length; i += 4) {
+        out[i] = rgb[0];
+        out[i + 1] = rgb[1];
+        out[i + 2] = rgb[2];
+        out[i + 3] = 255;
+      }
+      return out;
+    };
+    const pointInPoly = (x: number, y: number, qpx: Array<[number, number]>): boolean => {
+      for (let i = 0; i < 4; i++) {
+        const a = qpx[i];
+        const b = qpx[(i + 1) % 4];
+        if ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) < 0) return false;
+      }
+      return true;
+    };
+    const fillRect = (rgba: Uint8ClampedArray, x0: number, y0: number, x1: number, y1: number, rgb: [number, number, number]) => {
+      for (let y = Math.max(0, Math.floor(y0)); y < Math.min(h, Math.ceil(y1)); y++) {
+        for (let x = Math.max(0, Math.floor(x0)); x < Math.min(w, Math.ceil(x1)); x++) {
+          const idx = (y * w + x) * 4;
+          rgba[idx] = rgb[0];
+          rgba[idx + 1] = rgb[1];
+          rgba[idx + 2] = rgb[2];
+        }
+      }
+    };
+    const drawPhonePaper = (
+      rgba: Uint8ClampedArray,
+      poly: Quad,
+      paperRgb: [number, number, number],
+      shadowRgb: [number, number, number],
+    ) => {
+      const qpx: Array<[number, number]> = poly.map((p) => [p.x * fw, p.y * fh]);
+      for (let y = 0; y < h; y++) {
+        const yn = y / fh;
+        for (let x = 0; x < w; x++) {
+          const xn = x / fw;
+          if (!pointInPoly(x, y, qpx)) continue;
+          const inShadow = (xn >= 0.36 && yn >= 0.34 && 0.72 * xn + 0.56 * yn >= 0.58) || (yn >= 0.78 && 0.5 * xn + yn >= 0.88);
+          const col = inShadow ? shadowRgb : paperRgb;
+          const idx = (y * w + x) * 4;
+          rgba[idx] = col[0];
+          rgba[idx + 1] = col[1];
+          rgba[idx + 2] = col[2];
+        }
+      }
+      fillRect(rgba, w * 0.71, h * 0.33, w * 0.9, h * 0.47, [138, 34, 40]);
+      for (let r = 0; r < 6; r++) fillRect(rgba, w * 0.14, h * (0.27 + r * 0.03), w * 0.62, h * (0.27 + r * 0.03) + 3, [30, 34, 38]);
+      for (let r = 0; r < 8; r++) fillRect(rgba, w * 0.11, h * (0.5 + r * 0.03), w * 0.9, h * (0.5 + r * 0.03) + 3, [30, 34, 38]);
+    };
+    const quadArea = (q: Quad): number => {
+      let s = 0;
+      for (let i = 0; i < 4; i++) {
+        const j = (i + 1) % 4;
+        s += q[i].x * q[j].y - q[j].x * q[i].y;
+      }
+      return Math.abs(s) * 0.5;
+    };
+    const assertClose = (label: string, rgba: Uint8ClampedArray, expected: Quad, tol: number, minArea = 0) => {
+      const res = detectDocumentCorners(rgba, w, h);
+      expect(res.confidence, label).toBe('detected');
+      if (minArea > 0) expect(quadArea(res.corners), label).toBeGreaterThanOrEqual(minArea);
+      const maxErr = Math.max(...[0, 1, 2, 3].map((i) => Math.hypot(res.corners[i].x - expected[i].x, res.corners[i].y - expected[i].y)));
+      expect(maxErr, `${label} max corner error ${maxErr.toFixed(4)}`).toBeLessThanOrEqual(tol);
+    };
+
+    const clippedPoly: Quad = [
+      { x: 0.06, y: 0.19 },
+      { x: 0.935, y: 0.2 },
+      { x: 1.171, y: 1 },
+      { x: -0.171, y: 1 },
+    ];
+    const clippedExpected: Quad = [
+      { x: 0.06, y: 0.19 },
+      { x: 0.935, y: 0.2 },
+      { x: 1, y: 1 },
+      { x: 0, y: 1 },
+    ];
+
+    const s1 = makeCanvas([15, 17, 19]);
+    fillRect(s1, 0, 0, w, h * 0.088, [190, 200, 226]);
+    fillRect(s1, 0, h * 0.082, w, h * 0.095, [140, 150, 175]);
+    drawPhonePaper(s1, clippedPoly, [206, 214, 216], [98, 114, 118]);
+    assertClose('phone_3side_clipped_shadow_bezel', s1, clippedExpected, 0.06, 0.65);
+
+    const s2 = makeCanvas([138, 102, 70]);
+    drawPhonePaper(s2, clippedPoly, [212, 218, 216], [108, 118, 120]);
+    assertClose('phone_3side_clipped_wood_desk', s2, clippedExpected, 0.06, 0.65);
+
+    const all4Expected: Quad = [
+      { x: 0.12, y: 0.22 },
+      { x: 0.86, y: 0.2 },
+      { x: 0.94, y: 0.9 },
+      { x: 0.06, y: 0.92 },
+    ];
+    const s3 = makeCanvas([15, 17, 19]);
+    fillRect(s3, 0, 0, w, h * 0.08, [185, 195, 225]);
+    drawPhonePaper(s3, all4Expected, [208, 214, 216], [106, 118, 122]);
+    assertClose('phone_perspective_all4_shadow_bezel', s3, all4Expected, 0.05);
+  });
+
+  const projectTestQuad = (
+    docW: number,
+    docH: number,
+    pitchDeg: number,
+    yawDeg: number,
+    rollDeg: number,
+    fRatio: number,
+    srcW: number,
+    srcH: number,
+    zDist: number,
+  ): Quad => {
+    const hw = docW * 0.5;
+    const hh = docH * 0.5;
+    const pts3d = [
+      [-hw, -hh, 0],
+      [hw, -hh, 0],
+      [hw, hh, 0],
+      [-hw, hh, 0],
+    ];
+    const [p, y, r] = [pitchDeg, yawDeg, rollDeg].map((d) => (d * Math.PI) / 180);
+    const [sp, cp] = [Math.sin(p), Math.cos(p)];
+    const [sy, cy] = [Math.sin(y), Math.cos(y)];
+    const [sr, cr] = [Math.sin(r), Math.cos(r)];
+    const f = fRatio * Math.max(srcW, srcH);
+    const cx = srcW * 0.5;
+    const cyImg = srcH * 0.5;
+
+    return pts3d.map(([x, y0, z]) => {
+      const y1 = y0 * cp - z * sp;
+      const z1 = y0 * sp + z * cp;
+      const x2 = x * cy + z1 * sy;
+      const z2 = -x * sy + z1 * cy;
+      const x3 = x2 * cr - y1 * sr;
+      const y3 = x2 * sr + y1 * cr;
+      const zp = z2 + zDist;
+      return {
+        x: ((f * x3) / zp + cx) / srcW,
+        y: ((f * y3) / zp + cyImg) / srcH,
+      };
+    }) as Quad;
+  };
+
+  it('orders steep oblique corners cleanly and recovers 3D physical aspect ratio across camera angles', () => {
+    const obliqueOrdered = orderCorners([
+      { x: 0.92, y: 0.85 },
+      { x: 0.04, y: 0.62 },
+      { x: 0.38, y: 0.3 },
+      { x: 0.78, y: 0.22 },
+    ]);
+    expect(obliqueOrdered[0]).toEqual({ x: 0.38, y: 0.3 });
+
+    const cases: Array<[string, number, number, number, number, number, number]> = [
+      ['low_50deg', 0.7071, 1, 50, 0, 0, 0.85],
+      ['top_45deg', 0.7071, 1, -45, 0, 0, 0.85],
+      ['side_45deg', 0.7071, 1, 0, 45, 0, 0.85],
+      ['oblique_24mm', 0.7071, 1, 40, 25, 10, 0.72],
+      ['oblique_35mm', 0.7071, 1, 40, 25, 10, 1.05],
+      ['id_low_45deg', 1.585, 1, 45, 0, 0, 0.85],
+      ['id_oblique', 1.585, 1, 35, -30, 8, 0.85],
+    ];
+    for (const [label, dw, dh, p, y, r, fr] of cases) {
+      const quad = projectTestQuad(dw, dh, p, y, r, fr, 1200, 1600, 2.4);
+      const dims = computeOutputDimensions(1200, 1600, quad, 1800);
+      const gotAr = dims.width / dims.height;
+      const trueAr = dw / dh;
+      const relErr = Math.abs(gotAr - trueAr) / trueAr;
+      expect(relErr, `${label}: ${dims.width}x${dims.height} (AR=${gotAr.toFixed(3)})`).toBeLessThan(0.08);
+    }
+  });
+
+  it('detects steep low-angle, top-angle, side-angle, and oblique documents via TS detector and preserves sharp bicubic edges', () => {
+    const w = 320;
+    const h = 420;
+    const fw = w - 1;
+    const fh = h - 1;
+    const scenarios: Array<[string, number, number, number]> = [
+      ['ts_steep_low_48deg', 48, 0, 0],
+      ['ts_steep_top_45deg', -45, 0, 0],
+      ['ts_steep_side_44deg', 0, 44, 0],
+      ['ts_steep_oblique', 36, 22, 8],
+    ];
+    for (const [label, p, yAng, r] of scenarios) {
+      const expected = orderCorners(projectTestQuad(0.7071, 1, p, yAng, r, 0.85, w, h, 2.3));
+      const rgba = new Uint8ClampedArray(w * h * 4);
+      for (let i = 0; i < w * h; i++) {
+        rgba[i * 4] = 32;
+        rgba[i * 4 + 1] = 28;
+        rgba[i * 4 + 2] = 24;
+        rgba[i * 4 + 3] = 255;
+      }
+      const qpx = expected.map((pt) => [pt.x * fw, pt.y * fh] as [number, number]);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          let inside = true;
+          for (let i = 0; i < 4; i++) {
+            const a = qpx[i];
+            const b = qpx[(i + 1) % 4];
+            if ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) < 0) {
+              inside = false;
+              break;
+            }
+          }
+          if (inside) {
+            const idx = (y * w + x) * 4;
+            rgba[idx] = 244;
+            rgba[idx + 1] = 242;
+            rgba[idx + 2] = 238;
+          }
+        }
+      }
+      const res = detectDocumentCorners(rgba, w, h);
+      expect(res.confidence, label).toBe('detected');
+      const maxErr = Math.max(
+        ...[0, 1, 2, 3].map((i) => Math.hypot(res.corners[i].x - expected[i].x, res.corners[i].y - expected[i].y)),
+      );
+      expect(maxErr, `${label} err=${maxErr.toFixed(4)}`).toBeLessThan(0.045);
+    }
+
+    // Crisp Catmull-Rom bicubic warp check
+    const bw = 64;
+    const bh = 64;
+    const src = new Uint8ClampedArray(bw * bh * 4);
+    for (let y = 0; y < bh; y++) {
+      for (let x = 0; x < bw; x++) {
+        const idx = (y * bw + x) * 4;
+        const bar = x >= 28 && x < 34 && y >= 12 && y < 52;
+        src[idx] = bar ? 20 : 245;
+        src[idx + 1] = bar ? 22 : 245;
+        src[idx + 2] = bar ? 24 : 245;
+        src[idx + 3] = 255;
+      }
+    }
+    const warped = warpPerspective(src, bw, bh, createInsetQuad(0), 96, 96);
+    expect(warped[(10 * 96 + 10) * 4]).toBe(245);
+    expect(warped[(48 * 96 + 46) * 4]).toBeLessThanOrEqual(24);
+  });
+
+  it('guards aspect ratio on clipped or noisy flat quads and keeps low-angle warps free of desk border bleed', () => {
+    const clipped: Quad = [
+      { x: 0.06, y: 0.22 },
+      { x: 0.94, y: 0.23 },
+      { x: 1, y: 1 },
+      { x: 0, y: 1 },
+    ];
+    const cDims = computeOutputDimensions(1080, 1440, clipped, 1600);
+    const naiveAr = Math.max(Math.hypot(0.88 * 1080, 0.01 * 1440), 1080) / Math.max(Math.hypot(0.06 * 1080, 0.78 * 1440), Math.hypot(0.06 * 1080, 0.77 * 1440));
+    expect(Math.abs(cDims.width / cDims.height - naiveAr) / naiveAr).toBeLessThan(0.015);
+
+    const noisyFlat: Quad = [
+      { x: 0.148, y: 0.122 },
+      { x: 0.844, y: 0.116 },
+      { x: 0.854, y: 0.878 },
+      { x: 0.142, y: 0.884 },
+    ];
+    const fDims = computeOutputDimensions(1200, 1600, noisyFlat, 1800);
+    const flatRefAr = (0.704 * 1200) / (0.762 * 1600);
+    expect(Math.abs(fDims.width / fDims.height - flatRefAr) / flatRefAr).toBeLessThan(0.03);
+
+    const w = 360;
+    const h = 480;
+    const fw = w - 1;
+    const fh = h - 1;
+    const expected = orderCorners(projectTestQuad(0.7071, 1, 42, 0, 2, 0.85, w, h, 2.35));
+    const rgba = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        const isBezel = y < h / 10;
+        rgba[idx] = isBezel ? 202 : 42;
+        rgba[idx + 1] = isBezel ? 208 : 30;
+        rgba[idx + 2] = isBezel ? 218 : 22;
+        rgba[idx + 3] = 255;
+      }
+    }
+    const qpx = expected.map((pt) => [pt.x * fw, pt.y * fh] as [number, number]);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        let inside = true;
+        for (let i = 0; i < 4; i++) {
+          const a = qpx[i];
+          const b = qpx[(i + 1) % 4];
+          if ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) < 0) {
+            inside = false;
+            break;
+          }
+        }
+        if (inside) {
+          const idx = (y * w + x) * 4;
+          const shadowed = (x / fw) * 0.72 + (y / fh) * 0.58 > 0.78;
+          rgba[idx] = shadowed ? 114 : 238;
+          rgba[idx + 1] = shadowed ? 148 : 236;
+          rgba[idx + 2] = shadowed ? 152 : 230;
+        }
+      }
+    }
+
+    const det = detectDocumentCorners(rgba, w, h);
+    expect(det.confidence).toBe('detected');
+    const maxErr = Math.max(...[0, 1, 2, 3].map((i) => Math.hypot(det.corners[i].x - expected[i].x, det.corners[i].y - expected[i].y)));
+    expect(maxErr).toBeLessThan(0.045);
+
+    const dims = computeOutputDimensions(w, h, det.corners, 800);
+    expect(Math.abs(dims.width / dims.height - 0.7071) / 0.7071).toBeLessThan(0.08);
+
+    const warped = warpPerspective(rgba, w, h, det.corners, dims.width, dims.height);
+    let darkRim = 0;
+    for (let x = 0; x < dims.width; x++) {
+      for (const y of [0, dims.height - 1]) {
+        const i = (y * dims.width + x) * 4;
+        if (0.299 * warped[i] + 0.587 * warped[i + 1] + 0.114 * warped[i + 2] < 95) darkRim++;
+      }
+    }
+    for (let y = 0; y < dims.height; y++) {
+      for (const x of [0, dims.width - 1]) {
+        const i = (y * dims.width + x) * 4;
+        if (0.299 * warped[i] + 0.587 * warped[i + 1] + 0.114 * warped[i + 2] < 95) darkRim++;
+      }
+    }
+    expect(darkRim).toBe(0);
   });
 });

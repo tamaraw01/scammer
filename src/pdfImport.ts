@@ -37,7 +37,9 @@ export async function decodePdf(file: File, progress: (n: number, total: number)
           sourceWidth: canvas.width,
           sourceHeight: canvas.height,
           corners: createInsetQuad(0),
-          detectionConfidence: 'fallback',
+          detectionConfidence: 'detected',
+          cropSource: 'auto',
+          recommendedPreset: 'original',
         });
       } finally {
         canvas.width = canvas.height = 0;

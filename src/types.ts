@@ -91,6 +91,7 @@ export interface ScanPage {
   sourceHeight: number;
   corners: Quad;
   detectionConfidence: 'detected' | 'fallback';
+  cropSource?: 'auto' | 'manual' | 'full';
   preset: FilterPreset;
   adjustments: Adjustments;
   rotation: Rotation;
@@ -142,7 +143,7 @@ export const DEFAULT_PDF_OPTIONS: PdfExportOptions = {
   pageSize: 'auto',
   orientation: 'auto',
   marginPt: 0,
-  jpegQuality: 0.88,
+  jpegQuality: 0.92,
   watermarkEnabled: false,
   watermarkText: 'COPY',
   watermarkOpacity: 0.18,
