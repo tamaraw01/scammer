@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.7.3
+
+- Multi-background and shadow-invariant auto-crop selection with inward non-clipped edge safety inset and bilinear outer-rim warping so steep low, top, side, and oblique photos crop cleanly with zero desk border bleed.
+- Stabilized 4-anchor 3D perspective aspect-ratio recovery with frame-clipped guards so angled shots recover faithful page proportions while flat or edge-clipped scans preserve original text layout.
+- Upgraded Smart HD filter with joint-channel shadow rescue, portrait/face/light-shirt protection (including white-backdrop studio portraits), and subtractive ink chroma gating so shadowed black text stays neutral crisp black while color photos, stamps, and pens remain vivid.
+- Instant post-capture/import scan landing directly on the auto-cropped, auto-filtered ready-to-download view (with honest Auto/Manual status chip and one-tap Crop/Filter adjustments), higher 92% default JPEG export quality, and PWA `SKIP_WAITING` update activation.
+
 ## 1.7.2
 
 - Refined auto-crop detection for full-bleed digital pages and scans with 1 or 2 edges touching the frame: full-bleed pages now select the full frame (`Auto full page`) instead of falling back to a 6% inward inset, and interior bordered tables or thin printed frames on uniform white pages no longer pull corners inward.
