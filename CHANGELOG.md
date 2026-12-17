@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.2
+
+- Refined auto-crop detection for full-bleed digital pages and scans with 1 or 2 edges touching the frame: full-bleed pages now select the full frame (`Auto full page`) instead of falling back to a 6% inward inset, and interior bordered tables or thin printed frames on uniform white pages no longer pull corners inward.
+- Improved crop status feedback and mobile edge handling: `#crop-status` now announces updates with `role="status"` and `aria-live="polite"`, distinguishes `Auto full page` from `Auto edges`, disables **Auto** with `aria-busy` while running, and keeps full-frame corner handles clear of viewport edges on small screens.
+
 ## 1.7.1
 
 - Upgraded auto-crop edge detection using multi-channel color and log-luminance gradients, morphological text suppression, Hough lines paired with contour segmentation, step-contrast scoring, and sub-pixel edge snapping. Handles perspective skew, shallow tilts, hard shadows, cluttered desks, printed inner borders, low-contrast surfaces, dark cards, small receipts, near-full-frame scans, and partial edge occlusion. Import and **Auto** re-detect now share the same 256px sampling path.
