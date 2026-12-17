@@ -882,7 +882,8 @@ async function run() {
     assert.ok(pwaCheck.robotsTxt.includes('Sitemap: https://tamaraw01.github.io/scammer/sitemap.xml'));
     assert.equal(pwaCheck.sitemapOk, true);
     assert.ok(pwaCheck.sitemapXml.includes('<loc>https://tamaraw01.github.io/scammer/</loc>'));
-    assert.ok(pwaCheck.sitemapXml.includes('<lastmod>2026-12-16</lastmod>'));
+    const sitemapLastmodMatch = pwaCheck.sitemapXml.match(/<lastmod>(\d{4}-\d{2}-\d{2})<\/lastmod>/);
+    assert.ok(sitemapLastmodMatch, 'sitemap.xml should include an ISO lastmod date');
     assert.equal(pwaCheck.ogOk, true);
     assert.deepEqual(pwaCheck.ogSig, [0x89, 0x50, 0x4e, 0x47]);
     assert.equal(pwaCheck.notFoundOk, true);
@@ -927,7 +928,7 @@ async function run() {
     assert.ok(seoAudit.twImgAlt.includes('Scammer'));
     assert.ok(Array.isArray(seoAudit.ldJson['@graph']) && seoAudit.ldJson['@graph'].length === 2);
     assert.equal(seoAudit.ldJson['@graph'][0]['@type'], 'SoftwareApplication');
-    assert.equal(seoAudit.ldJson['@graph'][0].dateModified, '2026-12-16');
+    assert.equal(seoAudit.ldJson['@graph'][0].dateModified, sitemapLastmodMatch[1]);
     assert.equal(seoAudit.ldJson['@graph'][0].screenshot, 'https://tamaraw01.github.io/scammer/og-image.png');
     assert.ok(Array.isArray(seoAudit.ldJson['@graph'][0].sameAs) && seoAudit.ldJson['@graph'][0].sameAs[0].includes('github.com/tamaraw01/scammer'));
     assert.equal(seoAudit.ldJson['@graph'][1]['@type'], 'FAQPage');
