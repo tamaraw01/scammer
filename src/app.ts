@@ -270,6 +270,9 @@ const btnBrandHome = byId<HTMLButtonElement>('btn-brand-home');
 const docTitleField = byId<HTMLDivElement>('doc-title-field');
 const docTitleInput = byId<HTMLInputElement>('doc-title-input');
 const fileInput = byId<HTMLInputElement>('file-input');
+const defaultFileTypes = fileInput.accept;
+const btnRetake = byId<HTMLButtonElement>('btn-retake');
+const cameraTitle = byId<HTMLElement>('camera-dialog-title');
 const btnExport = byId<HTMLButtonElement>('btn-export');
 const btnTheme = byId<HTMLButtonElement>('btn-theme');
 const themeIcon = document.getElementById('theme-icon') as unknown as SVGSVGElement;
@@ -441,7 +444,9 @@ let exportPreviewSeq = 0;
 let exportPreviewRaf = 0;
 const exportPreviewCache = new Map<string, HTMLCanvasElement>();
 let savedDocs: SavedDocumentSummary[] = [];
-let ingestMode: 'new' | 'append' = 'new';
+type IngestMode = 'new' | 'append' | { replacePageId: string };
+let ingestMode: IngestMode = 'new';
+let cameraSession = 0;
 let importGeneration = 0;
 let torchEnabled = false;
 let suppressPopCount = 0;
@@ -819,9 +824,13 @@ async function refreshThumbnail(pageId: string): Promise<void> {
   }
 }
 
-async function ingestFiles(files: FileList | File[], mode: 'new' | 'append' = ingestMode): Promise<void> {
+async function ingestFiles(files: FileList | File[], mode: IngestMode): Promise<void> {
   const list = Array.from(files);
   if (!list.length || manager.getSnapshot().loadingLabel || exportInProgress) return;
+  if (typeof mode === 'object' && (list.length !== 1 || list[0].type === 'application/pdf' || /\.pdf$/i.test(list[0].name))) {
+    manager.setError('Choose one photo to replace this page.');
+    return;
+  }
   const generation = ++importGeneration;
 
   hideExportDone();
@@ -860,15 +869,21 @@ async function ingestFiles(files: FileList | File[], mode: 'new' | 'append' = in
   if (generation !== importGeneration) return;
   if (created.length > 0) {
     const snap = manager.getSnapshot();
-    if (mode === 'new' || !snap.documentId) {
-      manager.startNewDocument(makeId('doc'), created);
+    if (typeof mode === 'object') {
+      if (!manager.replaceActivePage(mode.replacePageId, created[0])) return;
+      annotOverlay.clearSelection();
+      clearDecodedSourceCache(new Set(manager.getSnapshot().pages.map(page => page.source)));
     } else {
-      manager.addPages(created);
-    }
-    if (currentHistoryLayer() === 'camera') {
-      history.replaceState({ scammerLayer: 'workspace' satisfies HistoryLayer }, '');
-    } else {
-      pushHistoryLayer('workspace');
+      if (mode === 'new' || !snap.documentId) {
+        manager.startNewDocument(makeId('doc'), created);
+      } else {
+        manager.addPages(created);
+      }
+      if (currentHistoryLayer() === 'camera') {
+        history.replaceState({ scammerLayer: 'workspace' satisfies HistoryLayer }, '');
+      } else {
+        pushHistoryLayer('workspace');
+      }
     }
     persistSnapshotNow(manager.getSnapshot());
   }
@@ -910,8 +925,10 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-function openFilePicker(mode: 'new' | 'append' = 'new'): void {
+function openFilePicker(mode: IngestMode): void {
   ingestMode = mode;
+  fileInput.multiple = typeof mode !== 'object';
+  fileInput.accept = fileInput.multiple ? defaultFileTypes : 'image/jpeg,image/png,image/webp';
   fileInput.value = '';
   fileInput.click();
 }
@@ -919,7 +936,7 @@ function openFilePicker(mode: 'new' | 'append' = 'new'): void {
 fileInput.addEventListener('change', () => {
   if (fileInput.files && fileInput.files.length > 0) {
     const picked = Array.from(fileInput.files);
-    const mode = manager.getSnapshot().view === 'home' ? 'new' : ingestMode;
+    const mode = manager.getSnapshot().view === 'home' && typeof ingestMode !== 'object' ? 'new' : ingestMode;
     fileInput.value = '';
     void ingestFiles(picked, mode);
   }
@@ -1257,8 +1274,10 @@ function stopCameraStream(): void {
   updateTorchUi(false, false);
 }
 
-async function openCameraModal(trigger: HTMLElement, mode: 'new' | 'append' = 'new'): Promise<void> {
+async function openCameraModal(trigger: HTMLElement, mode: IngestMode): Promise<void> {
+  const session = ++cameraSession;
   ingestMode = mode;
+  cameraTitle.textContent = typeof mode === 'object' ? 'Retake page' : 'Camera';
   lastDialogTrigger = trigger;
   cameraError.hidden = true;
   cameraError.textContent = '';
@@ -1278,19 +1297,27 @@ async function openCameraModal(trigger: HTMLElement, mode: 'new' | 'append' = 'n
   }
 
   try {
+    let stream: MediaStream;
     try {
-      cameraStream = await navigator.mediaDevices.getUserMedia({
+      stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } },
         audio: false,
       });
     } catch {
-      cameraStream = await navigator.mediaDevices.getUserMedia({
+      if (session !== cameraSession) return;
+      stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'environment' },
         audio: false,
       });
     }
-    cameraVideo.srcObject = cameraStream;
+    if (session !== cameraSession) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
+    cameraStream = stream;
+    cameraVideo.srcObject = stream;
     await cameraVideo.play();
+    if (session !== cameraSession) return;
     btnCaptureFrame.disabled = false;
 
     const track = cameraStream.getVideoTracks()[0];
@@ -1300,12 +1327,15 @@ async function openCameraModal(trigger: HTMLElement, mode: 'new' | 'append' = 'n
         : null;
     updateTorchUi(Boolean(caps?.torch), false);
   } catch {
+    if (session !== cameraSession) return;
+    stopCameraStream();
     cameraError.textContent = 'Camera permission was denied or no camera was found. You can still choose image files from Gallery.';
     cameraError.hidden = false;
   }
 }
 
 function closeCameraUiOnly(): void {
+  cameraSession++;
   stopCameraStream();
   if (cameraDialog.open) cameraDialog.close();
   lastDialogTrigger?.focus();
@@ -1316,6 +1346,12 @@ function closeCameraModal(): void {
   popHistoryLayer('camera');
 }
 
+btnRetake.addEventListener('click', () => {
+  const page = manager.getActivePage();
+  if (!page) return;
+  if (page.annotations.length && !window.confirm('Replacing this page will remove its annotations. Continue?')) return;
+  void openCameraModal(btnRetake, { replacePageId: page.id });
+});
 btnEmptyCamera.addEventListener('click', () => void openCameraModal(btnEmptyCamera, 'new'));
 btnCloseCamera.addEventListener('click', closeCameraModal);
 btnCameraTorch.addEventListener('click', async () => {
@@ -1343,7 +1379,9 @@ btnCameraFallbackFile.addEventListener('click', () => {
 });
 
 btnCaptureFrame.addEventListener('click', async () => {
-  if (!cameraStream || cameraVideo.videoWidth === 0) return;
+  if (!cameraStream || cameraVideo.videoWidth === 0 || btnCaptureFrame.disabled) return;
+  const session = cameraSession;
+  btnCaptureFrame.disabled = true;
   const targetMode = ingestMode;
   const c = document.createElement('canvas');
   c.width = cameraVideo.videoWidth;
@@ -1351,20 +1389,27 @@ btnCaptureFrame.addEventListener('click', async () => {
   let blob: Blob | null = null;
   try {
     const ctx = c.getContext('2d');
-    if (!ctx) return;
-    ctx.drawImage(cameraVideo, 0, 0, c.width, c.height);
-    blob = await new Promise<Blob | null>((resolve) => c.toBlob(resolve, 'image/jpeg', 0.92));
+    if (ctx) {
+      ctx.drawImage(cameraVideo, 0, 0, c.width, c.height);
+      blob = await new Promise<Blob | null>((resolve) => c.toBlob(resolve, 'image/jpeg', 0.92));
+    }
+  } catch {
+    blob = null;
   } finally {
     c.width = 0;
     c.height = 0;
   }
-  closeCameraUiOnly();
-  if (blob) {
-    const file = new File([blob], `camera-${Date.now()}.jpg`, { type: 'image/jpeg' });
-    await ingestFiles([file], targetMode);
-  } else {
-    popHistoryLayer('camera');
+  if (session !== cameraSession) return;
+  if (!blob) {
+    cameraError.textContent = 'Could not capture this photo. Try again.';
+    cameraError.hidden = false;
+    btnCaptureFrame.disabled = false;
+    return;
   }
+  if (typeof targetMode === 'object') closeCameraModal();
+  else closeCameraUiOnly();
+  const file = new File([blob], `camera-${Date.now()}.jpg`, { type: 'image/jpeg' });
+  await ingestFiles([file], targetMode);
 });
 
 function resolveActiveSaveMode(photo: boolean): SaveModeChoice {
@@ -2510,7 +2555,7 @@ manager.subscribe((snap) => {
   btnExport.hidden = !inWorkspace;
   const busy = exportInProgress || !!snap.loadingLabel;
   btnExport.disabled = !inWorkspace || busy;
-  for (const button of [btnEmptyUpload, btnEmptyCamera, btnAddPage, btnAddCamera, btnAddPageMobile]) {
+  for (const button of [btnEmptyUpload, btnEmptyCamera, btnAddPage, btnAddCamera, btnAddPageMobile, btnRetake]) {
     button.disabled = busy;
   }
   btnPagesDrawer.textContent = `Pages (${snap.pages.length})`;

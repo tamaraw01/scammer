@@ -239,6 +239,19 @@ export class DocumentManager {
     this.emit();
   }
 
+  replaceActivePage(pageId: string, replacement: ScanPage): boolean {
+    if (this.state.view !== 'workspace' || this.state.activePageId !== pageId) return false;
+    const index = this.state.pages.findIndex((page) => page.id === pageId);
+    if (index < 0) return false;
+    this.state.pages[index] = this.clonePage(replacement);
+    this.state.activePageId = replacement.id;
+    this.state.contentVersion += 1;
+    this.state.compareOriginal = false;
+    this.state.mode = 'filter';
+    this.emit();
+    return true;
+  }
+
   updatePage(pageId: string, updater: (page: ScanPage) => Partial<ScanPage>) {
     const idx = this.state.pages.findIndex((p) => p.id === pageId);
     if (idx === -1) return;

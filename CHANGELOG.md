@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.4
+
+- Use **Retake** to replace the selected page with a camera shot or a photo from your gallery. If you cancel or the photo fails to load, the original page stays in place.
+- Smart HD and Deshadow adjust ink brightness across shadows. Smart HD also preserves the centers of thick strokes.
+- Auto crop now considers the distance between edges so closely spaced lines of text are less likely to override the paper edges.
+
 ## 1.7.3
 
 - Multi-background and shadow-invariant auto-crop selection with inward non-clipped edge safety inset and bilinear outer-rim warping so steep low, top, side, and oblique photos crop cleanly with zero desk border bleed.

@@ -909,7 +909,9 @@ function generateHoughCandidates(edgeSets: EdgePixel[][], sw: number, sh: number
       const [anx, any] = pairAvgNormal(i, j);
       const sep = Math.abs((lines[j].midX - lines[i].midX) * anx + (lines[j].midY - lines[i].midY) * any);
       if (sep >= minSep) {
-        realPairs.push({ strength: lines[i].strength + lines[j].strength, i, j });
+        // Dense text can fill the shortlist with closely spaced parallel lines.
+        const strength = sep * Math.sqrt(lines[i].strength * lines[j].strength);
+        realPairs.push({ strength, i, j });
       }
     }
   }

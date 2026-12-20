@@ -673,6 +673,7 @@ function buildSmartHdRescueMask(
   inpaintMask: Uint8Array,
   bw: number,
   bh: number,
+  radius: number,
 ): Uint8Array {
   const n = bw * bh;
   const lum = new Float32Array(n);
@@ -708,7 +709,10 @@ function buildSmartHdRescueMask(
       const mn = Math.min(v0, v1, v2, v3, val, v5, v6, v7, v8);
       const mx = Math.max(v0, v1, v2, v3, val, v5, v6, v7, v8);
       if (mean3 - val <= 4 && mx - mn <= 38) {
-        rescue[i] = 1;
+        // The middle of a thick stroke can be flat across the entire 3x3 window.
+        const across = Math.min(lum[y0 + Math.max(0, x - radius)], lum[y0 + Math.min(wm1, x + radius)]);
+        const down = Math.min(lum[Math.max(0, y - radius) * bw + x], lum[Math.min(hm1, y + radius) * bw + x]);
+        if (Math.max(across, down) - val <= 38) rescue[i] = 1;
       }
     }
   }
@@ -824,6 +828,57 @@ function applyMaskedUnsharpMask(
   return out;
 }
 
+// Camera tone curves can darken ink more than paper. Compare the darkest
+// neutral strokes at different paper levels after dividing out illumination.
+function measureInkLift(
+  rgba: Uint8ClampedArray, w: number, h: number, paperAt: (x: number, y: number) => number,
+): Float32Array {
+  const counts = new Uint32Array(16);
+  const paperSum = new Float64Array(16);
+  const hist = new Uint32Array(16 * 160);
+  const step = Math.ceil(Math.max(w, h) / 384) || 1;
+  let total = 0;
+  for (let y = 0; y < h; y += step) {
+    for (let x = 0; x < w; x += step) {
+      const i = (y * w + x) * 4;
+      const r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
+      if (g > 163 || Math.max(r, g, b) - Math.min(r, g, b) > 24) continue;
+      const paper = paperAt(x, y);
+      if (paper < 96) continue;
+      const ink = Math.floor(g * 250 / paper);
+      if (ink >= 160) continue;
+      const bin = paper >> 4;
+      counts[bin]++;
+      paperSum[bin] += paper;
+      hist[bin * 160 + ink]++;
+      total++;
+    }
+  }
+  const lift = new Float32Array(256);
+  const minCount = Math.max(32, total * 0.06);
+  const levels = [];
+  for (let bin = 0; bin < counts.length; bin++) {
+    if (counts[bin] < minCount) continue;
+    let rank = counts[bin] * 0.2;
+    let ink = 0;
+    while (ink < 159 && (rank -= hist[bin * 160 + ink]) > 0) ink++;
+    levels.push({ paper: paperSum[bin] / counts[bin], ink });
+  }
+  if (levels.length < 2) return lift;
+  const dark = levels[0], light = levels[levels.length - 1];
+  const spread = light.paper - dark.paper;
+  const delta = light.ink - dark.ink;
+  if (spread < 18 || delta < 3 || delta > spread) return lift;
+  for (let i = 0; i < 256; i++) {
+    lift[i] = Math.min(delta, 24) * Math.max(0, Math.min(1, (light.paper - i) / spread));
+  }
+  return lift;
+}
+
+function inkCorrection(lift: Float32Array, paper: number, ink: number): number {
+  return lift[paper | 0] * smoothstep(0, 32, ink) * (1 - smoothstep(145, 220, ink));
+}
+
 function applySmartHdPipeline(
   rgba: Uint8ClampedArray,
   width: number,
@@ -867,8 +922,8 @@ function applySmartHdPipeline(
   }
 
   const { inpaintMask, photoMask: photoMaskData } = detectSmartHdPhotoMasks(dsR, dsG, dsB, bw, bh);
-  const rescueMask = buildSmartHdRescueMask(dsR, dsG, dsB, inpaintMask, bw, bh);
   const rText = Math.max(3, Math.min(6, Math.floor(Math.min(bw, bh) / 36)));
+  const rescueMask = buildSmartHdRescueMask(dsR, dsG, dsB, inpaintMask, bw, bh, rText);
   const tmp = new Uint8Array(dsLen);
   const dq = new Int32Array(Math.max(bw, bh));
 
@@ -897,6 +952,8 @@ function applySmartHdPipeline(
     scale,
   };
 
+  const lift = measureInkLift(rgba, width, height, (x, y) =>
+    sampleSmartHdField(photoMask, x, y) < 0.1 ? sampleSmartHdField(bgG, x, y) : 0);
   const out = new Uint8ClampedArray(rgba.length);
   for (let y = 0; y < height; y++) {
     const row = y * width;
@@ -934,7 +991,8 @@ function applySmartHdPipeline(
         const rawLum = 0.299 * rawR + 0.587 * rawG + 0.114 * rawB;
         const lumN = Math.max(0, Math.min(255, rawLum * (250 / bgLum)));
         const neutralN = 0.65 * lumN + 0.35 * nMin;
-        const gNeutral = evalLut257(SMART_HD_NEUTRAL_LUT, neutralN, 10, 240);
+        const corrected = neutralN + inkCorrection(lift, bg, neutralN);
+        const gNeutral = evalLut257(SMART_HD_NEUTRAL_LUT, corrected, 10, 240);
 
         if (cMix > 0.01) {
           let cr = evalLut257(SMART_HD_COLOR_LUT, nr, 4, 248);
@@ -1112,6 +1170,9 @@ export function applyFilterPipeline(
     const bgR = estimateBgField(rPlane, width, height, radius);
     const bgG = estimateBgField(gPlane, width, height, radius);
     const bgB = estimateBgField(bPlane, width, height, radius);
+    const lift = preset === 'deshadow'
+      ? measureInkLift(rgba, width, height, (x, y) => sampleBgField(bgG, x, y))
+      : null;
 
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
@@ -1138,9 +1199,11 @@ export function applyFilterPipeline(
           const r0 = rgba[idx] * (246 / Math.max(52, sR));
           const g0 = rgba[idx + 1] * (246 / Math.max(52, sG));
           const b0 = rgba[idx + 2] * (246 / Math.max(52, sB));
-          r = (r0 - 128) * 1.14 + 132;
-          g = (g0 - 128) * 1.14 + 132;
-          b = (b0 - 128) * 1.14 + 132;
+          const chroma = Math.max(r0, g0, b0) - Math.min(r0, g0, b0);
+          const shift = lift ? inkCorrection(lift, sG, g0) * (1 - smoothstep(24, 48, chroma)) : 0;
+          r = (r0 + shift - 128) * 1.14 + 132;
+          g = (g0 + shift - 128) * 1.14 + 132;
+          b = (b0 + shift - 128) * 1.14 + 132;
         }
 
         out[idx] = clampByte(r);

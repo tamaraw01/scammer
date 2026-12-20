@@ -40,6 +40,28 @@ describe('DocumentManager', () => {
     expect(dm.getSnapshot().activePageId).toBe('p1');
   });
 
+  it('replaces only the targeted page and rejects stale retakes', () => {
+    const dm = new DocumentManager();
+    dm.startNewDocument('doc', [makePage('first'), makePage('old'), makePage('last')], 'Invoice');
+    dm.selectPage('old');
+    dm.rotatePage('old', 90);
+    dm.setCompareOriginal(true);
+    const before = dm.getSnapshot();
+    expect(dm.replaceActivePage('first', makePage('wrong'))).toBe(false);
+    expect(dm.getSnapshot()).toEqual(before);
+    const replacement = makePage('new');
+    expect(dm.replaceActivePage('old', replacement)).toBe(true);
+    const after = dm.getSnapshot();
+    expect(after.pages).toEqual([before.pages[0], replacement, before.pages[2]]);
+    expect(after.activePageId).toBe('new');
+    expect(after.documentId).toBe('doc');
+    expect(after.documentTitle).toBe('Invoice');
+    expect(after.contentVersion).toBe(before.contentVersion + 1);
+    expect(after.compareOriginal).toBe(false);
+    dm.goHome();
+    expect(dm.replaceActivePage('new', makePage('late'))).toBe(false);
+  });
+
   it('rotates, splits book spreads, applies filters globally, and undoes annotations', () => {
     const dm = new DocumentManager();
     dm.addPages([makePage('p1')]);

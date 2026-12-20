@@ -291,6 +291,71 @@ async function verifyPdfImport(browser) {
   await context.close();
 }
 
+async function verifyRetake(browser) {
+  const context = await browser.newContext({ permissions: ['camera'], viewport: { width: 375, height: 812 } });
+  const page = await context.newPage();
+  await page.goto(PREVIEW_URL);
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (record, ...args) {
+      if (this.name === 'documents') window.savedSources = record.pages.map(page => page.sourceId);
+      return put.call(this, record, ...args);
+    };
+  });
+  await page.click('#btn-empty-camera');
+  await page.click('#btn-capture-frame');
+  await page.waitForSelector('.page-card', { state: 'attached' });
+  const thumbs = async () => {
+    await page.waitForSelector('#stage-canvas[data-busy="false"]');
+    return page.locator('.page-thumb').evaluateAll(images => images.map(img => img.src));
+  };
+  await page.waitForFunction(() => window.savedSources?.length === 1);
+  const firstSource = await page.evaluate(() => window.savedSources[0]);
+  const [first] = await thumbs();
+  await page.click('#btn-retake');
+  await page.click('#btn-close-camera');
+  await page.waitForFunction(() => history.state.scammerLayer === 'workspace');
+  assert.deepEqual(await thumbs(), [first]);
+
+  await page.click('#btn-retake');
+  const picker = page.waitForEvent('filechooser');
+  await page.click('#btn-camera-fallback-file');
+  const chooser = await picker;
+  assert.equal(chooser.isMultiple(), false);
+  await chooser.setFiles({ name: 'broken.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('broken') });
+  await page.waitForSelector('#error-banner:not([hidden])');
+  assert.deepEqual(await thumbs(), [first]);
+
+  await page.click('#btn-retake');
+  await page.click('#btn-capture-frame');
+  await page.waitForSelector('#camera-dialog', { state: 'hidden' });
+  await page.waitForSelector('#loading-banner', { state: 'hidden' });
+  await page.waitForFunction(id => window.savedSources[0] !== id, firstSource);
+  assert.equal((await thumbs()).length, 1);
+  assert.equal(await page.isVisible('#error-banner'), false);
+  await page.click('#btn-pages-drawer');
+  await page.click('[aria-label="Duplicate page 1"]');
+  await page.click('[aria-label="Select page 1"]');
+  const original = await thumbs();
+  assert.equal(original.length, 2);
+  await page.click('#btn-retake');
+  const replacement = page.waitForEvent('filechooser');
+  await page.click('#btn-camera-fallback-file');
+  await (await replacement).setFiles(path.join(ROOT, 'public/logo.png'));
+  await page.waitForSelector('#loading-banner', { state: 'hidden' });
+  const current = await thumbs();
+  assert.equal(current.length, 2);
+  assert.notEqual(current[0], original[0]);
+  assert.equal(current[1], original[1]);
+  assert.equal(await page.getAttribute('.page-card:first-child', 'data-active'), 'true');
+  await page.goBack();
+  await page.waitForSelector('#empty-state');
+  await page.click('.history-open-btn');
+  await page.waitForSelector('#workspace-shell:not([hidden])');
+  assert.deepEqual(await thumbs(), current);
+  await context.close();
+}
+
 async function verifyOffline(browser) {
   const context = await browser.newContext({ permissions: ['camera'] });
   const first = await context.newPage();
@@ -1206,6 +1271,8 @@ async function run() {
       headless: true,
       args: ['--no-sandbox', '--disable-dev-shm-usage', '--use-fake-device-for-media-stream'],
     });
+    await verifyRetake(browser);
+    evidence.push('Retake preserves the original on cancel or failure and replaces only the selected page in history.');
     await verifyLegacyStorage(browser);
     await verifyDocumentStorage(browser);
     evidence.push('One binary image survives duplication, book split and edits until its final reference is deleted.');

@@ -745,6 +745,7 @@ fn build_smart_hd_rescue_mask(
     inpaint_mask: &[u8],
     bw: usize,
     bh: usize,
+    radius: usize,
 ) -> Vec<u8> {
     let n = bw * bh;
     let mut lum = vec![0.0_f32; n];
@@ -793,7 +794,12 @@ fn build_smart_hd_rescue_mask(
             }
             let mean3 = sum * (1.0 / 9.0);
             if (mean3 - val) <= 4.0 && (mx - mn) <= 38.0 {
-                rescue[i] = 1;
+                // The middle of a thick stroke can be flat across the entire 3x3 window.
+                let across = lum[y0 + x.saturating_sub(radius)].min(lum[y0 + (x + radius).min(wm1)]);
+                let down = lum[y.saturating_sub(radius) * bw + x].min(lum[(y + radius).min(hm1) * bw + x]);
+                if across.max(down) - val <= 38.0 {
+                    rescue[i] = 1;
+                }
             }
         }
     }
@@ -925,6 +931,73 @@ fn eval_lut_257(lut: &[f32; 257], v: f32, black_pt: f32, white_pt: f32) -> f32 {
     255.0 * (lut[i0] + (lut[i0 + 1] - lut[i0]) * frac)
 }
 
+// Camera tone curves can darken ink more than paper. Compare the darkest
+// neutral strokes at different paper levels after dividing out illumination.
+fn measure_ink_lift(
+    rgba: &[u8], w: usize, h: usize, paper_at: impl Fn(usize, usize) -> f32,
+) -> [f32; 256] {
+    let mut counts = [0u32; 16];
+    let mut paper_sum = [0.0_f32; 16];
+    let mut hist = [[0u32; 160]; 16];
+    let step = w.max(h).div_ceil(384).max(1);
+    let mut total = 0;
+    for y in (0..h).step_by(step) {
+        for x in (0..w).step_by(step) {
+            let i = (y * w + x) * 4;
+            let (r, g, b) = (rgba[i], rgba[i + 1], rgba[i + 2]);
+            if g > 163 || r.max(g).max(b) - r.min(g).min(b) > 24 {
+                continue;
+            }
+            let paper = paper_at(x, y);
+            if paper < 96.0 {
+                continue;
+            }
+            let ink = (g as f32 * 250.0 / paper) as usize;
+            if ink >= 160 {
+                continue;
+            }
+            let bin = paper as usize >> 4;
+            counts[bin] += 1;
+            paper_sum[bin] += paper;
+            hist[bin][ink] += 1;
+            total += 1;
+        }
+    }
+    let mut lift = [0.0; 256];
+    let min_count = (total as f32 * 0.06).max(32.0);
+    let mut levels = Vec::new();
+    for bin in 0..16 {
+        if (counts[bin] as f32) < min_count {
+            continue;
+        }
+        let mut rank = counts[bin].div_ceil(5);
+        let ink = hist[bin].iter().position(|&count| {
+            rank = rank.saturating_sub(count);
+            rank == 0
+        }).unwrap_or(159);
+        levels.push((paper_sum[bin] / counts[bin] as f32, ink as f32));
+    }
+    if levels.len() < 2 {
+        return lift;
+    }
+    let dark = levels[0];
+    let light = levels[levels.len() - 1];
+    let spread = light.0 - dark.0;
+    let delta = light.1 - dark.1;
+    if spread < 18.0 || delta < 3.0 || delta > spread {
+        return lift;
+    }
+    for (i, value) in lift.iter_mut().enumerate() {
+        *value = delta.min(24.0) * ((light.0 - i as f32) / spread).clamp(0.0, 1.0);
+    }
+    lift
+}
+
+#[inline]
+fn ink_correction(lift: &[f32; 256], paper: f32, ink: f32) -> f32 {
+    lift[paper as usize] * smoothstep(0.0, 32.0, ink) * (1.0 - smoothstep(145.0, 220.0, ink))
+}
+
 fn apply_smart_hd_in_place(rgba: &mut [u8], width: u32, height: u32) {
     let w = width as usize;
     let h = height as usize;
@@ -969,8 +1042,8 @@ fn apply_smart_hd_in_place(rgba: &mut [u8], width: u32, height: u32) {
     }
 
     let (inpaint_mask, photo_mask_data) = detect_smart_hd_photo_masks(&ds_r, &ds_g, &ds_b, bw, bh);
-    let rescue_mask = build_smart_hd_rescue_mask(&ds_r, &ds_g, &ds_b, &inpaint_mask, bw, bh);
     let r_text = (bw.min(bh) / 36).clamp(3, 6);
+    let rescue_mask = build_smart_hd_rescue_mask(&ds_r, &ds_g, &ds_b, &inpaint_mask, bw, bh, r_text);
     let mut scratch = MorphScratch::default();
     let bg_r = SmartHdField {
         data: build_smart_hd_bg_channel(&ds_r, &inpaint_mask, &rescue_mask, bw, bh, r_text, &mut scratch),
@@ -997,6 +1070,9 @@ fn apply_smart_hd_in_place(rgba: &mut [u8], width: u32, height: u32) {
         scale,
     };
 
+    let lift = measure_ink_lift(rgba, w, h, |x, y| {
+        if photo_mask.sample(x, y) < 0.1 { bg_g.sample(x, y) } else { 0.0 }
+    });
     let mut lut_neutral = [0.0_f32; 257];
     let mut lut_color = [0.0_f32; 257];
     let mut lut_photo = [0.0_f32; 257];
@@ -1041,7 +1117,8 @@ fn apply_smart_hd_in_place(rgba: &mut [u8], width: u32, height: u32) {
                 let raw_lum = 0.299 * raw_r + 0.587 * raw_g + 0.114 * raw_b;
                 let lum_n = (raw_lum * (250.0 / bg_lum)).clamp(0.0, 255.0);
                 let neutral_n = 0.65 * lum_n + 0.35 * n_min;
-                let g_neutral = eval_lut_257(&lut_neutral, neutral_n, 10.0, 240.0);
+                let corrected = neutral_n + ink_correction(&lift, bg, neutral_n);
+                let g_neutral = eval_lut_257(&lut_neutral, corrected, 10.0, 240.0);
 
                 if c_mix > 0.01 {
                     let mut cr = eval_lut_257(&lut_color, nr, 4.0, 248.0);
@@ -1252,6 +1329,11 @@ pub fn apply_preset_in_place(
             let bg_g = BgField::estimate(&g_plane, w, h, radius, &mut scratch);
             let bg_b = BgField::estimate(&b_plane, w, h, radius, &mut scratch);
             drop((r_plane, g_plane, b_plane));
+            let lift = if matches!(preset, FilterPreset::Deshadow) {
+                measure_ink_lift(rgba, w, h, |x, y| bg_g.sample(x, y))
+            } else {
+                [0.0; 256]
+            };
 
             for y in 0..h {
                 for x in 0..w {
@@ -1278,10 +1360,12 @@ pub fn apply_preset_in_place(
                             let r = rgba[idx] as f32 * (246.0 / s_r.max(52.0));
                             let g = rgba[idx + 1] as f32 * (246.0 / s_g.max(52.0));
                             let b = rgba[idx + 2] as f32 * (246.0 / s_b.max(52.0));
+                            let chroma = r.max(g).max(b) - r.min(g).min(b);
+                            let shift = ink_correction(&lift, s_g, g) * (1.0 - smoothstep(24.0, 48.0, chroma));
                             (
-                                (r - 128.0) * 1.14 + 132.0,
-                                (g - 128.0) * 1.14 + 132.0,
-                                (b - 128.0) * 1.14 + 132.0,
+                                (r + shift - 128.0) * 1.14 + 132.0,
+                                (g + shift - 128.0) * 1.14 + 132.0,
+                                (b + shift - 128.0) * 1.14 + 132.0,
                             )
                         }
                     };

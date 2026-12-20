@@ -926,7 +926,9 @@ fn generate_hough_candidates(
                 + (lines[j].mid_y - lines[i].mid_y) * any)
                 .abs();
             if sep >= min_sep {
-                real_pairs.push((lines[i].strength + lines[j].strength, i, j));
+                // Dense text can fill the shortlist with closely spaced parallel lines.
+                let strength = sep * (lines[i].strength * lines[j].strength).sqrt();
+                real_pairs.push((strength, i, j));
             }
         }
     }

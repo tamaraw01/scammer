@@ -2891,6 +2891,20 @@ ol.install-guide {
     gap: 8px;
   }
 
+  @media (max-width: 420px) {
+    #btn-add-page-mobile span {
+      display: none;
+    }
+
+    .stage-quick-actions {
+      gap: 4px;
+    }
+
+    .stage-quick-actions .btn-small {
+      padding-inline: 6px;
+    }
+  }
+
   .inspector-pane {
     border-left: 0;
     border-top: 2px solid var(--border-ink);

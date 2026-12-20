@@ -7,7 +7,7 @@ import {
   processPageAccelerated,
 } from '../src/rustEngine';
 import { applyFilterPipeline } from '../src/filters';
-import { computeOutputDimensions, warpPerspective } from '../src/geometry';
+import { computeOutputDimensions, createInsetQuad, detectDocumentCorners, warpPerspective } from '../src/geometry';
 import { DEFAULT_ADJUSTMENTS, DEFAULT_PDF_OPTIONS, type Quad } from '../src/types';
 
 function makeDocumentRgba(w: number, h: number): Uint8ClampedArray {
@@ -50,6 +50,54 @@ describe('rustEngine (compiled scammer_wasm.wasm)', () => {
     expect(res.corners[0].x).toBeGreaterThan(0.1);
     expect(res.corners[0].x).toBeLessThan(0.24);
     expect(res.corners[2].x).toBeGreaterThan(0.76);
+  });
+
+  it('keeps all four paper edges when dense lines compete with a soft shadow', async () => {
+    const w = 192, h = 256;
+    const src = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const paper = x >= 18 && x < 174 && y >= 20 && y < 236;
+        const ink = x >= 34 && x < 158 && y > 45 && y < 215 && y % 8 < 2 && x % 12 < 10;
+        const light = 1 - 0.25 * Math.min(1, Math.max(0, (x - 80) / 20));
+        const v = (ink ? 65 : paper ? 240 : 205) * light;
+        src.set([v, v, v, 255], (y * w + x) * 4);
+      }
+    }
+    for (const detect of [detectDocumentCorners, detectDocumentCornersAccelerated]) {
+      const result = await detect(src, w, h);
+      expect(result.confidence).toBe('detected');
+      result.corners.forEach(({ x, y }, i) => {
+        expect(Math.abs(x * (w - 1) - [18, 173, 173, 18][i])).toBeLessThan(3);
+        expect(Math.abs(y * (h - 1) - [20, 20, 235, 235][i])).toBeLessThan(3);
+      });
+    }
+  });
+
+  it('evens out identical ink strokes across a shadow without bleaching their centers', async () => {
+    const w = 256, h = 256;
+    const src = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const shade = Math.min(1, Math.max(0, (x - 92) / 64));
+        const ink = y % 12 >= 4 && y % 12 < 8 && x % 12 < 8;
+        const v = ink ? 100 - 35 * shade : 240 - 48 * shade;
+        src.set([v, v, v, 255], (y * w + x) * 4);
+      }
+    }
+    for (const preset of ['smart_hd', 'deshadow'] as const) {
+      const ts = applyFilterPipeline(src, w, h, preset, DEFAULT_ADJUSTMENTS);
+      const wasm = await processPageAccelerated(src, w, h, createInsetQuad(0), w, preset, DEFAULT_ADJUSTMENTS, 0);
+      for (const result of [ts, wasm.data]) {
+        const sample = (x: number, y: number) => result[(y * w + x) * 4];
+        const reference = sample(51, 126);
+        expect(reference).toBeLessThan(120);
+        for (const x of [51, 123, 195]) {
+          expect(sample(x, 121)).toBeGreaterThan(245);
+          expect(Math.abs(sample(x, 126) - reference)).toBeLessThan(7);
+        }
+      }
+    }
   });
 
   it('accurately detects corners via Rust WASM across clutter, shadow, inner box, perspective, and dark card', async () => {
